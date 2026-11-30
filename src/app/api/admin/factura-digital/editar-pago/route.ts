@@ -334,6 +334,120 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Error al actualizar pago: ' + upErr.message }, { status: 500 });
     }
 
+    // Si se enviaron múltiples formasPago (Pago Múltiple Activo), garantizar que los pagos adicionales existan como filas en pagos_reportados para que aparezcan en Conciliación
+    if (Array.isArray(nuevosDetalles.pagos_agregados) && nuevosDetalles.pagos_agregados.length > 1) {
+      try {
+        const pagosRealesEdit = nuevosDetalles.pagos_agregados.filter(
+          (pa: any) => pa && !/saldo\s*a\s*favor|nota\s*de\s*cr[eé]dito/i.test(String(pa.metodo || pa.tipo || pa.descripcion || ''))
+        );
+        if (pagosRealesEdit.length > 1) {
+          const firstReal = pagosRealesEdit[0];
+          const grpId = pago.grupo_pago || pago.id;
+          if (!pago.grupo_pago || (firstReal.monto > 0 && Math.abs(Number(pago.monto) - Number(firstReal.monto)) > 0.05)) {
+            await sb.from('pagos_reportados').update({
+              grupo_pago: grpId,
+              monto: firstReal.monto > 0 ? firstReal.monto : pago.monto,
+              referencia: firstReal.referencia || nuevaRef,
+              banco: firstReal.banco || pago.banco,
+            }).eq('id', pagoId);
+          }
+
+          const { data: hijosActuales } = await sb
+            .from('pagos_reportados')
+            .select('id, referencia, monto, estado, detalles')
+            .or(`grupo_pago.eq.${grpId},detalles->>pago_principal_id.eq.${pagoId}`)
+            .neq('id', pagoId);
+
+          const usadosIds = new Set<string>();
+          const reciboRefPrincipal = Array.isArray(nuevosDetalles.recibos) && nuevosDetalles.recibos[0]
+            ? nuevosDetalles.recibos[0]
+            : `MULTI-${pagoId.slice(0, 6)}`;
+
+          for (let idxPa = 1; idxPa < pagosRealesEdit.length; idxPa++) {
+            const paExtra = pagosRealesEdit[idxPa];
+            const refEx = String(paExtra.referencia || '').trim();
+            const montoEx = Number(paExtra.monto) || 0;
+            if (!refEx || montoEx <= 0) continue;
+
+            const metodoRaw = String(paExtra.metodo || paExtra.tipo || paExtra.descripcion || pago.tipo || 'Debito');
+            const tipoNorm = /d[eé]bito|punto/i.test(metodoRaw)
+              ? 'Debito'
+              : (/cr[eé]dito|tmd|tvd/i.test(metodoRaw) ? 'Credito' : 'Transferencia');
+            const fTxEx = String(paExtra.fechaTransaccion || paExtra.fecha || nuevosDetalles.fecha_transaccion || nuevosDetalles.fecha_banco || String(pago.created_at || '').slice(0, 10)).slice(0, 10);
+
+            const matchHijo = (hijosActuales || []).find(
+              (h: any) => !usadosIds.has(h.id) && (String(h.referencia || '').trim() === refEx || Math.abs(Number(h.monto) - montoEx) < 0.05)
+            );
+
+            const detHijo = {
+              ...(matchHijo?.detalles || nuevosDetalles),
+              referencia: refEx,
+              banco: paExtra.banco || pago.banco,
+              tipo: tipoNorm,
+              montoTotal: montoEx,
+              montos: { [reciboRefPrincipal]: montoEx },
+              banco_destino: nuevosDetalles.banco_destino || det.banco_destino,
+              fecha_transaccion: fTxEx,
+              fecha_banco: fTxEx,
+              pago_principal_id: pagoId,
+              es_pago_adicional: true,
+              saldo_favor: 0,
+              saldo_favor_generado: 0,
+              saldo_usado: 0,
+              saldo_favor_usado: 0,
+              descuento_saldo_favor: 0,
+              factura_digital: nuevosDetalles.factura_digital?.emitida
+                ? {
+                    emitida: true,
+                    es_pago_adicional: true,
+                    pago_principal_id: pagoId,
+                    url: nuevosDetalles.factura_digital?.url || null,
+                    numero_control: nuevosDetalles.factura_digital?.numero_control || null,
+                    numero_documento: nuevosDetalles.factura_digital?.numero_documento || null,
+                    fecha_emision: nuevosDetalles.factura_digital?.fecha_emision || new Date().toISOString(),
+                  }
+                : { emitida: false, pendiente: false, es_pago_adicional: true },
+            };
+
+            if (matchHijo) {
+              usadosIds.add(matchHijo.id);
+              await sb.from('pagos_reportados').update({
+                identidad: nuevaIdentidad,
+                referencia: refEx,
+                monto: montoEx,
+                banco: paExtra.banco || pago.banco,
+                tipo: tipoNorm,
+                modulo: nuevoModulo,
+                grupo_pago: grpId,
+                detalles: detHijo,
+              }).eq('id', matchHijo.id);
+            } else {
+              const payloadNewChild: any = {
+                id: crypto.randomUUID(),
+                identidad: nuevaIdentidad,
+                monto: montoEx,
+                banco: paExtra.banco || pago.banco || tipoNorm,
+                referencia: refEx,
+                tipo: tipoNorm,
+                estado: pago.estado || 'Aprobado',
+                modulo: nuevoModulo,
+                grupo_pago: grpId,
+                created_at: pago.created_at || new Date().toISOString(),
+                detalles: detHijo,
+              };
+              const { error: errInsChild } = await sb.from('pagos_reportados').insert(payloadNewChild);
+              if (errInsChild && (errInsChild.code === '23505' || errInsChild.message.includes('duplicate'))) {
+                payloadNewChild.referencia = `${refEx}-${Date.now().toString().slice(-4)}`;
+                await sb.from('pagos_reportados').insert(payloadNewChild);
+              }
+            }
+          }
+        }
+      } catch (eSyncMulti) {
+        console.warn('Aviso sincronizando filas de pago múltiple en editar-pago:', eSyncMulti);
+      }
+    }
+
     if (marcarAnulada) {
       try {
         const rawIdent = String(nuevaIdentidad || pago.identidad || det.identidad || '').trim().toUpperCase();

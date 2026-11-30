@@ -484,6 +484,25 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
         await sb.from('pagos_reportados').update({ referencia: `RECH-${ref}-${Date.now().toString().slice(-4)}` }).eq('referencia', ref).in('estado', ['Rechazado', 'Anulado', 'Reversado']);
     }
 
+    // Validar también todas las referencias adicionales en pago.pagosAgregados antes de registrar nada
+    if (Array.isArray(pago.pagosAgregados) && pago.pagosAgregados.length > 1) {
+        const refsVistas = new Set<string>();
+        for (const paItem of pago.pagosAgregados) {
+            if (!paItem || paItem.metodo === 'Saldo a Favor' || paItem.metodo === 'Efectivo') continue;
+            const refExtra = String(paItem.referencia || '').trim();
+            if (!refExtra) continue;
+            if (refsVistas.has(refExtra)) {
+                throw new Error(`La referencia ${refExtra} está repetida dos veces dentro del mismo pago múltiple.`);
+            }
+            refsVistas.add(refExtra);
+            await sb.from('pagos_reportados').update({ referencia: `RECH-${refExtra}-${Date.now().toString().slice(-4)}` }).eq('referencia', refExtra).in('estado', ['Rechazado', 'Anulado', 'Reversado']);
+            const { data: repExtra } = await sb.from('pagos_reportados').select('id,identidad,monto').eq('referencia', refExtra).not('estado', 'in', '(Rechazado,Anulado,Reversado)').limit(1);
+            if (repExtra?.length) {
+                throw new Error(`La referencia ${refExtra} ya fue usada en otro pago (${repExtra[0].identidad}, Bs ${repExtra[0].monto}).`);
+            }
+        }
+    }
+
     const c = cobro.condo, tasa = cobro.estado.tasa, hoy = new Date();
     const datos = cobro._datos;
     const porId = new Map<string, any>(datos.unidades.map((u: any) => [u.id, u]));
@@ -934,19 +953,20 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
             throw new Error(`Se registró parte del pago pero falló la parte ${i + 1}: ${error.message}. Avise al administrador (pago ${pago.pagoId}).`);
         }
 
-        // Si hay pagos adicionales (múltiples transferencias en la misma factura de condominio), insertarlos en pagos_reportados
+        // Si hay pagos adicionales (múltiples transferencias o puntos en la misma factura de condominio), insertarlos en pagos_reportados
         if (cobro.facturas.length === 1 && pagosReales.length > 1) {
             for (let pIdx = 1; pIdx < pagosReales.length; pIdx++) {
                 const paExtra = pagosReales[pIdx];
                 const extraId = crypto.randomUUID();
-                const esTransExtra = paExtra.metodo.toLowerCase().includes('transferencia') || paExtra.metodo.toLowerCase().includes('pago móvil');
+                const esTransExtra = String(paExtra.metodo || '').toLowerCase().includes('transferencia') || String(paExtra.metodo || '').toLowerCase().includes('pago móvil');
                 const fechaTxExtra = String(paExtra.fechaTransaccion || paExtra.fecha || fechaTransaccion || new Date().toISOString()).slice(0, 10);
-                await sb.from('pagos_reportados').insert({
+                const refExtraBase = String(paExtra.referencia || '').trim() || `EXT-${pIdx}-${Date.now().toString().slice(-4)}`;
+                const payloadExtra: any = {
                     id: extraId,
                     identidad: f.identidad,
                     monto: Number(paExtra.monto) || 0,
                     banco: paExtra.banco || pago.banco || paExtra.metodo,
-                    referencia: paExtra.referencia || `EXT-${pIdx}-${Date.now().toString().slice(-4)}`,
+                    referencia: refExtraBase,
                     tipo: paExtra.metodo,
                     estado: esTransExtra ? 'Por Verificar' : 'Aprobado',
                     modulo: 'condominios',
@@ -954,7 +974,7 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
                     created_at: fechaRegistro.toISOString(),
                     detalles: {
                         ...detalles,
-                        referencia: paExtra.referencia,
+                        referencia: refExtraBase,
                         banco: paExtra.banco,
                         tipo: paExtra.metodo,
                         montoTotal: Number(paExtra.monto) || 0,
@@ -973,7 +993,12 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
                         descuento_saldo_favor: 0,
                         factura_digital: { emitida: false, pendiente: false, es_pago_adicional: true }
                     }
-                });
+                };
+                const { error: errExtra } = await sb.from('pagos_reportados').insert(payloadExtra);
+                if (errExtra && (errExtra.code === '23505' || errExtra.message.includes('duplicate'))) {
+                    payloadExtra.referencia = `${refExtraBase}-${Date.now().toString().slice(-4)}`;
+                    await sb.from('pagos_reportados').insert(payloadExtra);
+                }
             }
         }
 

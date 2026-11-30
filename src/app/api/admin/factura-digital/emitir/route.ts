@@ -2734,6 +2734,7 @@ export async function POST(request: Request) {
     // Sincronizar pagos adicionales / abonos parciales vinculados a esta transacción múltiple
     try {
       const idsHijos = new Set<string>();
+      const grpIdEmit = pagoRow?.grupo_pago || pagoId;
       if (pagoRow?.grupo_pago) {
         if (Array.isArray((detPago as any)?.pagosVinculadosIds)) (detPago as any).pagosVinculadosIds.forEach((id: string) => idsHijos.add(id));
         if (Array.isArray((detPago as any)?.pagos_vinculados_ids)) (detPago as any).pagos_vinculados_ids.forEach((id: string) => idsHijos.add(id));
@@ -2744,6 +2745,110 @@ export async function POST(request: Request) {
           .eq('grupo_pago', pagoRow.grupo_pago)
           .neq('id', pagoId);
         (pagosHijosDb || []).forEach(ph => idsHijos.add(ph.id));
+      }
+
+      // Si el pago tiene múltiples pagos_agregados (Pago Múltiple Activo) y aún no existen sus filas hijas en pagos_reportados, crearlas/actualizarlas para que siempre salgan en Conciliación
+      const pagosAgEmit = Array.isArray(nuevosDetalles.pagos_agregados)
+        ? nuevosDetalles.pagos_agregados.filter((pa: any) => pa && !/saldo\s*a\s*favor|nota\s*de\s*cr[eé]dito/i.test(String(pa.metodo || pa.tipo || pa.descripcion || '')))
+        : [];
+      if (pagosAgEmit.length > 1) {
+        const firstRealEmit = pagosAgEmit[0];
+        if (!pagoRow?.grupo_pago || (firstRealEmit.monto > 0 && Math.abs(Number(pagoRow?.monto || 0) - Number(firstRealEmit.monto)) > 0.05)) {
+          await supabase.from('pagos_reportados').update({
+            grupo_pago: grpIdEmit,
+            monto: firstRealEmit.monto > 0 ? firstRealEmit.monto : pagoRow?.monto,
+          }).eq('id', pagoId);
+        }
+
+        const { data: hijosExistentesEmit } = await supabase
+          .from('pagos_reportados')
+          .select('id, referencia, monto, detalles')
+          .or(`grupo_pago.eq.${grpIdEmit},detalles->>pago_principal_id.eq.${pagoId}`)
+          .neq('id', pagoId);
+
+        const usadosEmit = new Set<string>();
+        const reciboRefEmit = Array.isArray(nuevosDetalles.recibos) && nuevosDetalles.recibos[0]
+          ? nuevosDetalles.recibos[0]
+          : `MULTI-${String(pagoId).slice(0, 6)}`;
+
+        for (let idxPa = 1; idxPa < pagosAgEmit.length; idxPa++) {
+          const paEx = pagosAgEmit[idxPa];
+          const refEx = String(paEx.referencia || '').trim();
+          const montoEx = Number(paEx.monto) || 0;
+          if (!refEx || montoEx <= 0) continue;
+
+          const metodoRaw = String(paEx.metodo || paEx.tipo || paEx.descripcion || pagoRow?.tipo || 'Debito');
+          const tipoNorm = /d[eé]bito|punto/i.test(metodoRaw)
+            ? 'Debito'
+            : (/cr[eé]dito|tmd|tvd/i.test(metodoRaw) ? 'Credito' : 'Transferencia');
+          const fTxEx = String(paEx.fechaTransaccion || paEx.fecha || nuevosDetalles.fecha_transaccion || nuevosDetalles.fecha_banco || String(pagoRow?.created_at || '').slice(0, 10)).slice(0, 10);
+
+          const matchH = (hijosExistentesEmit || []).find(
+            (h: any) => !usadosEmit.has(h.id) && (String(h.referencia || '').trim() === refEx || Math.abs(Number(h.monto) - montoEx) < 0.05)
+          );
+
+          const detH = {
+            ...(matchH?.detalles || nuevosDetalles),
+            referencia: refEx,
+            banco: paEx.banco || pagoRow?.banco,
+            tipo: tipoNorm,
+            montoTotal: montoEx,
+            montos: { [reciboRefEmit]: montoEx },
+            banco_destino: nuevosDetalles.banco_destino || detPago?.banco_destino,
+            fecha_transaccion: fTxEx,
+            fecha_banco: fTxEx,
+            pago_principal_id: pagoId,
+            es_pago_adicional: true,
+            saldo_favor: 0,
+            saldo_favor_generado: 0,
+            saldo_usado: 0,
+            saldo_favor_usado: 0,
+            descuento_saldo_favor: 0,
+            factura_digital: {
+              emitida: true,
+              es_pago_adicional: true,
+              pago_principal_id: pagoId,
+              url: nuevosDetalles.factura_digital?.url || null,
+              numero_control: nuevosDetalles.factura_digital?.numero_control || null,
+              numero_documento: nuevosDetalles.factura_digital?.numero_documento || null,
+              fecha_emision: nuevosDetalles.factura_digital?.fecha_emision || new Date().toISOString(),
+            },
+          };
+
+          if (matchH) {
+            usadosEmit.add(matchH.id);
+            idsHijos.add(matchH.id);
+            await supabase.from('pagos_reportados').update({
+              identidad: finalIdentidad || pagoRow?.identidad,
+              referencia: refEx,
+              monto: montoEx,
+              banco: paEx.banco || pagoRow?.banco,
+              tipo: tipoNorm,
+              grupo_pago: grpIdEmit,
+              detalles: detH,
+            }).eq('id', matchH.id);
+          } else {
+            const newChildId = crypto.randomUUID();
+            const payloadChild: any = {
+              id: newChildId,
+              identidad: finalIdentidad || pagoRow?.identidad,
+              monto: montoEx,
+              banco: paEx.banco || pagoRow?.banco || tipoNorm,
+              referencia: refEx,
+              tipo: tipoNorm,
+              estado: pagoRow?.estado || 'Aprobado',
+              modulo: modulo || pagoRow?.modulo || 'caja',
+              grupo_pago: grpIdEmit,
+              created_at: pagoRow?.created_at || new Date().toISOString(),
+              detalles: detH,
+            };
+            const { error: errChild } = await supabase.from('pagos_reportados').insert(payloadChild);
+            if (errChild && (errChild.code === '23505' || errChild.message.includes('duplicate'))) {
+              payloadChild.referencia = `${refEx}-${Date.now().toString().slice(-4)}`;
+              await supabase.from('pagos_reportados').insert(payloadChild);
+            }
+          }
+        }
       }
 
       // También vincular abonos parciales previos del mismo contribuyente que fueron absorbidos en esta factura
