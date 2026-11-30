@@ -683,15 +683,21 @@ export default function ConciliacionDiariaPanel({
     const next: Record<string, { euro: string; ucd: string; puntoBs: string; transfBs: string; banescoBs: string; bancamigaBs: string }> = {};
     filasConsolidadoDiario.forEach((f) => {
       const ov = consolidadoOverrides[f.dia];
-      const hasBanOv = ov?.banescoBs !== undefined && ov?.banescoBs !== null && String(ov.banescoBs).trim() !== '';
-      const hasBgaOv = ov?.bancamigaBs !== undefined && ov?.bancamigaBs !== null && String(ov.bancamigaBs).trim() !== '';
+      const hasBanOvKey = ov !== undefined && Object.prototype.hasOwnProperty.call(ov, 'banescoBs');
+      const hasBgaOvKey = ov !== undefined && Object.prototype.hasOwnProperty.call(ov, 'bancamigaBs');
+      const banValStr = hasBanOvKey
+        ? (ov.banescoBs !== null && ov.banescoBs !== undefined && String(ov.banescoBs).trim() !== '' ? r2(Number(ov.banescoBs)).toFixed(2) : '')
+        : (f.autoBanescoBs > 0 ? f.autoBanescoBs.toFixed(2) : '');
+      const bgaValStr = hasBgaOvKey
+        ? (ov.bancamigaBs !== null && ov.bancamigaBs !== undefined && String(ov.bancamigaBs).trim() !== '' ? r2(Number(ov.bancamigaBs)).toFixed(2) : '')
+        : (f.autoBancamigaBs > 0 ? f.autoBancamigaBs.toFixed(2) : '');
       next[f.dia] = {
         euro: String(ov?.euro !== undefined && ov?.euro !== null ? r2(Number(ov.euro)).toFixed(2) : f.autoEuro.toFixed(2)),
         ucd: String(ov?.ucd !== undefined && ov?.ucd !== null ? r2(Number(ov.ucd)).toFixed(2) : f.autoUcd.toFixed(2)),
         puntoBs: f.autoPuntoBs.toFixed(2),
         transfBs: f.autoTransfBs.toFixed(2),
-        banescoBs: hasBanOv ? r2(Number(ov!.banescoBs)).toFixed(2) : (f.autoBanescoBs > 0 ? f.autoBanescoBs.toFixed(2) : ''),
-        bancamigaBs: hasBgaOv ? r2(Number(ov!.bancamigaBs)).toFixed(2) : (f.autoBancamigaBs > 0 ? f.autoBancamigaBs.toFixed(2) : ''),
+        banescoBs: banValStr,
+        bancamigaBs: bgaValStr,
       };
     });
     setConsInputs(next);
@@ -750,17 +756,17 @@ export default function ConciliacionDiariaPanel({
         const ucdVal = r2(parseMontoNumero(inp.ucd) || euroVal);
         const hasBanInput = String(inp.banescoBs ?? '').trim() !== '';
         const hasBgaInput = String(inp.bancamigaBs ?? '').trim() !== '';
-        const rawBanVal = hasBanInput ? r2(parseMontoNumero(inp.banescoBs)) : null;
-        const rawBgaVal = hasBgaInput ? r2(parseMontoNumero(inp.bancamigaBs)) : null;
-        // Solo guardar override manual si el monto ingresado difiere del cálculo automático del sistema
-        const banescoVal = rawBanVal !== null && Math.abs(rawBanVal - f.autoBanescoBs) >= 0.01 ? rawBanVal : null;
-        const bancamigaVal = rawBgaVal !== null && Math.abs(rawBgaVal - f.autoBancamigaBs) >= 0.01 ? rawBgaVal : null;
+        const banescoVal = hasBanInput ? r2(parseMontoNumero(inp.banescoBs)) : null;
+        const bancamigaVal = hasBgaInput ? r2(parseMontoNumero(inp.bancamigaBs)) : null;
+
+        const isBanSameAsAuto = (banescoVal === null && f.autoBanescoBs <= 0) || (banescoVal !== null && Math.abs(banescoVal - f.autoBanescoBs) < 0.01);
+        const isBgaSameAsAuto = (bancamigaVal === null && f.autoBancamigaBs <= 0) || (bancamigaVal !== null && Math.abs(bancamigaVal - f.autoBancamigaBs) < 0.01);
 
         const isSameAsAuto =
           Math.abs(euroVal - f.autoEuro) < 0.01 &&
           Math.abs(ucdVal - f.autoUcd) < 0.01 &&
-          banescoVal === null &&
-          bancamigaVal === null;
+          isBanSameAsAuto &&
+          isBgaSameAsAuto;
 
         if (isSameAsAuto) {
           delete merged[f.dia];
@@ -804,8 +810,8 @@ export default function ConciliacionDiariaPanel({
       const tBs = r2(parseMontoNumero(inp?.transfBs ?? f.autoTransfBs));
       const hasBanInput = String(inp?.banescoBs ?? '').trim() !== '';
       const hasBgaInput = String(inp?.bancamigaBs ?? '').trim() !== '';
-      const banBs = hasBanInput ? r2(parseMontoNumero(inp!.banescoBs)) : r2(f.autoBanescoBs);
-      const bgaBs = hasBgaInput ? r2(parseMontoNumero(inp!.bancamigaBs)) : r2(f.autoBancamigaBs);
+      const banBs = hasBanInput ? r2(parseMontoNumero(inp!.banescoBs)) : 0;
+      const bgaBs = hasBgaInput ? r2(parseMontoNumero(inp!.bancamigaBs)) : 0;
 
       const pEur = tasa > 0 ? r2(pBs / tasa) : 0;
       const tEur = tasa > 0 ? r2(tBs / tasa) : 0;
@@ -1298,8 +1304,8 @@ export default function ConciliacionDiariaPanel({
                   const tBs = r2(parseMontoNumero(inp.transfBs));
                   const hasBanInp = String(inp.banescoBs ?? '').trim() !== '';
                   const hasBgaInp = String(inp.bancamigaBs ?? '').trim() !== '';
-                  const banBs = hasBanInp ? r2(parseMontoNumero(inp.banescoBs)) : r2(f.autoBanescoBs);
-                  const bgaBs = hasBgaInp ? r2(parseMontoNumero(inp.bancamigaBs)) : r2(f.autoBancamigaBs);
+                  const banBs = hasBanInp ? r2(parseMontoNumero(inp.banescoBs)) : 0;
+                  const bgaBs = hasBgaInp ? r2(parseMontoNumero(inp.bancamigaBs)) : 0;
 
                   const pEur = tasa > 0 ? r2(pBs / tasa) : 0;
                   const tEur = tasa > 0 ? r2(tBs / tasa) : 0;

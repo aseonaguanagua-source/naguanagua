@@ -1054,7 +1054,10 @@ export default function FacturacionElectronicaPage() {
               pesoGravado += pesoInm * mInm.length * 1.16;
               pesoMulta += pesoInm * mesesConMora * 0.12;
             }
-            if (algunMesMultado && pesoMulta > 0 && pesoGravado > 0) {
+            if (!algunMesMultado) {
+              return 0;
+            }
+            if (pesoMulta > 0 && pesoGravado > 0) {
               return Math.round((totalDoc * (pesoMulta / (pesoGravado + pesoMulta))) * 100) / 100;
             }
           }
@@ -2315,7 +2318,8 @@ export default function FacturacionElectronicaPage() {
                                 const retFmt = retActual > 0 ? retActual.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
                                 const urlDesactualizadaMulta = Boolean(
                                   pago.detalles?.usar_formato_sistema_pdf ||
-                                  (exentoCorregido > 0.05 && rawValStr.includes('Retención') && retFmt && !rawValStr.includes(retFmt))
+                                  exentoCorregido > 0.05 ||
+                                  (rawValStr.includes('Retención') && retFmt && !rawValStr.includes(retFmt))
                                 );
                                 return realFacturaUrl && !String(realFacturaUrl).includes('democonsulta.thefactoryhka.com.ve') && !tieneExcedenteMultiPago && !urlDesactualizadaMulta ? (
                                   <a
@@ -4515,7 +4519,8 @@ export default function FacturacionElectronicaPage() {
                     const retFmt = retActual > 0 ? retActual.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
                     const urlDesactualizadaMulta = Boolean(
                       modalRetencion.detalles?.usar_formato_sistema_pdf ||
-                      (exentoCorregido > 0.05 && rawValStr.includes('Retención') && retFmt && !rawValStr.includes(retFmt))
+                      exentoCorregido > 0.05 ||
+                      (rawValStr.includes('Retención') && retFmt && !rawValStr.includes(retFmt))
                     );
                     if (urlDesactualizadaMulta) {
                       return (

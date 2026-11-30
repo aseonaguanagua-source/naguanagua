@@ -1178,11 +1178,15 @@ export async function POST(request: Request) {
             pesoGravado += pesoInm * mInm.length * 1.16;
             pesoMulta += pesoInm * mesesConMora * 0.12;
           }
-          if (algunMesMultado && pesoMulta > 0 && pesoGravado > 0) {
+          if (!algunMesMultado) {
+            baseExenta = 0;
+          } else if (pesoMulta > 0 && pesoGravado > 0) {
             multaProporcional = r2(refTotEmit * (pesoMulta / (pesoGravado + pesoMulta)));
+            baseExenta = multaProporcional > 0 ? multaProporcional : (rawDpMulta > 0 ? r2(rawDpMulta) : 0);
           }
+        } else {
+          baseExenta = rawDpMulta > 0 ? r2(rawDpMulta) : 0;
         }
-        baseExenta = multaProporcional > 0 ? multaProporcional : (rawDpMulta > 0 ? r2(rawDpMulta) : 0);
       }
     } else if (itemsExentos.length > 0) {
       baseExenta = r2(itemsExentos.reduce((s: number, it: any) => s + (parseFloat(it.PrecioUnitario) || 0), 0));

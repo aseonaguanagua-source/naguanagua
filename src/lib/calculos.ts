@@ -901,7 +901,7 @@ export const extraerPeriodosExcluidosDeNotas = (notas?: any): Set<string> => {
 export const resolverPeriodosPendientesInmueble = (
   inm: any,
   numMesesOverride?: number,
-  _pagosInfo?: any,
+  pagosInfo?: any,
   hoy: Date = new Date()
 ): string[] => {
   const numMeses = Math.max(
@@ -913,6 +913,8 @@ export const resolverPeriodosPendientesInmueble = (
   if (numMeses <= 0) return [];
 
   const excluidos = extraerPeriodosExcluidosDeNotas(inm?.notas);
+  const pagados = extraerPeriodosPagadosDePagos(pagosInfo, inm?.inmueble || inm?.codigo || null);
+  pagados.forEach(k => excluidos.add(k));
 
   const guardados = extraerPeriodosPendientesDeNotas(inm?.notas);
   if (guardados && guardados.length > 0) {
@@ -951,7 +953,7 @@ export const resolverPeriodosPendientesInmueble = (
     return Array.from(setVig).sort();
   }
 
-  // Sin [PERIODOS_PENDIENTES:...]: retroceder desde el último mes vencido saltando meses explícitamente excluidos en notas
+  // Sin [PERIODOS_PENDIENTES:...]: retroceder desde el último mes vencido saltando meses explícitamente excluidos en notas o ya pagados
   let y = hoy.getFullYear();
   let m0 = hoy.getMonth();
   try {
