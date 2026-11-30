@@ -797,14 +797,26 @@ export default function ServiciosEspecialesPage() {
                       <td className="px-4 py-3 text-slate-600 max-w-xs truncate" title={s.descripcion}>{s.descripcion}</td>
                       <td className="px-4 py-3 text-slate-500 whitespace-nowrap text-xs">
                         {(() => {
-                          const fHasta = (s as any).fecha_evento_hasta || String((s as any).notas || '').match(/\[FECHA_HASTA:([^\]]*)\]/)?.[1];
+                          const fEmision = (s as any).fecha_emision_factura;
+                          const fCreacion = (s as any).created_at ? String((s as any).created_at).slice(0, 10) : '';
+                          const fSolicitud = (s.fecha && (s as any).fecha_evento && s.fecha === (s as any).fecha_evento && fCreacion)
+                            ? fCreacion
+                            : (s.fecha || fCreacion);
+                          const fPrincipal = fEmision || fSolicitud;
                           const fDesde = (s as any).fecha_evento || s.fecha;
-                          if (fHasta && fDesde && fDesde !== fHasta) {
-                            const [y1, m1, d1] = fDesde.split('-');
-                            const [y2, m2, d2] = fHasta.split('-');
-                            return `${d1}/${m1} al ${d2}/${m2}/${y2}`;
-                          }
-                          return s.fecha;
+                          const fHasta = (s as any).fecha_evento_hasta || String((s as any).notas || '').match(/\[FECHA_HASTA:([^\]]*)\]/)?.[1];
+                          return (
+                            <div className="flex flex-col space-y-0.5">
+                              <span className="font-semibold text-slate-700" title="Fecha de emisión de factura / solicitud">
+                                {fPrincipal}
+                              </span>
+                              {fDesde && fDesde !== fPrincipal && (
+                                <span className="text-[11px] text-slate-400">
+                                  Servicio: {fHasta && fDesde !== fHasta ? `${fDesde} al ${fHasta}` : fDesde}
+                                </span>
+                              )}
+                            </div>
+                          );
                         })()}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-slate-800">

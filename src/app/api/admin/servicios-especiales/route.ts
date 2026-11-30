@@ -68,10 +68,11 @@ export async function GET(request: Request) {
       return NextResponse.json([]);
     }
 
-    // Cruzar con pagos_reportados aprobados/activos para enriquecer fecha_pago, fechas_transaccion y monto_pagado real del recibo
+    // Cruzar con pagos_reportados aprobados/activos para enriquecer fecha_pago, fechas_transaccion, fecha_emision_factura y monto_pagado real del recibo
     const refs = Array.from(new Set((data || []).map((s: any) => String(s.referencia || '').trim().toUpperCase()).filter(Boolean)));
     const idents = Array.from(new Set((data || []).map((s: any) => String(s.identidad || '').trim()).filter(Boolean)));
     const fechaPagoPorRef = new Map<string, string>();
+    const fechaEmisionPorRef = new Map<string, string>();
     const fechasTransListPorRef = new Map<string, string[]>();
     const montoPagadoPorRef = new Map<string, number>();
     const montoFacturaPorRef = new Map<string, number>();
@@ -92,6 +93,8 @@ export async function GET(request: Request) {
           if (!d) return '';
           const str = String(d).trim();
           if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+          const mDmy = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+          if (mDmy) return `${mDmy[3]}-${mDmy[2]}-${mDmy[1]}`;
           const x = new Date(str);
           return isNaN(x.getTime()) ? '' : new Date(x.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
         };
@@ -134,6 +137,23 @@ export async function GET(request: Request) {
           else if (fFpMatch && (!fTx || (fTx === createdYmd && fFpMatch !== createdYmd))) fTrans = fFpMatch;
           else if (fBanco && fTx === createdYmd && fBanco !== createdYmd) fTrans = fBanco;
           else fTrans = fTx || fPaMatch || fFpMatch || fBanco || toVE(det.fecha_ingreso_caja || p.created_at);
+
+          const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
+          const fd = det?.factura_digital || {};
+          const createdNonPlaceholder = (p.created_at && !String(p.created_at).includes('T16:00:00'))
+            ? toVE(p.created_at)
+            : '';
+          const fEmisionFact =
+            toVE(det?.fecha_emision_override) ||
+            ((fd?.emitida || fd?.numero_documento || fd?.numero_control)
+              ? (toVE(fd?.fecha_emision) || toVE(fd?.raw_response?.resultado?.fechaEmision))
+              : '') ||
+            toVE(rc0?.fechaEmision) ||
+            toVE(det?.fecha_conciliado) ||
+            createdNonPlaceholder ||
+            toVE(det?.recibo_digital?.fecha) ||
+            '';
+
           const txDatesSet = new Set<string>();
           if (fTrans) txDatesSet.add(fTrans);
           if (Array.isArray(det.formasPago) && det.formasPago.length > 1) {
@@ -147,6 +167,9 @@ export async function GET(request: Request) {
           const mFact = Number(det.factura_digital?.monto_total ?? det.monto_neto_factura ?? det.monto_factura ?? 0) || 0;
 
           uniqueRefs.forEach((rCode: string) => {
+            if (fEmisionFact && !fechaEmisionPorRef.has(rCode)) {
+              fechaEmisionPorRef.set(rCode, fEmisionFact);
+            }
             const prevDates = fechasTransListPorRef.get(rCode) || [];
             txDatesSet.forEach(d => { if (!prevDates.includes(d)) prevDates.push(d); });
             prevDates.sort();
@@ -172,6 +195,7 @@ export async function GET(request: Request) {
       return {
         ...s,
         fecha_pago: fechaPagoPorRef.get(refU) || null,
+        fecha_emision_factura: fechaEmisionPorRef.get(refU) || null,
         fechas_transaccion: fechasTransListPorRef.get(refU) || [],
         monto_pagado: montoFacturaPorRef.get(refU) || montoPagadoPorRef.get(refU) || null,
         contacto: s.contacto || String(s.notas || '').match(/\[CONTACTO:([^\]]*)\]/)?.[1] || '',

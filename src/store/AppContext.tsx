@@ -444,13 +444,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setAuditLogs(dbAuditLogs || []);
 
       // Información del padre para condominios (resolver nombre de condominio padre)
-      const parentInfoMap = new Map<string, { nombre: string; isComercial: boolean }>();
+      const parentInfoMap = new Map<string, { nombre: string; isComercial: boolean; identidad?: string }>();
 
       (apiCondominios || []).forEach((c: any) => {
         const cCod = c.codigo_inmueble || c.id;
         const cName = c.nombre || c.razon_social || 'Condominio';
         if (cCod) {
-          parentInfoMap.set(cCod, { nombre: cName, isComercial: true });
+          parentInfoMap.set(cCod, { nombre: cName, isComercial: true, identidad: c.identidad });
         }
       });
 
@@ -463,10 +463,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
                         rawName.toUpperCase().includes('COMERCIAL') ||
                         rawName.toUpperCase().includes('C.C.');
           if (!parentInfoMap.has(cod)) {
-            parentInfoMap.set(cod, { nombre: rawName, isComercial: isCom });
+            parentInfoMap.set(cod, { nombre: rawName, isComercial: isCom, identidad: row.identidad });
           }
           if (row.id && !parentInfoMap.has(row.id)) {
-            parentInfoMap.set(row.id, { nombre: rawName, isComercial: isCom });
+            parentInfoMap.set(row.id, { nombre: rawName, isComercial: isCom, identidad: row.identidad });
           }
         }
       });
@@ -576,10 +576,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
 
         // Agrupación jerárquica:
-        // Se unifican los contenedores N/A con sus actividades hijas vinculadas por padre_id.
-        // Los locales de condominios se agrupan en su contenedor local padre_id (NO en el condominio matriz).
-        // Los inmuebles independientes NUNCA se unifican entre sí por cédula/RIF.
-        const parentKey = row.padre_id && parentInfoMap.has(row.padre_id)
+        // Se unifican los contenedores N/A con sus actividades hijas vinculadas por padre_id únicamente si pertenecen al mismo titular (RIF/Cédula).
+        // Si una filial tiene un RIF distinto al del contenedor matriz, se mantiene como ficha independiente bajo su propio RIF.
+        const cleanRif = (s: any) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const parentIdentClean = pNormalInfo?.identidad ? cleanRif(pNormalInfo.identidad) : '';
+        const rowIdentClean = cleanRif(row.identidad);
+        const sameOwnerAsParent = !parentIdentClean || !rowIdentClean || parentIdentClean === rowIdentClean;
+        const parentKey = row.padre_id && parentInfoMap.has(row.padre_id) && sameOwnerAsParent
           ? row.padre_id
           : null;
         const groupKey = parentKey || cod || row.id || row.identidad;

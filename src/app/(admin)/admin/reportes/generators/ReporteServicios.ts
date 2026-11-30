@@ -17,6 +17,8 @@ const fechaVE = (d: any): string => {
   if (!d) return '';
   const s = String(d).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const mDmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (mDmy) return `${mDmy[3]}-${mDmy[2]}-${mDmy[1]}`;
   const x = new Date(s);
   return isNaN(x.getTime()) ? '' : new Date(x.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
 };
@@ -68,10 +70,12 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
   }
 
   // 2. Cargar pagos vinculados (filtrando directamente por identidades de los servicios para no truncar pagos con el límite general)
-  // para determinar fecha(s) de transacción bancaria exacta(s) y monto total pagado/facturado
+  // para determinar fecha(s) de transacción bancaria exacta(s), fecha de emisión de factura y monto total pagado/facturado
   const pagoFechasListPorRef = new Map<string, string[]>();
   const pagoFechaUltimaPorRef = new Map<string, string>();
   const pagoFechaPorId = new Map<string, string>();
+  const pagoFechaEmisionPorRef = new Map<string, string>();
+  const pagoFechaEmisionPorId = new Map<string, string>();
   const pagoMontoPorRef = new Map<string, number>();
   const pagoMontoFacturaPorRef = new Map<string, number>();
   const pagoMontoPorId = new Map<string, number>();
@@ -156,10 +160,29 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
       else if (fFpMatch && (!fTx || (fTx === createdYmd && fFpMatch !== createdYmd))) fTrans = fFpMatch;
       else if (fBanco && fTx === createdYmd && fBanco !== createdYmd) fTrans = fBanco;
       else fTrans = fTx || fPaMatch || fFpMatch || fBanco || fechaVE(det.fecha_ingreso_caja || p.created_at);
+
+      // Fecha real de emisión de la factura o recibo oficial emitido al conciliar/cobrar el servicio
+      const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
+      const fd = det?.factura_digital || {};
+      const createdNonPlaceholder = (p.created_at && !String(p.created_at).includes('T16:00:00'))
+        ? fechaVE(p.created_at)
+        : '';
+      const fEmisionFactura =
+        fechaVE(det?.fecha_emision_override) ||
+        ((fd?.emitida || fd?.numero_documento || fd?.numero_control)
+          ? (fechaVE(fd?.fecha_emision) || fechaVE(fd?.raw_response?.resultado?.fechaEmision))
+          : '') ||
+        fechaVE(rc0?.fechaEmision) ||
+        fechaVE(det?.fecha_conciliado) ||
+        createdNonPlaceholder ||
+        fechaVE(det?.recibo_digital?.fecha) ||
+        '';
+
       const montoPagoRaw = Number(p.monto ?? det.monto_conciliado ?? det.monto_factura ?? det.total_seleccionado ?? 0) || 0;
       const montoFacturaOficial = Number(det.factura_digital?.monto_total ?? det.monto_neto_factura ?? det.monto_factura ?? det.total_seleccionado ?? 0) || 0;
 
       if (p.id && fTrans) pagoFechaPorId.set(String(p.id), fTrans);
+      if (p.id && fEmisionFactura) pagoFechaEmisionPorId.set(String(p.id), fEmisionFactura);
       if (p.id && montoPagoRaw > 0) pagoMontoPorId.set(String(p.id), r2(montoPagoRaw));
 
       const servsEnPago = [
@@ -190,6 +213,9 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
 
       const uniqueServs = Array.from(refsSet);
       uniqueServs.forEach((refS: string) => {
+        if (fEmisionFactura) {
+          pagoFechaEmisionPorRef.set(refS, fEmisionFactura);
+        }
         if (fechasTransPago.length > 0) {
           const prevList = pagoFechasListPorRef.get(refS) || [];
           fechasTransPago.forEach(ft => {
@@ -409,11 +435,17 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
     const tipoKey = String(s.tipo || '').toLowerCase();
     const tipoLabel = TIPO_LABEL[tipoKey] || String(s.tipo || 'Servicio Especial');
 
-    // Fecha de emisión
+    // Fecha de emisión de factura (prioriza la fecha real de emisión de factura digital / recibo de caja del pago; si aún está pendiente, la fecha de solicitud)
+    const refUpperEmision = String(s.referencia || '').trim().toUpperCase();
+    const fEmisionDetectada =
+      (refUpperEmision ? pagoFechaEmisionPorRef.get(refUpperEmision) : '') ||
+      (s.pago_id ? pagoFechaEmisionPorId.get(String(s.pago_id)) : '') ||
+      (s.fecha_emision_factura ? fechaVE(s.fecha_emision_factura) : '');
     const fCreacion = s.created_at ? fechaVE(s.created_at) : '';
-    const fEmisionISO = (s.fecha && s.fecha_evento && s.fecha === s.fecha_evento && fCreacion)
+    const fSolicitudISO = (s.fecha && s.fecha_evento && s.fecha === s.fecha_evento && fCreacion)
       ? fCreacion
       : (fechaVE(s.fecha) || fCreacion);
+    const fEmisionISO = fEmisionDetectada || fSolicitudISO;
     const fechaEmisionTexto = fEmisionISO ? dmy(fEmisionISO) : '';
 
     // Código (URB... si existe, o referencia del servicio)
