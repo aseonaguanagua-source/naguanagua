@@ -698,7 +698,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   // Monto conciliado: auto-fill segun estatus
   const montoConciliadoInicialNum = (() => {
     const mc = det.monto_conciliado ? parseLocalFloat(det.monto_conciliado) : 0;
-    if (mc > 0) return mc;
+    if (mc > 0 && mc >= montoReportadoNum) return mc;
     return montoReportadoNum;
   })();
   const [montoConciliado, setMontoConciliado] = useState<string>(
@@ -1807,8 +1807,17 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                   ? det.deuda_previa.find((dp: any) => String(dp?.inmueble || '').toUpperCase() === inmCod || dp?.id === inm.id)
                   : null;
                 const prevMesesSnap = prevSnap && prevSnap.meses_deuda != null ? parseInt(String(prevSnap.meses_deuda), 10) : null;
-                // Evitar descontar dos veces si un pago hermano (ej. Punto de Venta) ya redujo meses_deuda previamente
-                if (prevMesesSnap !== null && !isNaN(prevMesesSnap) && numMesesInm <= Math.max(0, prevMesesSnap - mesesPagados)) {
+                // Evitar descontar dos veces ÚNICAMENTE si un pago hermano (ej. Punto de Venta o multi-transferencia por el MISMO recibo M1)
+                // ya redujo meses_deuda previamente. Si el contribuyente reportó pagos separados por recibos/períodos distintos
+                // (ej. pago 1 por M1/Septiembre y pago 2 por M2/Octubre mientras el pago 1 seguía 'Por Verificar'), SÍ debe descontar este mes.
+                const esMultiMismoReciboYaDescontado = Boolean(
+                  det.es_abono ||
+                  det.abono_completado ||
+                  det.pago_vinculado ||
+                  det.pago_principal_id ||
+                  (pagosVinculados && pagosVinculados.length > 1)
+                );
+                if (esMultiMismoReciboYaDescontado && prevMesesSnap !== null && !isNaN(prevMesesSnap) && numMesesInm <= Math.max(0, prevMesesSnap - mesesPagados)) {
                   continue;
                 }
                 const nuevoMeses = Math.max(0, numMesesInm - mesesPagados);
@@ -2567,9 +2576,9 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                   type="text"
                   inputMode="decimal"
                 />
-                {estatus === 'Aprobado' && montoConciliadoNum >= totalBancosRequerido + 5.00 && (
+                {estatus === 'Aprobado' && montoConciliadoNum > totalAPagarCalc + 0.05 && (
                   <p className="text-[11px] text-emerald-600 mt-1 font-bold">
-                    ✓ Excedente de Bs. {fmt(montoConciliadoNum - totalBancosRequerido)} {det.saldo_favor_acreditado ? 'acreditado' : 'se acreditará'} como Saldo a Favor con Nota de Crédito.
+                    ✓ Excedente de Bs. {fmt(montoConciliadoNum - totalAPagarCalc)} se acreditará como Saldo a Favor con Nota de Crédito.
                   </p>
                 )}
               </div>
@@ -2663,10 +2672,10 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                   <span className="font-bold font-mono">Bs. {fmt(montoReportadoNum)}</span>
                 </div>
               )}
-              {estatus === 'Aprobado' && montoConciliadoNum >= totalBancosRequerido + 5.00 && (
+              {estatus === 'Aprobado' && montoConciliadoNum > totalAPagarCalc + 0.05 && (
                 <div className="flex justify-between text-sm border-t pt-1 mt-1 text-emerald-700 font-bold bg-emerald-50/70 p-2 rounded">
                   <span>Saldo a Favor Generado (Nota de Crédito)</span>
-                  <span>+ {fmt(montoConciliadoNum - totalBancosRequerido)}</span>
+                  <span>+ {fmt(montoConciliadoNum - totalAPagarCalc)}</span>
                 </div>
               )}
               {/* Alerta de monto insuficiente */}
