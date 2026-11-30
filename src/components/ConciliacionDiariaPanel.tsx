@@ -1,5 +1,6 @@
 'use client';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import ExcelJS from 'exceljs';
 import {
   CreditCard,
   BarChart3,
@@ -11,6 +12,8 @@ import {
   RotateCcw,
   Calendar,
   Building2,
+  FileSpreadsheet,
+  Upload,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAppContext } from '@/store/AppContext';
@@ -252,7 +255,11 @@ export default function ConciliacionDiariaPanel({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [importingBank, setImportingBank] = useState<'banesco' | 'bancamiga' | null>(null);
+  const [agruparFinDeSemanaLunes, setAgruparFinDeSemanaLunes] = useState(true);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
+  const banescoFileInputRef = useRef<HTMLInputElement | null>(null);
+  const bancamigaFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Datos guardados en sistema_config
   const [cierresPos, setCierresPos] = useState<Record<string, CierrePosEntry>>({});
@@ -648,7 +655,10 @@ export default function ConciliacionDiariaPanel({
       .filter((d) => {
         const obj = agrupado.get(d)!;
         const ov = consolidadoOverrides[d];
-        return r2(obj.puntoBs) > 0 || r2(obj.transfBs) > 0 || Boolean(ov);
+        const hasSavedBank =
+          (ov?.banescoBs !== null && ov?.banescoBs !== undefined && Number(ov.banescoBs) > 0) ||
+          (ov?.bancamigaBs !== null && ov?.bancamigaBs !== undefined && Number(ov.bancamigaBs) > 0);
+        return r2(obj.puntoBs) > 0 || r2(obj.transfBs) > 0 || hasSavedBank;
       })
       .sort();
 
@@ -778,6 +788,249 @@ export default function ConciliacionDiariaPanel({
       alert('Error al guardar Consolidado Diario: ' + (e.message || e));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Extraer texto limpio de cualquier celda de ExcelJS
+  const extraerTextoCeldaExcel = (val: any): string => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'string' || typeof val === 'number') return String(val).trim();
+    if (val instanceof Date) return val.toISOString().slice(0, 10);
+    if (typeof val === 'object') {
+      if (Array.isArray(val.richText)) {
+        return val.richText.map((rt: any) => rt?.text || '').join('').trim();
+      }
+      if (val.result !== undefined && val.result !== null) {
+        return String(val.result).trim();
+      }
+      if (val.text !== undefined) {
+        return String(val.text).trim();
+      }
+    }
+    return '';
+  };
+
+  // Extraer fecha YYYY-MM-DD de una celda de Excel
+  const extraerFechaCeldaExcel = (val: any): string | null => {
+    if (val === null || val === undefined) return null;
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return val.toISOString().slice(0, 10);
+    }
+    if (typeof val === 'object' && val.result instanceof Date && !isNaN(val.result.getTime())) {
+      return val.result.toISOString().slice(0, 10);
+    }
+    const str = extraerTextoCeldaExcel(val);
+    if (!str) return null;
+    const mDmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+    if (mDmy) {
+      const dd = mDmy[1].padStart(2, '0');
+      const mm = mDmy[2].padStart(2, '0');
+      const yy = mDmy[3].length === 2 ? `20${mDmy[3]}` : mDmy[3];
+      return `${yy}-${mm}-${dd}`;
+    }
+    const mYmd = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    if (mYmd) {
+      return `${mYmd[1]}-${mYmd[2].padStart(2, '0')}-${mYmd[3].padStart(2, '0')}`;
+    }
+    return null;
+  };
+
+  // Extraer número en centavos de una celda de Excel (soporta número, fórmula o texto es-VE)
+  const extraerCentavosCeldaExcel = (val: any): number => {
+    if (val === null || val === undefined) return 0;
+    if (typeof val === 'number') return isNaN(val) ? 0 : Math.round(val * 100);
+    if (typeof val === 'object' && val.result !== undefined && val.result !== null) {
+      if (typeof val.result === 'number') return isNaN(val.result) ? 0 : Math.round(val.result * 100);
+      return Math.round(parseMontoNumero(String(val.result)) * 100);
+    }
+    const txt = extraerTextoCeldaExcel(val).replace(/^Bs\.?\s*/i, '').trim();
+    if (!txt) return 0;
+    return Math.round(parseMontoNumero(txt) * 100);
+  };
+
+  // Importar archivo Excel de Estado de Cuenta (Banesco o Bancamiga), calcular automáticamente por día y guardar
+  const handleImportarEstadoCuentaExcel = async (
+    banco: 'banesco' | 'bancamiga',
+    file: File | undefined | null
+  ) => {
+    if (!file) return;
+    setImportingBank(banco);
+    setSaveSuccessMsg('');
+    try {
+      const buffer = await file.arrayBuffer();
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(buffer);
+
+      const ws = wb.worksheets[0];
+      if (!ws) throw new Error('El archivo Excel no contiene hojas válidas.');
+
+      // Detectar columnas de Fecha y Crédito/Monto si hay encabezado; o detectar automáticamente por fila
+      let colFecha = 0;
+      let colCredito = 0;
+      let headerRowNum = 0;
+
+      ws.eachRow((row, rowNumber) => {
+        if (headerRowNum > 0 || rowNumber > 20) return;
+        let foundFecha = 0;
+        let foundCredito = 0;
+        row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+          const txt = extraerTextoCeldaExcel(cell.value)
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          if (!foundFecha && (txt === 'fecha' || txt.includes('fecha'))) {
+            foundFecha = colNumber;
+          }
+          if (
+            txt === 'credito' ||
+            txt === 'creditos' ||
+            txt === 'haber' ||
+            txt === 'monto' ||
+            txt === 'importe' ||
+            txt.includes('credito')
+          ) {
+            foundCredito = colNumber;
+          }
+        });
+        if (foundFecha > 0 && foundCredito > 0) {
+          colFecha = foundFecha;
+          colCredito = foundCredito;
+          headerRowNum = rowNumber;
+        }
+      });
+
+      const centavosPorDia: Record<string, number> = {};
+      let totalCentavosArchivo = 0;
+      let movimientosContados = 0;
+
+      ws.eachRow((row, rowNumber) => {
+        if (headerRowNum > 0 && rowNumber <= headerRowNum) return;
+
+        let fechaIso: string | null = null;
+        let centavos = 0;
+
+        if (colFecha > 0 && colCredito > 0) {
+          fechaIso = extraerFechaCeldaExcel(row.getCell(colFecha).value);
+          centavos = extraerCentavosCeldaExcel(row.getCell(colCredito).value);
+        }
+
+        // Fallback inteligente para estados de cuenta sin encabezado estándar (ej. Banesco 4 columnas: Fecha | Ref | Concepto | Monto)
+        if (!fechaIso) {
+          let firstDateCol = 0;
+          let lastNumericCents = 0;
+          row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+            if (!firstDateCol) {
+              const f = extraerFechaCeldaExcel(cell.value);
+              if (f) {
+                firstDateCol = colNumber;
+                fechaIso = f;
+                return;
+              }
+            } else if (colNumber > firstDateCol) {
+              // Ignorar columna de referencia si hay más columnas a la derecha
+              const cVal = cell.value;
+              const isFormulaSum =
+                cVal && typeof cVal === 'object' && typeof (cVal as any).formula === 'string' && /SUM/i.test((cVal as any).formula);
+              if (!isFormulaSum) {
+                const c = extraerCentavosCeldaExcel(cVal);
+                if (c > 0) lastNumericCents = c;
+              }
+            }
+          });
+          if (fechaIso && centavos === 0) {
+            centavos = lastNumericCents;
+          }
+        }
+
+        if (!fechaIso || centavos <= 0) return;
+
+        let targetIso = fechaIso;
+        if (agruparFinDeSemanaLunes) {
+          const dt = new Date(`${fechaIso}T00:00:00Z`);
+          if (!isNaN(dt.getTime())) {
+            const dow = dt.getUTCDay(); // 6 = Sábado, 0 = Domingo
+            if (dow === 6) {
+              dt.setUTCDate(dt.getUTCDate() + 2);
+              targetIso = dt.toISOString().slice(0, 10);
+            } else if (dow === 0) {
+              dt.setUTCDate(dt.getUTCDate() + 1);
+              targetIso = dt.toISOString().slice(0, 10);
+            }
+          }
+        }
+
+        centavosPorDia[targetIso] = (centavosPorDia[targetIso] || 0) + centavos;
+        totalCentavosArchivo += centavos;
+        movimientosContados += 1;
+      });
+
+      if (movimientosContados === 0) {
+        throw new Error('No se encontraron movimientos con fecha y monto válidos en el archivo Excel seleccionado.');
+      }
+
+      const dFromStr = String(fechaInicio || '').slice(0, 10);
+      const dToStr = String(fechaFin || '').slice(0, 10);
+      const fieldKey = banco === 'banesco' ? 'banescoBs' : 'bancamigaBs';
+      const nowIso = new Date().toISOString();
+
+      // Construir nuevos overrides: limpiar el banco importado dentro del período activo y cargar los montos exactos del Excel
+      const merged: Record<string, ConsolidadoDiarioEntry> = { ...consolidadoOverrides };
+      const allRelevantDates = new Set<string>([
+        ...filasConsolidadoDiario.map((f) => f.dia),
+        ...Object.keys(centavosPorDia),
+        ...Object.keys(merged).filter((d) => (!dFromStr || d >= dFromStr) && (!dToStr || d <= dToStr)),
+      ]);
+
+      allRelevantDates.forEach((dia) => {
+        if ((dFromStr && dia < dFromStr) || (dToStr && dia > dToStr)) return;
+        const curOv = merged[dia] || {};
+        const curInp = consInputs[dia];
+        const fila = filasConsolidadoDiario.find((x) => x.dia === dia);
+        const euroVal = r2(
+          parseMontoNumero(curInp?.euro) ||
+          (curOv.euro !== undefined && curOv.euro !== null ? Number(curOv.euro) : 0) ||
+          fila?.autoEuro ||
+          tcmmv ||
+          1007.4
+        );
+        const ucdVal = r2(
+          parseMontoNumero(curInp?.ucd) ||
+          (curOv.ucd !== undefined && curOv.ucd !== null ? Number(curOv.ucd) : 0) ||
+          euroVal
+        );
+
+        const nuevoMontoBanco = centavosPorDia[dia] ? Number((centavosPorDia[dia] / 100).toFixed(2)) : null;
+
+        merged[dia] = {
+          ...curOv,
+          euro: euroVal,
+          ucd: ucdVal,
+          [fieldKey]: nuevoMontoBanco,
+          updatedAt: nowIso,
+        };
+      });
+
+      const { error } = await supabase
+        .from('sistema_config')
+        .upsert({ id: 'monto_diario_recaudado_diario', valor: JSON.stringify(merged) }, { onConflict: 'id' });
+      if (error) throw error;
+
+      setConsolidadoOverrides(merged);
+      const nombreBanco = banco === 'banesco' ? 'BANESCO' : 'BANCAMIGA';
+      const totalExactoBs = (totalCentavosArchivo / 100).toLocaleString('es-VE', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      setSaveSuccessMsg(
+        `¡Estado de Cuenta ${nombreBanco} importado y cuadrado automáticamente! (${movimientosContados} movimientos · ${Object.keys(centavosPorDia).length} días · Total exacto: Bs. ${totalExactoBs}). Puede editar cualquier casilla manualmente si lo desea.`
+      );
+      setTimeout(() => setSaveSuccessMsg(''), 9000);
+    } catch (e: any) {
+      alert('Error al importar Estado de Cuenta Excel: ' + (e.message || e));
+    } finally {
+      setImportingBank(null);
+      if (banescoFileInputRef.current) banescoFileInputRef.current.value = '';
+      if (bancamigaFileInputRef.current) bancamigaFileInputRef.current.value = '';
     }
   };
 
@@ -1194,6 +1447,52 @@ export default function ConciliacionDiariaPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={banescoFileInputRef}
+            type="file"
+            accept=".xlsx,.xls"
+            className="hidden"
+            onChange={(e) => handleImportarEstadoCuentaExcel('banesco', e.target.files?.[0])}
+          />
+          <input
+            ref={bancamigaFileInputRef}
+            type="file"
+            accept=".xlsx,.xls"
+            className="hidden"
+            onChange={(e) => handleImportarEstadoCuentaExcel('bancamiga', e.target.files?.[0])}
+          />
+          <label
+            className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 cursor-pointer select-none"
+            title="Si está activo, los movimientos bancarios del sábado y domingo del Excel se suman automáticamente al lunes siguiente (igual que el consolidado de tesorería)"
+          >
+            <input
+              type="checkbox"
+              checked={agruparFinDeSemanaLunes}
+              onChange={(e) => setAgruparFinDeSemanaLunes(e.target.checked)}
+              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            Sumar Sáb/Dom al Lunes
+          </label>
+          <button
+            type="button"
+            onClick={() => banescoFileInputRef.current?.click()}
+            disabled={Boolean(importingBank) || loading}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+            title="Sube el Excel del Estado de Cuenta de Banesco para calcular y cuadrar automáticamente todos los días"
+          >
+            <Upload size={14} />
+            {importingBank === 'banesco' ? 'Importando Banesco...' : 'Subir Excel Banesco'}
+          </button>
+          <button
+            type="button"
+            onClick={() => bancamigaFileInputRef.current?.click()}
+            disabled={Boolean(importingBank) || loading}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-sky-900 bg-sky-100 hover:bg-sky-200 border border-sky-300 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+            title="Sube el Excel del Estado de Cuenta de Bancamiga para calcular y cuadrar automáticamente todos los días"
+          >
+            <Upload size={14} />
+            {importingBank === 'bancamiga' ? 'Importando Bancamiga...' : 'Subir Excel Bancamiga'}
+          </button>
           <button
             type="button"
             onClick={cargarTodo}
