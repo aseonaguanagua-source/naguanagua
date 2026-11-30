@@ -68,18 +68,26 @@ export async function GET(request: Request) {
       return NextResponse.json([]);
     }
 
-    // Cruzar con pagos_reportados aprobados/activos para enriquecer fecha_pago y monto_pagado real del recibo
+    // Cruzar con pagos_reportados aprobados/activos para enriquecer fecha_pago, fechas_transaccion y monto_pagado real del recibo
     const refs = Array.from(new Set((data || []).map((s: any) => String(s.referencia || '').trim().toUpperCase()).filter(Boolean)));
+    const idents = Array.from(new Set((data || []).map((s: any) => String(s.identidad || '').trim()).filter(Boolean)));
     const fechaPagoPorRef = new Map<string, string>();
+    const fechasTransListPorRef = new Map<string, string[]>();
     const montoPagadoPorRef = new Map<string, number>();
-    if (refs.length > 0) {
+    const montoFacturaPorRef = new Map<string, number>();
+    if (refs.length > 0 && idents.length > 0) {
       try {
-        const { data: pagosData } = await supabase
-          .from('pagos_reportados')
-          .select('id, monto, estado, created_at, detalles')
-          .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
-          .order('created_at', { ascending: false })
-          .limit(3000);
+        const pagosData: any[] = [];
+        for (let i = 0; i < idents.length; i += 200) {
+          const chunk = idents.slice(i, i + 200);
+          const { data: pChunk } = await supabase
+            .from('pagos_reportados')
+            .select('id, identidad, monto, estado, created_at, detalles')
+            .in('identidad', chunk)
+            .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
+            .order('created_at', { ascending: false });
+          if (pChunk) pagosData.push(...pChunk);
+        }
         const toVE = (d: any): string => {
           if (!d) return '';
           const str = String(d).trim();
@@ -97,12 +105,33 @@ export async function GET(request: Request) {
           ];
           const uniqueRefs = Array.from(new Set(servs.map((it: any) => String(typeof it === 'string' ? it : (it?.referencia || it?.id || '')).trim().toUpperCase()).filter(Boolean)));
           if (uniqueRefs.length === 0) return;
-          const fPag = toVE(det.fecha_transaccion || det.fecha_ingreso_caja || p.created_at || det.fecha_banco);
+
+          const fTrans = toVE(det.fecha_transaccion || det.fecha_banco || det.fecha_ingreso_caja || p.created_at);
+          const txDatesSet = new Set<string>();
+          if (fTrans) txDatesSet.add(fTrans);
+          if (Array.isArray(det.formasPago) && det.formasPago.length > 1) {
+            det.formasPago.forEach((fp: any) => {
+              const fpD = toVE(fp?.fecha || fp?.fecha_transaccion);
+              if (fpD) txDatesSet.add(fpD);
+            });
+          }
+
           const mPag = Number(p.monto ?? det.monto_conciliado ?? det.monto_factura ?? det.total_seleccionado ?? 0) || 0;
+          const mFact = Number(det.factura_digital?.monto_total ?? det.monto_neto_factura ?? det.monto_factura ?? 0) || 0;
+
           uniqueRefs.forEach((rCode: string) => {
-            if (fPag && !fechaPagoPorRef.has(rCode)) fechaPagoPorRef.set(rCode, fPag);
-            if (mPag > 0 && uniqueRefs.length === 1) {
-              montoPagadoPorRef.set(rCode, Math.round(((montoPagadoPorRef.get(rCode) || 0) + mPag) * 100) / 100);
+            const prevDates = fechasTransListPorRef.get(rCode) || [];
+            txDatesSet.forEach(d => { if (!prevDates.includes(d)) prevDates.push(d); });
+            prevDates.sort();
+            if (prevDates.length > 0) {
+              fechasTransListPorRef.set(rCode, prevDates);
+              fechaPagoPorRef.set(rCode, prevDates[prevDates.length - 1]);
+            }
+            if (uniqueRefs.length === 1) {
+              if (mFact > 0) montoFacturaPorRef.set(rCode, mFact);
+              if (mPag > 0 && !det.es_abono_integrado) {
+                montoPagadoPorRef.set(rCode, Math.round(((montoPagadoPorRef.get(rCode) || 0) + mPag) * 100) / 100);
+              }
             }
           });
         });
@@ -116,7 +145,8 @@ export async function GET(request: Request) {
       return {
         ...s,
         fecha_pago: fechaPagoPorRef.get(refU) || null,
-        monto_pagado: montoPagadoPorRef.get(refU) || null,
+        fechas_transaccion: fechasTransListPorRef.get(refU) || [],
+        monto_pagado: montoFacturaPorRef.get(refU) || montoPagadoPorRef.get(refU) || null,
         contacto: s.contacto || String(s.notas || '').match(/\[CONTACTO:([^\]]*)\]/)?.[1] || '',
         origen: s.origen || (s.notas?.includes('[ORIGEN:contribuyente]') ? 'contribuyente' : 'funcionario')
       };
