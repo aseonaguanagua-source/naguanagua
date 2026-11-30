@@ -5,8 +5,8 @@ import { Handshake, FileEdit, Plus, X, Search, Upload, Ban } from 'lucide-react'
 import { useAppContext } from '@/store/AppContext';
 import { supabase } from '@/lib/supabase';
 import { logAudit } from '@/lib/audit';
-import { calcularMensualidad, getFAR, isExoneradoTotalMultas } from '@/lib/calculos';
-import { calcularDeudaInmueble, mesesHistoricos } from '@/lib/deudaMensual';
+import { calcularMensualidad, getFAR, isExoneradoTotalMultas, isTerrenoInm, isCondominioPagoIndividual } from '@/lib/calculos';
+import { calcularDeudaInmueble, mesesHistoricos, codigosContenedoresNA, reglaCobroInmueble } from '@/lib/deudaMensual';
 
 export default function ConveniosPagoPage() {
   const { convenios, inmuebles, recibos, tcmmv, refreshData, refreshUserData } = useAppContext();
@@ -414,21 +414,38 @@ export default function ConveniosPagoPage() {
           return acc + (meses * mmv);
         }, 0);
 
+        const naCodes = codigosContenedoresNA(userInmuebles);
+        const inmsActivos = userInmuebles.filter((curr: any) => {
+          const est = String(curr.estado || 'Activo').trim().toLowerCase();
+          if (est === 'eliminado' || est === 'inactivo' || est === 'desactivado') return false;
+          if (naCodes.includes(curr.inmueble)) return false;
+          if (isTerrenoInm(curr)) return false;
+          return true;
+        });
+
         let totalBaseInmueblesBs = 0;
         let totalIvaInmueblesBs = 0;
         let totalMultasInmueblesBs = 0;
 
-        const totalOrdenanzaInmueblesBs = userInmuebles.reduce((acc, curr) => {
+        const totalOrdenanzaInmueblesBs = inmsActivos.reduce((acc, curr) => {
           const congelada = parseFloat(curr.deuda_congelada_bs) || parseFloat(curr.DeudaCongelada) || 0;
           if (congelada > 0) {
             totalBaseInmueblesBs += congelada;
             return acc + congelada;
           }
-          const meses = Math.max(1, parseInt(curr.meses_deuda || '1') || 1);
+          const regla = reglaCobroInmueble(curr, naCodes, identidad);
+          const multaFija = isExoneradoTotalMultas(curr) ? 0 : (parseFloat(curr.multa_bs || '0') || 0);
+          if (regla === 'solo_multa') {
+            totalMultasInmueblesBs += multaFija;
+            return acc + multaFija;
+          }
+          const meses = parseInt(curr.meses_deuda || '0') || 0;
+          if (meses <= 0) return acc;
           const inmConMeses = { ...curr, meses_deuda: meses };
           const d = calcularDeudaInmueble(inmConMeses, tasaEfectiva, mesesHistoricos(inmConMeses));
-          const multaManual = isExoneradoTotalMultas(curr) ? 0 : (parseFloat(curr.multa_bs || '0') || 0);
-          const multaFinal = isExoneradoTotalMultas(curr) ? 0 : Math.max(d.multa, multaManual);
+          const multaFinal = isExoneradoTotalMultas(curr)
+            ? 0
+            : (isCondominioPagoIndividual(curr) ? multaFija : d.multa);
           totalBaseInmueblesBs += d.base;
           totalIvaInmueblesBs += d.iva;
           totalMultasInmueblesBs += multaFinal;
@@ -447,9 +464,7 @@ export default function ConveniosPagoPage() {
           const iva = esRes ? 0 : Math.round(base * 0.16 * 100) / 100;
           const mesesConMora = Math.max(0, meses - 1);
           const tasaMora = esRes ? 0.10 : 0.12;
-          const multaCalc = Math.round(mesesConMora * bMes * tasaMora * 100) / 100;
-          const multaManual = parseFloat(curr.multa_bs || '0') || 0;
-          const multaFinal = Math.max(multaCalc, multaManual);
+          const multaFinal = Math.round(mesesConMora * bMes * tasaMora * 100) / 100;
           totalBaseInmueblesBs += base;
           totalIvaInmueblesBs += iva;
           totalMultasInmueblesBs += multaFinal;
@@ -596,32 +611,53 @@ export default function ConveniosPagoPage() {
       // 1. Preparar datos de inmuebles a congelar
       const tasaAplicada = foundUser.tasaEfectiva || tcmmv || 993.18;
       const inmueblesUpdates = [];
-      const totalInmsCalc = foundUser.inmuebles.reduce((acc: number, inm: any) => {
+      const naCodesCreate = codigosContenedoresNA(foundUser.inmuebles || []);
+      const inmsActivosCreate = (foundUser.inmuebles || []).filter((inm: any) => {
+        const est = String(inm.estado || 'Activo').trim().toLowerCase();
+        if (est === 'eliminado' || est === 'inactivo' || est === 'desactivado') return false;
+        if (naCodesCreate.includes(inm.inmueble)) return false;
+        if (isTerrenoInm(inm)) return false;
+        return true;
+      });
+      const totalInmsCalc = inmsActivosCreate.reduce((acc: number, inm: any) => {
         const mmv = parseFloat(inm.DeudaMMV || inm.deuda_mmv || '0') || ((parseInt(inm.meses_deuda || '0') || 0) * (parseFloat(inm.mmv_mes || '0') || 0));
         const currentFrozen = parseFloat(inm.deuda_congelada_bs || inm.DeudaCongelada || '0');
+        const regla = reglaCobroInmueble(inm, naCodesCreate, foundUser.identidad);
+        const multaFija = isExoneradoTotalMultas(inm) ? 0 : (parseFloat(inm.multa_bs || '0') || 0);
+        if (regla === 'solo_multa') return acc + multaFija;
         if (mmv <= 0 && currentFrozen <= 0) return acc;
         if (currentFrozen > 0) return acc + currentFrozen;
-        const meses = Math.max(1, parseInt(inm.meses_deuda || '1') || 1);
+        const meses = parseInt(inm.meses_deuda || '0') || 0;
+        if (meses <= 0) return acc;
         const inmConMeses = { ...inm, meses_deuda: meses };
         const d = calcularDeudaInmueble(inmConMeses, tasaAplicada, mesesHistoricos(inmConMeses));
-        const multaManual = isExoneradoTotalMultas(inm) ? 0 : (parseFloat(inm.multa_bs || '0') || 0);
-        const multaFinal = isExoneradoTotalMultas(inm) ? 0 : Math.max(d.multa, multaManual);
+        const multaFinal = isExoneradoTotalMultas(inm)
+          ? 0
+          : (isCondominioPagoIndividual(inm) ? multaFija : d.multa);
         return acc + Math.round((d.base + d.iva + multaFinal) * 100) / 100;
       }, 0);
 
-      for (const inm of foundUser.inmuebles) {
+      for (const inm of inmsActivosCreate) {
         const mmv = parseFloat(inm.DeudaMMV || inm.deuda_mmv || '0') || ((parseInt(inm.meses_deuda || '0') || 0) * (parseFloat(inm.mmv_mes || '0') || 0));
         const currentFrozen = parseFloat(inm.deuda_congelada_bs || inm.DeudaCongelada || '0');
-        if (mmv > 0 || currentFrozen > 0) {
-          const meses = Math.max(1, parseInt(inm.meses_deuda || '1') || 1);
-          const inmConMeses = { ...inm, meses_deuda: meses };
-          const d = calcularDeudaInmueble(inmConMeses, tasaAplicada, mesesHistoricos(inmConMeses));
-          const multaManual = isExoneradoTotalMultas(inm) ? 0 : (parseFloat(inm.multa_bs || '0') || 0);
-          const multaFinal = isExoneradoTotalMultas(inm) ? 0 : Math.max(d.multa, multaManual);
-          const calcBs = Math.round((d.base + d.iva + multaFinal) * 100) / 100;
+        const regla = reglaCobroInmueble(inm, naCodesCreate, foundUser.identidad);
+        const multaFija = isExoneradoTotalMultas(inm) ? 0 : (parseFloat(inm.multa_bs || '0') || 0);
+        const meses = parseInt(inm.meses_deuda || '0') || 0;
+        if (mmv > 0 || currentFrozen > 0 || (regla === 'solo_multa' && multaFija > 0)) {
+          let calcBs = 0;
+          if (regla === 'solo_multa') {
+            calcBs = multaFija;
+          } else if (meses > 0) {
+            const inmConMeses = { ...inm, meses_deuda: meses };
+            const d = calcularDeudaInmueble(inmConMeses, tasaAplicada, mesesHistoricos(inmConMeses));
+            const multaFinal = isExoneradoTotalMultas(inm)
+              ? 0
+              : (isCondominioPagoIndividual(inm) ? multaFija : d.multa);
+            calcBs = Math.round((d.base + d.iva + multaFinal) * 100) / 100;
+          }
           const rawBs = currentFrozen > 0 ? currentFrozen : (calcBs > 0 ? calcBs : mmv * tasaAplicada);
           // Si solo hay 1 inmueble con deuda, o el usuario ajustó manualmente el monto a congelar, sincronizar con totalFijado
-          const bsToFreeze = foundUser.inmuebles.length === 1
+          const bsToFreeze = inmsActivosCreate.length === 1
             ? totalFijado
             : (totalInmsCalc > 0 ? Math.round((rawBs / totalInmsCalc) * totalFijado * 100) / 100 : rawBs);
           inmueblesUpdates.push({

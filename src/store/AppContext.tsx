@@ -962,7 +962,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               const iva2 = esRes ? 0 : r2(base2 * 0.16);
               const multa2 = r2(bMes * tasaMora * mesesConMora);
               const ret2 = (!esRes && row.agente_retencion === true) ? r2(iva2 * 0.75) : 0;
-              deudaBs = r2(Math.max(0, base2 + iva2 + multa2 + congelada + multaBs - ret2 - saldoFavor));
+              deudaBs = r2(Math.max(0, base2 + iva2 + multa2 + congelada - ret2 - saldoFavor));
             }
           }
           return { deudaMMV, multaBs, congelada, saldoFavor, meses, deudaBs };
@@ -1142,7 +1142,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 const iva2 = esRes ? 0 : r2(base2 * 0.16);
                 const multa2 = r2(bMes * tasaMora * mesesConMora);
                 const ret2 = (!esRes && row.agente_retencion === true) ? r2(iva2 * 0.75) : 0;
-                deudaBs = r2(Math.max(0, base2 + iva2 + multa2 + congelada + multaBs - ret2 - saldoFavor));
+                deudaBs = r2(Math.max(0, base2 + iva2 + multa2 + congelada - ret2 - saldoFavor));
               }
             }
             return { deudaMMV, multaBs, congelada, saldoFavor, meses, deudaBs };
