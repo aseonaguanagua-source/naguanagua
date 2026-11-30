@@ -82,7 +82,7 @@ export async function GET(request: Request) {
           const chunk = idents.slice(i, i + 200);
           const { data: pChunk } = await supabase
             .from('pagos_reportados')
-            .select('id, identidad, monto, estado, created_at, detalles')
+            .select('id, identidad, referencia, monto, estado, created_at, detalles')
             .in('identidad', chunk)
             .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
             .order('created_at', { ascending: false });
@@ -106,7 +106,34 @@ export async function GET(request: Request) {
           const uniqueRefs = Array.from(new Set(servs.map((it: any) => String(typeof it === 'string' ? it : (it?.referencia || it?.id || '')).trim().toUpperCase()).filter(Boolean)));
           if (uniqueRefs.length === 0) return;
 
-          const fTrans = toVE(det.fecha_transaccion || det.fecha_banco || det.fecha_ingreso_caja || p.created_at);
+          const refClean = String(p.referencia || det?.referencia || '').trim().replace(/^RECH-/, '').split('-')[0];
+          const createdYmd = p.created_at ? toVE(p.created_at) : '';
+          const fTx = det?.fecha_transaccion ? toVE(det.fecha_transaccion) : '';
+          const fBanco = det?.fecha_banco ? toVE(det.fecha_banco) : '';
+
+          const listaPa = Array.isArray(det?.pagos_agregados)
+            ? det.pagos_agregados.filter((pa: any) => (pa?.fechaTransaccion || pa?.fecha) && pa?.metodo !== 'Saldo a Favor')
+            : [];
+          const matchPa = refClean
+            ? listaPa.find((pa: any) => String(pa?.referencia || '').trim() === refClean)
+            : undefined;
+          const fPaMatch = (matchPa?.fechaTransaccion || matchPa?.fecha)
+            ? toVE(matchPa.fechaTransaccion || matchPa.fecha)
+            : '';
+
+          const listaFp = Array.isArray(det?.formasPago)
+            ? det.formasPago.filter((fp: any) => fp?.fecha && fp?.descripcion !== 'Saldo a Favor')
+            : [];
+          const matchFp = refClean
+            ? listaFp.find((fp: any) => String(fp?.referencia || '').trim() === refClean)
+            : undefined;
+          const fFpMatch = matchFp?.fecha ? toVE(matchFp.fecha) : '';
+
+          let fTrans = '';
+          if (fPaMatch && (!fTx || (fTx === createdYmd && fPaMatch !== createdYmd))) fTrans = fPaMatch;
+          else if (fFpMatch && (!fTx || (fTx === createdYmd && fFpMatch !== createdYmd))) fTrans = fFpMatch;
+          else if (fBanco && fTx === createdYmd && fBanco !== createdYmd) fTrans = fBanco;
+          else fTrans = fTx || fPaMatch || fFpMatch || fBanco || toVE(det.fecha_ingreso_caja || p.created_at);
           const txDatesSet = new Set<string>();
           if (fTrans) txDatesSet.add(fTrans);
           if (Array.isArray(det.formasPago) && det.formasPago.length > 1) {

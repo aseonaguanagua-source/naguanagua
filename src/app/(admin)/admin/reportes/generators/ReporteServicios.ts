@@ -127,8 +127,35 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
       try {
         det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {});
       } catch {}
-      // Consultar directamente la fecha de transacción bancaria (TRANSACCION) registrada en Conciliación
-      const fTrans = fechaVE(det.fecha_transaccion || det.fecha_banco || det.fecha_ingreso_caja || p.created_at);
+      // Consultar directamente la fecha de transacción bancaria (TRANSACCION) exactamente igual que en Conciliación
+      const refClean = String(p.referencia || det?.referencia || '').trim().replace(/^RECH-/, '').split('-')[0];
+      const createdYmd = p.created_at ? fechaVE(p.created_at) : '';
+      const fTx = det?.fecha_transaccion ? fechaVE(det.fecha_transaccion) : '';
+      const fBanco = det?.fecha_banco ? fechaVE(det.fecha_banco) : '';
+
+      const listaPa = Array.isArray(det?.pagos_agregados)
+        ? det.pagos_agregados.filter((pa: any) => (pa?.fechaTransaccion || pa?.fecha) && pa?.metodo !== 'Saldo a Favor')
+        : [];
+      const matchPa = refClean
+        ? listaPa.find((pa: any) => String(pa?.referencia || '').trim() === refClean)
+        : undefined;
+      const fPaMatch = (matchPa?.fechaTransaccion || matchPa?.fecha)
+        ? fechaVE(matchPa.fechaTransaccion || matchPa.fecha)
+        : '';
+
+      const listaFp = Array.isArray(det?.formasPago)
+        ? det.formasPago.filter((fp: any) => fp?.fecha && fp?.descripcion !== 'Saldo a Favor')
+        : [];
+      const matchFp = refClean
+        ? listaFp.find((fp: any) => String(fp?.referencia || '').trim() === refClean)
+        : undefined;
+      const fFpMatch = matchFp?.fecha ? fechaVE(matchFp.fecha) : '';
+
+      let fTrans = '';
+      if (fPaMatch && (!fTx || (fTx === createdYmd && fPaMatch !== createdYmd))) fTrans = fPaMatch;
+      else if (fFpMatch && (!fTx || (fTx === createdYmd && fFpMatch !== createdYmd))) fTrans = fFpMatch;
+      else if (fBanco && fTx === createdYmd && fBanco !== createdYmd) fTrans = fBanco;
+      else fTrans = fTx || fPaMatch || fFpMatch || fBanco || fechaVE(det.fecha_ingreso_caja || p.created_at);
       const montoPagoRaw = Number(p.monto ?? det.monto_conciliado ?? det.monto_factura ?? det.total_seleccionado ?? 0) || 0;
       const montoFacturaOficial = Number(det.factura_digital?.monto_total ?? det.monto_neto_factura ?? det.monto_factura ?? det.total_seleccionado ?? 0) || 0;
 
