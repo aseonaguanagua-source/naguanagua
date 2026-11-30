@@ -16,7 +16,7 @@ export function formatearPeriodoParaConcepto(periodoStr: string): string {
   if (!periodoStr) return '';
   let p = periodoStr.trim();
   p = p.replace(/\s*\(\d+\s*MESES?\)/i, '').trim();
-  
+
   const desdeHastaMatch = p.match(/^DESDE\s+(.+?)\s+HASTA\s+(.+)$/i);
   if (desdeHastaMatch) {
     const inicio = capitalizarPeriodo(desdeHastaMatch[1]);
@@ -24,7 +24,7 @@ export function formatearPeriodoParaConcepto(periodoStr: string): string {
     if (inicio.toLowerCase() === fin.toLowerCase()) return inicio;
     return `${inicio} a ${fin}`;
   }
-  
+
   const guionMatch = p.match(/^([A-Za-z]+)\s+(\d{4})\s*[–\-]\s*([A-Za-z]+)\s+(\d{4})$/);
   if (guionMatch) {
     const m1 = expandirMes(guionMatch[1]);
@@ -125,7 +125,7 @@ export function resolverConceptoPeriodoPago(pago: any): string {
       } else if (mesesList.length > 2) {
         return `Servicio de Aseo Urbano Comercial - ${mesesList[0]} a ${mesesList[mesesList.length - 1]} (${mesesList.length} meses)`;
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // 2.5 Revisar periodos_pagados explícito en detalles
@@ -295,7 +295,7 @@ export function resolverConceptoPeriodoMulta(pago: any): string {
       if (mesesMulta.length > 0) {
         return formatearListaMesesMulta(mesesMulta);
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // 2. Revisar si hay recibos MULTA- explícitos
