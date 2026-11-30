@@ -344,24 +344,14 @@ export function resolverConceptoPeriodoMulta(pago: any): string {
     }
   }
 
-  // 4. Si se liquidaron N meses de servicio, determinar si el último mes pagado también es un mes vencido con mora (mIdx < deudaPreviaMeses)
+  // 4. Si se liquidaron N meses de servicio, las multas por mora aplican a los meses vencidos
+  // (todos los meses anteriores al último mes que se está pagando)
   const conceptoSrv = resolverConceptoPeriodoPago(pago);
   const mesesEnSrv = extraerMesesDeTextos([conceptoSrv]);
   if (mesesEnSrv.length > 1) {
-    let ultimoMesTambienConMora = false;
-    if (Array.isArray(det.recibos) && Array.isArray(det.deuda_previa) && det.deuda_previa.length > 0) {
-      const mIndices = det.recibos
-        .map((r: any) => String(r || '').match(/^(?:RECIB-HIST|CM)-[A-Za-z0-9]+-M(\d+)$/i))
-        .filter(Boolean)
-        .map((m: any) => parseInt(m[1], 10));
-      const maxMIdx = mIndices.length > 0 ? Math.max(...mIndices) : 0;
-      const maxDeudaPrevia = Math.max(0, ...det.deuda_previa.map((dp: any) => parseInt(String(dp?.meses_deuda || 0), 10) || 0));
-      if (maxMIdx > 0 && maxDeudaPrevia > maxMIdx) {
-        ultimoMesTambienConMora = true;
-      }
-    }
-    const mesesConMora = ultimoMesTambienConMora ? mesesEnSrv : mesesEnSrv.slice(0, -1);
-    return formatearListaMesesMulta(mesesConMora);
+    // Si pagó por ejemplo Julio, Agosto y Septiembre, la mora aplica a Julio y Agosto
+    const mesesAnteriores = mesesEnSrv.slice(0, -1);
+    return formatearListaMesesMulta(mesesAnteriores);
   } else if (mesesEnSrv.length === 1) {
     // Si pagó un solo mes que ya estaba vencido y generó multa
     return `Multa por Mora - Aseo Urbano (${mesesEnSrv[0]})`;

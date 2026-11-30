@@ -968,31 +968,12 @@ export async function GET(request: Request) {
         det.solo_aseo === true ||
         det.incluir_multas === false
       );
-      const tieneMultaEnDeudaPrevia = (() => {
-        if (!Array.isArray(det.deuda_previa)) return false;
-        const recsUpper = (Array.isArray(det.recibos) ? det.recibos : []).map((r: any) => String(r || '').trim().toUpperCase());
-        const tieneHistRecs = recsUpper.some((r: string) => /^RECIB-HIST-.+-M\d+$/i.test(r));
-        if (!tieneHistRecs) {
-          return det.deuda_previa.some((dp: any) => Number(dp?.multa_bs || 0) > 0.05);
-        }
-        return det.deuda_previa.some((dp: any) => {
-          const multaInm = Number(dp?.multa_bs || 0);
-          if (multaInm <= 0.05) return false;
-          const cod = String(dp?.inmueble || '').trim().toUpperCase();
-          const mInm = recsUpper
-            .map((r: string) => r.match(/^RECIB-HIST-(.+)-M(\d+)$/i))
-            .filter((m: RegExpMatchArray | null): m is RegExpMatchArray => Boolean(m && m[1].toUpperCase() === cod))
-            .map((m: RegExpMatchArray) => parseInt(m[2], 10));
-          const mesesDeudaInm = Math.max(1, parseInt(String(dp?.meses_deuda || 1), 10));
-          return mInm.some((n: number) => n < mesesDeudaInm);
-        });
-      })();
       const tieneMultaCobradaEnRecibo =
         multaLineasTotal > 0.05 ||
         rcConceptoMulta > 0.05 ||
         rcDiffMulta > 0.05 ||
         tieneMultaExplicitaDet ||
-        (!tieneBanderaSinMulta && (multaEnMontosHist > 0.05 || tieneMultaEnDeudaPrevia));
+        (!tieneBanderaSinMulta && (multaEnMontosHist > 0.05 || (Array.isArray(det.deuda_previa) && det.deuda_previa.some((dp: any) => Number(dp?.multa_bs || 0) > 0.05))));
       if (tieneMultaCobradaEnRecibo) {
         clasif.tieneMulta = true;
       }

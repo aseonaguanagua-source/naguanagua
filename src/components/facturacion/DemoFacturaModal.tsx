@@ -263,12 +263,11 @@ export function DemoFacturaModal({ isOpen, onClose, pago, onProcederEmitir }: De
           pesoGravado += pesoInm * mInm.length * 1.16;
           pesoMulta += pesoInm * mesesConMora * 0.12;
         }
-        if (!algunMesMultado) {
-          exento = 0;
-        } else if (pesoMulta > 0 && pesoGravado > 0) {
+        if (algunMesMultado && pesoMulta > 0 && pesoGravado > 0) {
           exento = Math.round((refTotalDemo * (pesoMulta / (pesoGravado + pesoMulta))) * 100) / 100;
         }
-      } else if (exento === 0) {
+      }
+      if (exento === 0) {
         exento = rawSumaDpDemo;
       }
     }

@@ -901,7 +901,7 @@ export const extraerPeriodosExcluidosDeNotas = (notas?: any): Set<string> => {
 export const resolverPeriodosPendientesInmueble = (
   inm: any,
   numMesesOverride?: number,
-  pagosInfo?: any,
+  _pagosInfo?: any,
   hoy: Date = new Date()
 ): string[] => {
   const numMeses = Math.max(
@@ -913,8 +913,6 @@ export const resolverPeriodosPendientesInmueble = (
   if (numMeses <= 0) return [];
 
   const excluidos = extraerPeriodosExcluidosDeNotas(inm?.notas);
-  const pagados = extraerPeriodosPagadosDePagos(pagosInfo, inm?.inmueble || inm?.codigo || null);
-  pagados.forEach(k => excluidos.add(k));
 
   const guardados = extraerPeriodosPendientesDeNotas(inm?.notas);
   if (guardados && guardados.length > 0) {

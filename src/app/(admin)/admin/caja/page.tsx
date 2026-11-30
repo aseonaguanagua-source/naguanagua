@@ -3644,13 +3644,10 @@ export default function CajaPage() {
           banco_destino: (paymentMethod === 'Transferencia' || paymentMethod === 'Deposito') ? bancoDestino : undefined,
           es_abono: esAbonoDebito,
           monto_abonado: esAbonoDebito ? montoReal : undefined,
-          base_imponible: sumBase > 0 ? Math.round(sumBase * 100) / 100 : undefined,
-          iva_monto: sumIVA > 0 ? Math.round(sumIVA * 100) / 100 : undefined,
-          multa_bs: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : 0,
-          monto_multa: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : 0,
-          montoMulta: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : 0,
+          multa_bs: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : undefined,
+          monto_multa: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : undefined,
+          montoMulta: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : undefined,
           llevaMulta: sumMulta > 0,
-          sin_multas: sumMulta <= 0,
           tasa_bcv: currentBcvRate,
           deuda_total_sistema: foundUser.DeudaTotal,
           fecha_transaccion: fechaCorteCaja,
@@ -4412,39 +4409,14 @@ export default function CajaPage() {
             }).join(' | ')
           : undefined;
 
-        const digitalMontosT = selectedRecibos.reduce((acc: Record<string, number>, ref: string) => {
-          acc[ref] = reciboMontoMap.get(ref) ?? 0;
-          return acc;
-        }, {} as Record<string, number>);
-        const MESES_NOMBRES_T = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-        const mesesSeleccionadosLabelsT: string[] = [];
-        selectedRecibos.forEach((ref: string) => {
-          const rObj = recibos.find((x: any) => x.referencia === ref);
-          if (rObj?.emision) {
-            const dEmi = new Date(rObj.emision);
-            if (!isNaN(dEmi.getTime())) {
-              const lbl = `${MESES_NOMBRES_T[dEmi.getMonth()]} ${dEmi.getFullYear()}`;
-              if (!mesesSeleccionadosLabelsT.includes(lbl)) mesesSeleccionadosLabelsT.push(lbl);
-            }
-          }
-        });
-        const periodosRecibosStrT = mesesSeleccionadosLabelsT.length === 1
-          ? mesesSeleccionadosLabelsT[0]
-          : mesesSeleccionadosLabelsT.length === 2
-            ? `${mesesSeleccionadosLabelsT[0]} y ${mesesSeleccionadosLabelsT[1]}`
-            : mesesSeleccionadosLabelsT.length > 2
-              ? `${mesesSeleccionadosLabelsT[0]} a ${mesesSeleccionadosLabelsT[mesesSeleccionadosLabelsT.length - 1]} (${mesesSeleccionadosLabelsT.length} meses)`
-              : '';
-
         const detallesTransferenciaObj: any = {
           contribuyente: contribuyenteFinalT,
           contribuyente_nombre: contribuyenteFinalT,
           codigo_inmueble: codInmuebleT,
           cod_inmueble: codInmuebleT,
           recibos: selectedRecibos, 
-          montos: Object.keys(digitalMontosT).length > 0 ? digitalMontosT : undefined,
           cuotas: cuotasEnriquecidasT,
-          ...((periodosConvenioStrT || periodosRecibosStrT) ? { periodos_pagados: periodosConvenioStrT || periodosRecibosStrT } : {}),
+          ...(periodosConvenioStrT ? { periodos_pagados: periodosConvenioStrT } : {}),
           ...(conceptoConvenioStrT ? { concepto: conceptoConvenioStrT } : {}),
           servicios: selectedServicios,
           tala_poda: selectedTalaPoda,
@@ -4453,13 +4425,6 @@ export default function CajaPage() {
           saldo_favor: saldoAFavorNuevo,
           saldo_a_favor_nuevo: saldoAFavorNuevo > 0 ? saldoAFavorNuevo : undefined,
           monto_sobrante: saldoAFavorNuevo > 0 ? saldoAFavorNuevo : undefined,
-          base_imponible: sumBase > 0 ? Math.round(sumBase * 100) / 100 : undefined,
-          iva_monto: sumIVA > 0 ? Math.round(sumIVA * 100) / 100 : undefined,
-          multa_bs: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : 0,
-          monto_multa: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : 0,
-          montoMulta: sumMulta > 0 ? Math.round(sumMulta * 100) / 100 : 0,
-          llevaMulta: sumMulta > 0,
-          sin_multas: sumMulta <= 0,
           monto_factura: totalFacturaBruto,
           monto_neto_factura: finalTotal,
           monto_retencion_iva: realMontoRetencionIVA,

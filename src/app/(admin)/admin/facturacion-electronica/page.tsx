@@ -1054,10 +1054,7 @@ export default function FacturacionElectronicaPage() {
               pesoGravado += pesoInm * mInm.length * 1.16;
               pesoMulta += pesoInm * mesesConMora * 0.12;
             }
-            if (!algunMesMultado) {
-              return 0;
-            }
-            if (pesoMulta > 0 && pesoGravado > 0) {
+            if (algunMesMultado && pesoMulta > 0 && pesoGravado > 0) {
               return Math.round((totalDoc * (pesoMulta / (pesoGravado + pesoMulta))) * 100) / 100;
             }
           }

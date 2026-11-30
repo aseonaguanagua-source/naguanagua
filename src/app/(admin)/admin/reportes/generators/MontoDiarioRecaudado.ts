@@ -526,16 +526,14 @@ export async function generarMontoDiarioRecaudado({
     const pEur = tasaBcvDia > 0 ? r2(pBs / tasaBcvDia) : 0;
     const tBs = r2(dData.transfBs);
     const tEur = tasaBcvDia > 0 ? r2(tBs / tasaBcvDia) : 0;
-    // Estado de Cuenta Banesco y Bancamiga: si las analistas cargaron un monto manual o dejaron la casilla en blanco (null), se respeta estrictamente; solo si el día nunca fue editado en sistema_config se usa el monto automático calculado de los pagos
-    const hasBanKey = Object.prototype.hasOwnProperty.call(ov, 'banescoBs');
-    const hasBgaKey = Object.prototype.hasOwnProperty.call(ov, 'bancamigaBs');
-    const banBs = hasBanKey
-      ? (ov.banescoBs !== null && ov.banescoBs !== undefined && String(ov.banescoBs).trim() !== '' ? r2(Number(ov.banescoBs)) : 0)
-      : r2(dData.banescoBs);
+    // Estado de Cuenta Banesco y Bancamiga: únicamente usar el monto guardado manualmente por la analista en sistema_config (si lo dejó en blanco o no está guardado, es 0)
+    const banBs = ov.banescoBs !== null && ov.banescoBs !== undefined && String(ov.banescoBs).trim() !== '' && Number(ov.banescoBs) > 0
+      ? r2(Number(ov.banescoBs))
+      : 0;
     const banEur = tasaBcvDia > 0 ? r2(banBs / tasaBcvDia) : 0;
-    const bgaBs = hasBgaKey
-      ? (ov.bancamigaBs !== null && ov.bancamigaBs !== undefined && String(ov.bancamigaBs).trim() !== '' ? r2(Number(ov.bancamigaBs)) : 0)
-      : r2(dData.bancamigaBs);
+    const bgaBs = ov.bancamigaBs !== null && ov.bancamigaBs !== undefined && String(ov.bancamigaBs).trim() !== '' && Number(ov.bancamigaBs) > 0
+      ? r2(Number(ov.bancamigaBs))
+      : 0;
     const bgaEur = tasaBcvDia > 0 ? r2(bgaBs / tasaBcvDia) : 0;
 
     sumPuntoBs += pBs;
