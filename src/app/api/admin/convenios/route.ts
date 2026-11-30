@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
+import { calcularDeudaInmueble, mesesHistoricos } from '@/lib/deudaMensual';
+import { isExoneradoTotalMultas, isCondominioPagoIndividual } from '@/lib/calculos';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -94,7 +96,21 @@ export async function GET(req: Request) {
       const sortedCuotas = [...(Array.isArray(conv.convenios_cuotas) ? conv.convenios_cuotas : [])].sort((a: any, b: any) =>
         String(a?.fecha || '').localeCompare(String(b?.fecha || ''))
       );
-      const totalMeses = (mPre ? parseInt(mPre[1], 10) : 0) || mesesObs || Number(conv.meses_refinanciados) || sortedCuotas.length || Number(conv.cuotas) || 1;
+      let sumCustomMeses = 0;
+      let allHaveCustomMeses = customPeriodosMap.size > 0 && sortedCuotas.length > 0;
+      if (customPeriodosMap.size > 0) {
+        sortedCuotas.forEach((c: any, idx: number) => {
+          const cp = customPeriodosMap.get(idx + 1) || '';
+          const m = cp.match(/\((\d+)\s*mes/i);
+          const nM = m ? parseInt(m[1], 10) : (Number(c.meses_cubiertos) || 0);
+          if (nM > 0) sumCustomMeses += nM;
+          else allHaveCustomMeses = false;
+        });
+      }
+      const origMesesPre = (mPre ? parseInt(mPre[1], 10) : 0) || mesesObs || Number(conv.meses_refinanciados) || 0;
+      const totalMeses = (allHaveCustomMeses && sumCustomMeses > 0)
+        ? sumCustomMeses
+        : (origMesesPre || sortedCuotas.length || Number(conv.cuotas) || 1);
       const montoTotalNum = parseFloat(String(conv.monto_total || 0)) || 0;
       const valorMes = totalMeses > 0 && montoTotalNum > 0 ? montoTotalNum / totalMeses : 0;
 
@@ -518,9 +534,14 @@ export async function PATCH(request: Request) {
     const cuotaIds: string[] = Array.isArray(body.cuotaIds) ? body.cuotaIds.filter(Boolean) : [];
     const estado = String(body.estado || 'Pagado').trim();
     const customPeriodos = body.customPeriodos && typeof body.customPeriodos === 'object' ? body.customPeriodos : null;
+    const customMontos = body.customMontos && typeof body.customMontos === 'object' ? body.customMontos : null;
 
     if (customPeriodos && convId) {
-      const { data: conv } = await supabase.from('convenios_pago').select('id, numero, identidad').eq('id', convId).maybeSingle();
+      const { data: conv } = await supabase
+        .from('convenios_pago')
+        .select('*, convenios_cuotas(*)')
+        .eq('id', convId)
+        .maybeSingle();
       if (!conv) {
         return NextResponse.json({ ok: false, error: 'Convenio no encontrado' }, { status: 404 });
       }
@@ -532,15 +553,190 @@ export async function PATCH(request: Request) {
 
       const { data: inms } = await supabase
         .from('inmuebles')
-        .select('id, inmueble, notas')
+        .select('*')
         .eq('identidad', conv.identidad);
       const targetInm = (inms || []).find((i: any) => String(i.notas || '').includes(conv.numero)) || (inms || [])[0];
-      if (targetInm) {
-        const cleanNotas = String(targetInm.notas || '').replace(/\s*\[CONV_PERIODOS:[^\]]*\]/g, '').trim();
-        const updatedNotas = newTag ? `${cleanNotas} ${newTag}`.trim() : cleanNotas;
-        await supabase.from('inmuebles').update({ notas: updatedNotas }).eq('id', targetInm.id);
+
+      // Ordenar cuotas actuales
+      const sortedCuotas = [...(Array.isArray(conv.convenios_cuotas) ? conv.convenios_cuotas : [])].sort((a: any, b: any) =>
+        String(a?.fecha || '').localeCompare(String(b?.fecha || ''))
+      );
+
+      // Extraer meses previos por cuota (antes de esta edición) y meses originales [PRE_CONV:meses:mmv:multa]
+      const notasPrevStr = String(targetInm?.notas || '');
+      const mPre = notasPrevStr.match(/\[PRE_CONV:(\d+):([\d.]+)(?::([\d.]+))?\]/);
+      let obsObj: any = null;
+      if (conv.observaciones) {
+        try { obsObj = typeof conv.observaciones === 'string' ? JSON.parse(conv.observaciones) : conv.observaciones; } catch {}
       }
-      return NextResponse.json({ ok: true });
+      const mesesObs = Array.isArray(obsObj?.deuda_previa_inmuebles)
+        ? obsObj.deuda_previa_inmuebles.reduce((mx: number, d: any) => Math.max(mx, parseInt(String(d?.meses_deuda || 0)) || 0), 0)
+        : 0;
+      const origMesesPre = (mPre ? parseInt(mPre[1], 10) : 0) || mesesObs || Number(conv.meses_refinanciados) || 0;
+
+      const prevConvPerMatch = notasPrevStr.match(/\[CONV_PERIODOS:([^\]]+)\]/);
+      const prevCustomMap = new Map<number, string>();
+      if (prevConvPerMatch && prevConvPerMatch[1]) {
+        prevConvPerMatch[1].split('|').forEach((part: string) => {
+          const eqIdx = part.indexOf('=');
+          if (eqIdx > 0) {
+            const kNum = parseInt(part.slice(0, eqIdx).trim(), 10);
+            const valStr = part.slice(eqIdx + 1).trim();
+            if (kNum > 0 && valStr) prevCustomMap.set(kNum, valStr);
+          }
+        });
+      }
+
+      const montoTotalActual = parseFloat(String(conv.monto_total || 0)) || 0;
+      let oldSumMeses = 0;
+      const oldMesesList: number[] = [];
+      const baseTotalMesesRef = origMesesPre || sortedCuotas.length || 1;
+      const valorMesRef = baseTotalMesesRef > 0 && montoTotalActual > 0 ? (montoTotalActual / baseTotalMesesRef) : 0;
+      let cursorOld = 0;
+      sortedCuotas.forEach((c: any, idx: number) => {
+        const prevTxt = prevCustomMap.get(idx + 1) || '';
+        const mPrevTxt = prevTxt.match(/\((\d+)\s*mes/i);
+        let mC = Number(c.meses_cubiertos) || (mPrevTxt ? parseInt(mPrevTxt[1], 10) : 0) || 0;
+        if (!mC) {
+          const mCuotaBs = parseFloat(String(c.monto || 0)) || 0;
+          if (idx === sortedCuotas.length - 1) {
+            mC = Math.max(1, baseTotalMesesRef - cursorOld);
+          } else if (valorMesRef > 0 && mCuotaBs > 0) {
+            mC = Math.max(1, Math.round(mCuotaBs / valorMesRef));
+          } else {
+            mC = Math.max(1, Math.floor(baseTotalMesesRef / Math.max(1, sortedCuotas.length)));
+          }
+        }
+        cursorOld += mC;
+        oldMesesList.push(mC);
+        oldSumMeses += mC;
+      });
+
+      const newMesesList: number[] = [];
+      let newSumMeses = 0;
+      sortedCuotas.forEach((_, idx: number) => {
+        const newTxt = String(customPeriodos[idx + 1] ?? customPeriodos[String(idx + 1)] ?? '').trim();
+        const mNewTxt = newTxt.match(/\((\d+)\s*mes/i);
+        const mNew = mNewTxt ? parseInt(mNewTxt[1], 10) : oldMesesList[idx];
+        newMesesList.push(mNew);
+        newSumMeses += mNew;
+      });
+
+      // Obtener tasa BCV actual para recalcular diferencias de meses (ej. si se sacó Octubre del convenio para cobrarlo aparte en Caja)
+      const { data: cfg } = await supabase
+        .from('sistema_config')
+        .select('id, valor')
+        .in('id', ['tasa_bcv_manual', 'tasa_bcv_semanal', 'tasa_bcv_diaria']);
+      const vCfg = (id: string) => parseFloat(String(cfg?.find((c: any) => c.id === id)?.valor || 0)) || 0;
+      const tasaEfectiva = vCfg('tasa_bcv_manual') || vCfg('tasa_bcv_semanal') || vCfg('tasa_bcv_diaria') || 1016.30;
+
+      // Determinar el nuevo monto de cada cuota y el nuevo monto total del convenio
+      let nuevoMontoTotalConv = 0;
+      const tieneCustomMontos = customMontos && Object.keys(customMontos).length > 0;
+      const cambioMeses = newSumMeses > 0 && (newSumMeses !== oldSumMeses || newMesesList.some((m, i) => m !== oldMesesList[i]));
+
+      // Si hubo cambio en el total de meses respecto a origMesesPre (ej. de 37 a 36 meses dejando 1 mes fuera para Caja),
+      // calcular cuánto cuestan los meses que quedan en el convenio vs los meses que salen a Caja
+      let targetTotalPorMeses = montoTotalActual;
+      if (targetInm && origMesesPre > 0 && newSumMeses > 0 && newSumMeses !== origMesesPre) {
+        const inmFull = { ...targetInm, meses_deuda: origMesesPre };
+        const dFull = calcularDeudaInmueble(inmFull, tasaEfectiva, mesesHistoricos(inmFull));
+        const multaFull = isExoneradoTotalMultas(targetInm)
+          ? 0
+          : (isCondominioPagoIndividual(targetInm) ? (parseFloat(String(targetInm.multa_bs || 0)) || 0) : dFull.multa);
+        const totalFullCalc = Math.round((dFull.base + dFull.iva + multaFull) * 100) / 100;
+
+        const mesesFuera = Math.max(0, origMesesPre - newSumMeses);
+        if (mesesFuera > 0) {
+          const inmFuera = { ...targetInm, meses_deuda: mesesFuera };
+          const dFuera = calcularDeudaInmueble(inmFuera, tasaEfectiva, mesesHistoricos(inmFuera));
+          const multaFuera = isExoneradoTotalMultas(targetInm)
+            ? 0
+            : (isCondominioPagoIndividual(targetInm) ? 0 : dFuera.multa);
+          const totalFueraCalc = Math.round((dFuera.base + dFuera.iva + multaFuera) * 100) / 100;
+          targetTotalPorMeses = Math.max(0.01, Math.round((totalFullCalc - totalFueraCalc) * 100) / 100);
+        } else {
+          const inmNew = { ...targetInm, meses_deuda: newSumMeses };
+          const dNew = calcularDeudaInmueble(inmNew, tasaEfectiva, mesesHistoricos(inmNew));
+          const multaNew = isExoneradoTotalMultas(targetInm)
+            ? 0
+            : (isCondominioPagoIndividual(targetInm) ? (parseFloat(String(targetInm.multa_bs || 0)) || 0) : dNew.multa);
+          targetTotalPorMeses = Math.round((dNew.base + dNew.iva + multaNew) * 100) / 100;
+        }
+      } else if (cambioMeses && oldSumMeses > 0 && newSumMeses > 0) {
+        targetTotalPorMeses = Math.round((montoTotalActual * (newSumMeses / oldSumMeses)) * 100) / 100;
+      }
+
+      const nuevosMontosCuotas: number[] = sortedCuotas.map((c: any, idx: number) => {
+        const mActual = parseFloat(String(c.monto || 0)) || 0;
+        const rawEditMonto = tieneCustomMontos ? (customMontos[idx + 1] ?? customMontos[String(idx + 1)]) : undefined;
+        const parsedEditMonto = rawEditMonto !== undefined && rawEditMonto !== '' ? parseFloat(String(rawEditMonto)) : NaN;
+        if (!isNaN(parsedEditMonto) && parsedEditMonto > 0 && Math.abs(parsedEditMonto - mActual) > 0.005) {
+          return Math.round(parsedEditMonto * 100) / 100;
+        }
+        return mActual;
+      });
+
+      const usuarioEditoAlgunMonto = nuevosMontosCuotas.some((m, idx) => Math.abs(m - (parseFloat(String(sortedCuotas[idx]?.monto || 0)) || 0)) > 0.005);
+
+      if (!usuarioEditoAlgunMonto && cambioMeses && Math.abs(targetTotalPorMeses - montoTotalActual) > 0.01) {
+        // Aplicar la diferencia de monto entre las cuotas cuyo número de meses cambió (o en la última cuota pendiente)
+        const indicesCambiados = sortedCuotas
+          .map((_, idx) => idx)
+          .filter(idx => newMesesList[idx] !== oldMesesList[idx] && !String(sortedCuotas[idx]?.estado || '').toLowerCase().includes('pag'));
+        const sumaNoCambiadas = nuevosMontosCuotas.reduce((acc, m, idx) => indicesCambiados.includes(idx) ? acc : acc + m, 0);
+        const remParaCambiadas = Math.max(0.01, Math.round((targetTotalPorMeses - sumaNoCambiadas) * 100) / 100);
+        if (indicesCambiados.length === 1) {
+          nuevosMontosCuotas[indicesCambiados[0]] = remParaCambiadas;
+        } else if (indicesCambiados.length > 1) {
+          const sumMesesCamb = indicesCambiados.reduce((acc, idx) => acc + (newMesesList[idx] || 1), 0) || 1;
+          let acumC = 0;
+          indicesCambiados.forEach((idx, k) => {
+            if (k === indicesCambiados.length - 1) {
+              nuevosMontosCuotas[idx] = Math.max(0.01, Math.round((remParaCambiadas - acumC) * 100) / 100);
+            } else {
+              const mProp = Math.max(0.01, Math.round((remParaCambiadas * ((newMesesList[idx] || 1) / sumMesesCamb)) * 100) / 100);
+              nuevosMontosCuotas[idx] = mProp;
+              acumC = Math.round((acumC + mProp) * 100) / 100;
+            }
+          });
+        }
+      }
+
+      for (let idx = 0; idx < sortedCuotas.length; idx++) {
+        const c = sortedCuotas[idx];
+        const mNuevo = nuevosMontosCuotas[idx];
+        nuevoMontoTotalConv = Math.round((nuevoMontoTotalConv + mNuevo) * 100) / 100;
+        if (Math.abs(mNuevo - (parseFloat(String(c.monto || 0)) || 0)) > 0.005) {
+          await supabase.from('convenios_cuotas').update({ monto: mNuevo }).eq('id', c.id);
+        }
+      }
+
+      if (nuevoMontoTotalConv > 0 && Math.abs(nuevoMontoTotalConv - montoTotalActual) > 0.005) {
+        await supabase.from('convenios_pago').update({ monto_total: nuevoMontoTotalConv }).eq('id', conv.id);
+      }
+
+      if (targetInm) {
+        const cleanNotas = String(targetInm.notas || '')
+          .replace(/\s*\[CONV_PERIODOS:[^\]]*\]/g, '')
+          .replace(/por Bs\.\s*[\d.]+/i, `por Bs. ${(nuevoMontoTotalConv || montoTotalActual).toFixed(2)}`)
+          .trim();
+        const updatedNotas = newTag ? `${cleanNotas} ${newTag}`.trim() : cleanNotas;
+        const mesesFueraCaja = (origMesesPre > 0 && newSumMeses > 0) ? Math.max(0, origMesesPre - newSumMeses) : (parseInt(String(targetInm.meses_deuda || 0), 10) || 0);
+        const mmvMesInm = parseFloat(String(targetInm.mmv_mes || 0)) || 0;
+        const deudaMmvFuera = Math.round(mesesFueraCaja * mmvMesInm * 10000) / 10000;
+
+        await supabase
+          .from('inmuebles')
+          .update({
+            notas: updatedNotas,
+            deuda_congelada_bs: nuevoMontoTotalConv > 0 ? nuevoMontoTotalConv : targetInm.deuda_congelada_bs,
+            meses_deuda: mesesFueraCaja,
+            deuda_mmv: deudaMmvFuera,
+          })
+          .eq('id', targetInm.id);
+      }
+      return NextResponse.json({ ok: true, monto_total: nuevoMontoTotalConv || montoTotalActual });
     }
 
     if (cuotaIds.length === 0) {

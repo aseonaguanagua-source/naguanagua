@@ -16,6 +16,7 @@ export default function ConveniosPagoPage() {
   const [viewCuotasModal, setViewCuotasModal] = useState<{isOpen: boolean, convenio: any}>({isOpen: false, convenio: null});
   const [isEditingPeriodos, setIsEditingPeriodos] = useState(false);
   const [editedPeriodos, setEditedPeriodos] = useState<Record<number, string>>({});
+  const [editedMontos, setEditedMontos] = useState<Record<number, string>>({});
   const [savingPeriodos, setSavingPeriodos] = useState(false);
   const [searchDoc, setSearchDoc] = useState('');
   const [foundUser, setFoundUser] = useState<any>(null);
@@ -1134,11 +1135,14 @@ export default function ConveniosPagoPage() {
                             type="button"
                             onClick={() => {
                               const initMap: Record<number, string> = {};
+                              const initMontos: Record<number, string> = {};
                               arrCuotas.forEach((c: any, idx: number) => {
                                 const numC = c.numero_cuota || (idx + 1);
                                 initMap[numC] = c.periodo_cubierto || (c.meses_cubiertos ? `${c.meses_cubiertos} meses` : '');
+                                initMontos[numC] = Number(c.monto || 0).toFixed(2);
                               });
                               setEditedPeriodos(initMap);
+                              setEditedMontos(initMontos);
                               setIsEditingPeriodos(true);
                             }}
                             className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded flex items-center gap-1 cursor-pointer transition-colors"
@@ -1159,6 +1163,7 @@ export default function ConveniosPagoPage() {
                                     body: JSON.stringify({
                                       convId: conv.id,
                                       customPeriodos: editedPeriodos,
+                                      customMontos: editedMontos,
                                     }),
                                   });
                                   const j = await res.json();
@@ -1178,6 +1183,7 @@ export default function ConveniosPagoPage() {
                                         convenio: {
                                           ...prev.convenio,
                                           ...updatedConv,
+                                          monto_total_num: typeof updatedConv.monto_total === 'number' ? updatedConv.monto_total : (parseFloat(String(updatedConv.monto_total || 0)) || 0),
                                           monto_total: typeof updatedConv.monto_total === 'number' ? `${updatedConv.monto_total.toFixed(2)} Bs` : updatedConv.monto_total,
                                           detalle_cuotas: JSON.stringify(updatedConv.convenios_cuotas || []),
                                         },
@@ -1185,6 +1191,8 @@ export default function ConveniosPagoPage() {
                                     }
                                   }
                                   await fetchFreshConvenios();
+                                  if (typeof refreshData === 'function') await refreshData();
+                                  if (typeof refreshUserData === 'function' && conv?.identidad) await refreshUserData(conv.identidad);
                                 } catch (e: any) {
                                   alert('Error guardando períodos: ' + e.message);
                                 } finally {
@@ -1236,7 +1244,10 @@ export default function ConveniosPagoPage() {
                                     <input
                                       type="text"
                                       value={editedPeriodos[numC] ?? ''}
-                                      onChange={(e) => setEditedPeriodos(prev => ({ ...prev, [numC]: e.target.value }))}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setEditedPeriodos(prev => ({ ...prev, [numC]: val }));
+                                      }}
                                       className="w-full border border-blue-400 rounded px-2 py-1 text-xs font-medium text-blue-950 focus:outline-none focus:ring-1 focus:ring-blue-500"
                                       placeholder="Ej: Octubre 2025 a Julio 2026 (10 meses)"
                                     />
@@ -1244,7 +1255,19 @@ export default function ConveniosPagoPage() {
                                     c.periodo_cubierto || (c.meses_cubiertos ? `${c.meses_cubiertos} ${c.meses_cubiertos === 1 ? 'mes' : 'meses'}` : '—')
                                   )}
                                 </td>
-                                <td className="px-3 py-3 font-bold text-slate-900 text-right">{Number(c.monto || 0).toFixed(2)} Bs</td>
+                                <td className="px-3 py-3 font-bold text-slate-900 text-right">
+                                  {isEditingPeriodos && !String(c.estado || '').toLowerCase().includes('pag') ? (
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      value={editedMontos[numC] ?? Number(c.monto || 0).toFixed(2)}
+                                      onChange={(e) => setEditedMontos(prev => ({ ...prev, [numC]: e.target.value }))}
+                                      className="w-28 border border-blue-400 rounded px-2 py-1 text-xs font-bold text-right text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                    />
+                                  ) : (
+                                    `${Number(c.monto || 0).toFixed(2)} Bs`
+                                  )}
+                                </td>
                                 <td className="px-3 py-3 text-center">
                                   <span className={`px-2 py-1 rounded text-xs font-semibold ${
                                     String(c.estado || '').toLowerCase().includes('pag') ? 'bg-emerald-100 text-emerald-700' :

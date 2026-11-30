@@ -3784,10 +3784,12 @@ export default function CajaPage() {
             for (const inm of userInmsClean) {
               const histRefsThisInm = histRefs.filter(r => r.includes(`-${inm.inmueble || inm.codigo}-`));
               const numMesesInm = Math.max(0, parseInt(String(inm.meses_deuda || 0)));
+              const tieneConvActivoInm = /Convenio de Pago\s+CONV-/i.test(String(inm.notas || '')) && !/Anulado/i.test(String(inm.notas || ''));
+              const preservarCongeladaConv = tieneConvActivoInm && !selectedRecibos.includes('RECIB-DEUDA');
               if (selectedRecibos.includes('RECIB-DEUDA') || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
                 await supabase.from('inmuebles').update({
                   deuda_mmv: 0,
-                  deuda_congelada_bs: 0,
+                  ...(!preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {}),
                   multa_bs: 0,
                   meses_deuda: 0,
                 }).eq('id', inm.id);
@@ -3801,7 +3803,7 @@ export default function CajaPage() {
                   meses_deuda: nuevoMeses,
                   deuda_mmv: nuevaDeudaMMV,
                   multa_bs: nuevaMultaBs,
-                  ...(nuevoMeses === 0 ? { deuda_congelada_bs: 0 } : {})
+                  ...(nuevoMeses === 0 && !preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {})
                 };
                 const perGuardados = extraerPeriodosPendientesDeNotas(inm.notas);
                 if (perGuardados && perGuardados.length > 0) {
@@ -3897,10 +3899,12 @@ export default function CajaPage() {
                 for (const inm of userInmsClean) {
                   const histRefsThisInm = histRefs.filter(r => r.includes(`-${inm.inmueble || inm.codigo}-`));
                   const numMesesInm = Math.max(0, parseInt(String(inm.meses_deuda || 0)));
+                  const tieneConvActivoInm = /Convenio de Pago\s+CONV-/i.test(String(inm.notas || '')) && !/Anulado/i.test(String(inm.notas || ''));
+                  const preservarCongeladaConv = tieneConvActivoInm && !selectedRecibos.includes('RECIB-DEUDA');
                   if (selectedRecibos.includes('RECIB-DEUDA') || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
                     await supabase.from('inmuebles').update({
                       deuda_mmv: 0,
-                      deuda_congelada_bs: 0,
+                      ...(!preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {}),
                       multa_bs: 0,
                       meses_deuda: 0,
                     }).eq('id', inm.id);
@@ -3914,7 +3918,7 @@ export default function CajaPage() {
                       meses_deuda: nuevoMeses,
                       deuda_mmv: nuevaDeudaMMV,
                       multa_bs: nuevaMultaBs,
-                      ...(nuevoMeses === 0 ? { deuda_congelada_bs: 0 } : {})
+                      ...(nuevoMeses === 0 && !preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {})
                     }).eq('id', inm.id);
                   }
                 }
