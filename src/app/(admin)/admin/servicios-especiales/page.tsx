@@ -502,14 +502,18 @@ export default function ServiciosEspecialesPage() {
   const mesActualYMD = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas' }).format(new Date()).slice(0, 7);
 
   const obtenerMesServicio = (s: any): string => {
+    const rawPago = String(s.fecha_pago || '').trim();
     const rawCreacion = String(s.created_at || '').trim();
     const rawFecha = String(s.fecha || '').trim();
     const rawEvento = String(s.fecha_evento || '').trim();
-    // Si `fecha` es igual a `fecha_evento` (ej. un servicio solicitado en noviembre para un evento en diciembre)
-    // y tiene `created_at`, usar el mes de solicitud/registro (`created_at`) para que salga en el mes en que se solicitó/cobró.
-    const raw = (rawFecha && rawEvento && rawFecha === rawEvento && rawCreacion)
-      ? rawCreacion
-      : (rawFecha || rawCreacion || rawEvento);
+    // Si el servicio ya fue pagado y tiene fecha de pago real vinculada (ej. creado en octubre pero pagado en noviembre),
+    // priorizar la fecha real de pago para que aparezca en el mes en que realmente se pagó.
+    // Si no tiene fecha_pago y `fecha` es igual a `fecha_evento`, usar el mes de solicitud/registro (`created_at`).
+    const raw = (String(s.estado || '') === 'Pagado' && rawPago)
+      ? rawPago
+      : ((rawFecha && rawEvento && rawFecha === rawEvento && rawCreacion)
+          ? rawCreacion
+          : (rawFecha || rawCreacion || rawEvento));
     if (!raw) return '';
     // Formato YYYY-MM-DD o ISO
     const isoMatch = raw.match(/^(\d{4})-(\d{2})/);

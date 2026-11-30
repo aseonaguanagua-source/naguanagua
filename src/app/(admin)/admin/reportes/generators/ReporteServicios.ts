@@ -67,14 +67,75 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
     listaServicios = data || [];
   }
 
-  // 2. Si ya vienen servicios pre-filtrados desde la pantalla (ej. filtro de mes actual), respetarlos directamente
+  // 2. Cargar pagos vinculados para determinar fecha de pago exacta y monto real cancelado en el recibo
+  const pagoFechaPorRef = new Map<string, string>();
+  const pagoFechaPorId = new Map<string, string>();
+  const pagoMontoPorRef = new Map<string, number>();
+  const pagoMontoPorId = new Map<string, number>();
+  try {
+    let pagosFuente = Array.isArray(opts.pagos) && opts.pagos.length > 0 ? opts.pagos : [];
+    if (pagosFuente.length === 0) {
+      const { data: pData } = await supabase
+        .from('pagos_reportados')
+        .select('id, referencia, monto, estado, created_at, detalles')
+        .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
+        .order('created_at', { ascending: false })
+        .limit(5000);
+      pagosFuente = pData || [];
+    }
+    pagosFuente.forEach((p: any) => {
+      if (['Rechazado', 'Reversado', 'Condonado', 'Anulado'].includes(String(p.estado || ''))) return;
+      let det: any = {};
+      try {
+        det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {});
+      } catch {}
+      // Priorizar la fecha del recibo / registro del pago en caja o portal (fecha_transaccion / fecha_ingreso_caja / created_at)
+      // para que coincida exactamente con la "Fecha de pago" impresa en el recibo oficial y con el mes de recaudación.
+      const fPago = fechaVE(det.fecha_transaccion || det.fecha_ingreso_caja || p.created_at || det.fecha_banco);
+      const montoPagoRaw = Number(p.monto ?? det.monto_conciliado ?? det.monto_factura ?? det.total_seleccionado ?? 0) || 0;
+      if (p.id && fPago) pagoFechaPorId.set(String(p.id), fPago);
+      if (p.id && montoPagoRaw > 0) pagoMontoPorId.set(String(p.id), r2(montoPagoRaw));
+      const servsEnPago = [
+        ...(Array.isArray(det.servicios) ? det.servicios : []),
+        ...(Array.isArray(det.tala_poda) ? det.tala_poda : []),
+        ...(Array.isArray(det.recibos) ? det.recibos : []),
+      ];
+      const uniqueServs = Array.from(
+        new Set(
+          servsEnPago
+            .map((item: any) => String(typeof item === 'string' ? item : (item?.referencia || item?.id || '')).trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+      uniqueServs.forEach((refS: string) => {
+        if (fPago && !pagoFechaPorRef.has(refS)) pagoFechaPorRef.set(refS, fPago);
+        // Si el pago corresponde a este servicio (pago único o multi-transferencia del mismo servicio), acumular el monto real pagado
+        if (montoPagoRaw > 0 && uniqueServs.length === 1) {
+          pagoMontoPorRef.set(refS, r2((pagoMontoPorRef.get(refS) || 0) + montoPagoRaw));
+        }
+      });
+    });
+  } catch (e) {
+    console.warn('No se pudo cruzar pagos para ReporteServicios:', e);
+  }
+
+  // 3. Si ya vienen servicios pre-filtrados desde la pantalla (ej. filtro de mes actual), respetarlos directamente;
+  // si se filtra por rango de fechas, considerar la fecha real de pago (si ya está Pagado) para que cada servicio
+  // salga en el mes en que realmente fue pagado.
   const filtrados = (Array.isArray(opts.servicios) && opts.servicios.length > 0)
     ? [...opts.servicios]
     : listaServicios.filter((s: any) => {
+    const refUpper = String(s.referencia || '').trim().toUpperCase();
+    const fPagoDet =
+      s.fecha_pago ||
+      (s.pago_id ? pagoFechaPorId.get(String(s.pago_id)) : '') ||
+      (refUpper ? pagoFechaPorRef.get(refUpper) : '');
     const fCreacion = s.created_at ? fechaVE(s.created_at) : '';
-    const fBase = (s.fecha && s.fecha_evento && s.fecha === s.fecha_evento && fCreacion)
-      ? fCreacion
-      : (fechaVE(s.fecha) || fCreacion);
+    const fBase = (String(s.estado || '') === 'Pagado' && fPagoDet)
+      ? fPagoDet
+      : ((s.fecha && s.fecha_evento && s.fecha === s.fecha_evento && fCreacion)
+          ? fCreacion
+          : (fechaVE(s.fecha) || fCreacion));
 
     if (fechaInicio && fBase && fBase < fechaInicio) return false;
     if (fechaFin && fBase && fBase > fechaFin) return false;
@@ -103,14 +164,16 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
     return;
   }
 
-  // Ordenar cronológicamente por fecha de emisión/creación
+  // Ordenar cronológicamente por fecha efectiva (pago o creación)
   filtrados.sort((a: any, b: any) => {
-    const fa = a.created_at || a.fecha || '';
-    const fb = b.created_at || b.fecha || '';
+    const refA = String(a.referencia || '').trim().toUpperCase();
+    const refB = String(b.referencia || '').trim().toUpperCase();
+    const fa = a.fecha_pago || (refA ? pagoFechaPorRef.get(refA) : '') || a.created_at || a.fecha || '';
+    const fb = b.fecha_pago || (refB ? pagoFechaPorRef.get(refB) : '') || b.created_at || b.fecha || '';
     return String(fa).localeCompare(String(fb));
   });
 
-  // 3. Cargar mapa de inmuebles por identidad para resolver código URB y dirección cuando no estén en el servicio
+  // 4. Cargar mapa de inmuebles por identidad para resolver código URB y dirección cuando no estén en el servicio
   const inmByIdentidad = new Map<string, { codigo: string; direccion: string }>();
   try {
     const idents = Array.from(
@@ -138,42 +201,6 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
     }
   } catch (e) {
     console.warn('No se pudo cargar mapa de inmuebles para ReporteServicios:', e);
-  }
-
-  // 4. Cargar pagos vinculados para determinar fecha de pago exacta
-  const pagoFechaPorRef = new Map<string, string>();
-  const pagoFechaPorId = new Map<string, string>();
-  try {
-    let pagosFuente = Array.isArray(opts.pagos) && opts.pagos.length > 0 ? opts.pagos : [];
-    if (pagosFuente.length === 0) {
-      const { data: pData } = await supabase
-        .from('pagos_reportados')
-        .select('id, referencia, estado, created_at, detalles')
-        .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
-        .order('created_at', { ascending: false })
-        .limit(3000);
-      pagosFuente = pData || [];
-    }
-    pagosFuente.forEach((p: any) => {
-      if (['Rechazado', 'Reversado', 'Condonado', 'Anulado'].includes(String(p.estado || ''))) return;
-      let det: any = {};
-      try {
-        det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {});
-      } catch {}
-      const fPago = fechaVE(det.fecha_banco || det.fecha_transaccion || p.created_at);
-      if (p.id && fPago) pagoFechaPorId.set(String(p.id), fPago);
-      const servsEnPago = [
-        ...(Array.isArray(det.servicios) ? det.servicios : []),
-        ...(Array.isArray(det.tala_poda) ? det.tala_poda : []),
-        ...(Array.isArray(det.recibos) ? det.recibos : []),
-      ];
-      servsEnPago.forEach((item: any) => {
-        const refS = String(typeof item === 'string' ? item : (item?.referencia || item?.id || '')).trim().toUpperCase();
-        if (refS && fPago) pagoFechaPorRef.set(refS, fPago);
-      });
-    });
-  } catch (e) {
-    console.warn('No se pudo cruzar pagos para ReporteServicios:', e);
   }
 
   // 5. Construir libro de Excel con el formato exacto de "Reporte de Servicios Especiales y Extraordinarios.xlsx"
@@ -349,15 +376,21 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
       }
     }
 
-    // Monto a Pagar (monto oficial de la planilla/servicio registrado en el sistema, sin sumarle 16% adicional encima)
-    const montoNum = r2(Number(s.monto ?? s.monto_bs ?? 0));
-    sumaMonto = r2(sumaMonto + montoNum);
-
-    // Pagado (fecha de pago si está pagado, o estado actual)
+    // Pagado (fecha de pago si está pagado, o estado actual) y Monto real del recibo cuando ya fue pagado
     const refUpper = String(s.referencia || '').trim().toUpperCase();
     const fPagoDetectada =
       (s.pago_id ? pagoFechaPorId.get(String(s.pago_id)) : '') ||
       (refUpper ? pagoFechaPorRef.get(refUpper) : '');
+    const montoPagadoDetectado =
+      (s.pago_id ? pagoMontoPorId.get(String(s.pago_id)) : undefined) ??
+      (refUpper ? pagoMontoPorRef.get(refUpper) : undefined);
+
+    const montoNum = r2(
+      (String(s.estado || '') === 'Pagado' || fPagoDetectada) && montoPagadoDetectado && montoPagadoDetectado > 0
+        ? montoPagadoDetectado
+        : Number(s.monto ?? s.monto_bs ?? 0)
+    );
+    sumaMonto = r2(sumaMonto + montoNum);
 
     let pagadoTexto = '';
     if (String(s.estado || '') === 'Pagado' || fPagoDetectada) {

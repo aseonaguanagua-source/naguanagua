@@ -105,7 +105,7 @@ export async function GET(request: Request) {
     while (true) {
       let q = supabase
         .from('inmuebles')
-        .select('id, inmueble, mmv_mes, meses_deuda, deuda_mmv, multa_bs, actividad_principal, tipo, clasificacion, estado, es_condominio, condominio_padre_id, notas')
+        .select('id, inmueble, padre_id, mmv_mes, meses_deuda, deuda_mmv, multa_bs, actividad_principal, tipo, clasificacion, estado, es_condominio, condominio_padre_id, notas')
         .gt('mmv_mes', 0)
         .eq('estado', 'Activo')
         .order('id', { ascending: true })
@@ -119,9 +119,18 @@ export async function GET(request: Request) {
       if (batch.length < STEP) break;
     }
 
+    const activeParentCodes = new Set<string>();
+    for (const r of inmRaw) {
+      if (r.padre_id) activeParentCodes.add(String(r.padre_id).trim().toUpperCase());
+      if (r.condominio_padre_id) activeParentCodes.add(String(r.condominio_padre_id).trim().toUpperCase());
+    }
+
     const inmueblesFacturables = inmRaw.filter((i: any) => {
+      if (i.es_condominio === true) return false;
       const act = String(i.actividad_principal || '').trim().toUpperCase();
-      if (act === 'N/A' || i.es_condominio === true) return false;
+      const cod = String(i.inmueble || '').trim().toUpperCase();
+      // Solo excluir contenedores N/A que realmente agrupan hijos activos; si es un inmueble hoja/hijo con mmv_mes > 0 y actividad N/A, sí factura su propio mes
+      if (act === 'N/A' && activeParentCodes.has(cod)) return false;
       if (isTerrenoInm(i)) return false;
       // Si es unidad de condominio que ya pagó su aseo (meses_deuda = 0) y solo está abonando multas viejas poco a poco (multa_bs > 0),
       // no alterar su meses_deuda desde aquí para no sumarle multas adicionales.
@@ -154,10 +163,11 @@ export async function GET(request: Request) {
     for (const inm of inmueblesFacturables) {
       const mesesActual = Math.max(0, parseInt(String(inm.meses_deuda || 0), 10) || 0);
       const deudaMmvActual = parseFloat(String(inm.deuda_mmv || 0)) || 0;
+      const mmvMes = parseFloat(String(inm.mmv_mes || 0)) || 0;
       const nuevoMeses = mesesActual + 1;
       const nuevaDeudaMmv = (mesesActual > 0 && deudaMmvActual > 0)
         ? +(deudaMmvActual * nuevoMeses / mesesActual).toFixed(6)
-        : undefined;
+        : (mmvMes > 0 ? +(mmvMes * nuevoMeses).toFixed(6) : undefined);
 
       let actualizoCustom = false;
       if (inm.notas && String(inm.notas).includes('periodos_custom')) {
@@ -184,7 +194,7 @@ export async function GET(request: Request) {
               nuevoMeses: targetMeses,
               nuevaDeudaMmv: (mesesActual > 0 && deudaMmvActual > 0)
                 ? +(deudaMmvActual * targetMeses / mesesActual).toFixed(6)
-                : undefined,
+                : (mmvMes > 0 ? +(mmvMes * targetMeses).toFixed(6) : undefined),
               nuevasNotas: JSON.stringify(parsed)
             });
             actualizoCustom = true;

@@ -531,14 +531,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Inmuebles "Eliminado", "Inactivo" o con actividad TERRENO no suman deuda ni multas (ellos no pagan).
         const esEliminado = ['eliminado', 'inactivo', 'desactivado'].includes(String(row.estado || '').trim().toLowerCase());
         const esTerreno = isTerrenoInm(row);
-        // Si es un contenedor matriz cuyos hijos activos ya tienen su deuda desglosada (o ya están todos solventes en 0 meses y el contenedor no tiene deuda_mmv ni multa ni deuda_congelada propia), no sumar el contenedor para evitar duplicar o cobrar deuda fantasma
+        // Si es un contenedor matriz N/A cuyos hijos activos ya tienen su deuda desglosada (o ya están todos solventes en 0 meses y el contenedor N/A no tiene deuda ni meses propios), no sumar el contenedor para evitar duplicar o cobrar deuda fantasma
+        const isRowNA = /^(N\/?A|NA|SIN ACTIVIDAD.*)$/i.test(String(row.actividad_principal || '').trim());
         const isContainerWithoutOwnDebt =
           isParentNormal &&
+          isRowNA &&
+          (parseInt(String(row.meses_deuda || 0), 10) || 0) === 0 &&
           parseFloat(row.deuda_mmv || 0) === 0 &&
           parseFloat(row.multa_bs || 0) === 0 &&
           parseFloat(row.deuda_congelada_bs || 0) === 0;
         const isNAContainerWithChildDebt =
-          (isParentNormal && /^(N\/?A|NA|SIN ACTIVIDAD.*)$/i.test(String(row.actividad_principal || '').trim()) && (padresConDeudaEnHijos.has(cod) || isCondoChild)) ||
+          (isParentNormal && isRowNA && (padresConDeudaEnHijos.has(cod) || isCondoChild)) ||
           isContainerWithoutOwnDebt;
         const rowDeudaMMV = (isCommercialChild || esEliminado || esTerreno || isNAContainerWithChildDebt) ? 0 : parseFloat(row.deuda_mmv || 0);
         const rowMultaBs = (isParentCondo || esEliminado || esTerreno || isNAContainerWithChildDebt) ? 0 : parseFloat(row.multa_bs || 0);
@@ -1623,13 +1626,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const sumaMmv = Math.round(
               hijosLocales.reduce((acc: number, h: any) => acc + (parseFloat(String(h.mmvActual ?? h.mmv_mes ?? 0)) || 0), 0) * 10000
             ) / 10000;
+            const codigosHijosSync = hijosLocales.map((h: any) => h.codigo).filter(Boolean);
+            let maxMesesHijos = 0;
+            let sumaDeudaMmvHijos = 0;
+            if (codigosHijosSync.length > 0) {
+              const { data: hijosDb } = await supabase
+                .from('inmuebles')
+                .select('inmueble, meses_deuda, deuda_mmv, mmv_mes')
+                .in('inmueble', codigosHijosSync);
+              (hijosDb || []).forEach((hd: any) => {
+                const mh = Math.max(0, parseInt(String(hd.meses_deuda || 0), 10) || 0);
+                if (mh > maxMesesHijos) maxMesesHijos = mh;
+                const dh = parseFloat(String(hd.deuda_mmv || 0)) || (mh * (parseFloat(String(hd.mmv_mes || 0)) || 0));
+                sumaDeudaMmvHijos += dh;
+              });
+            }
             const updNa: any = {
               actividad_principal: 'N/A',
               padre_id: null,
               condominio_padre_id: null,
               es_condominio: false,
               clasificacion: nuevaClasificacion === 'Residencial' ? 'Individual' : 'Comercial',
-              deuda_mmv: 0,
+              meses_deuda: maxMesesHijos,
+              deuda_mmv: Math.round(sumaDeudaMmvHijos * 10000) / 10000,
               cant_inmuebles: hijosLocales.length,
               agente_retencion: hijosLocales.some((h: any) => h.agente_retencion === true),
             };
@@ -1766,10 +1785,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } catch (_) {}
       }
 
-      // 4. Clasificar o desmarcar como Condominio cuando se marque o desmarque la casilla "Clasificado como Condominio"
+      // 4. Clasificar o desmarcar como Condominio ÚNICAMENTE cuando cambió la casilla "Clasificado como Condominio"
       const origIsCondo = Boolean(orig.isCondominio || orig.es_condominio || String(orig.Clasificacion || '').toLowerCase() === 'condominio');
       const nowIsCondo = Boolean(data.isCondominio);
-      if (nowIsCondo || data.isCondominio === false || origIsCondo) {
+      if (nowIsCondo !== origIsCondo) {
         const naCodesList = Array.isArray(data.__naParentCodes)
           ? data.__naParentCodes.map((c: string) => String(c || '').trim().toUpperCase()).filter(Boolean)
           : [];

@@ -182,12 +182,42 @@ export async function POST(req: Request) {
         .update({ es_condominio: false, clasificacion: nuevaClase })
         .eq('inmueble', codigoPadre);
 
+      const parentIsNA =
+        naParentCodes.includes(codigoPadre) ||
+        String(parentRow.actividad_principal || '').trim().toUpperCase() === 'N/A';
+
       if (hijosRows.length > 0) {
         const hijosCodes = hijosRows.map((h: any) => h.inmueble).filter(Boolean);
         await sb
           .from('inmuebles')
-          .update({ condominio_padre_id: null, padre_id: codigoPadre, es_condominio: false, clasificacion: nuevaClase })
+          .update({
+            condominio_padre_id: null,
+            padre_id: parentIsNA ? codigoPadre : null,
+            es_condominio: false,
+            clasificacion: nuevaClase,
+          })
           .in('inmueble', hijosCodes);
+      }
+
+      // Si el padre es un contenedor N/A, sincronizar sus meses_deuda y deuda_mmv desde las actividades hijas activas
+      if (parentIsNA && hijosRows.length > 0) {
+        const maxMesesH = hijosRows.reduce(
+          (m: number, h: any) => Math.max(m, parseInt(String(h.meses_deuda || 0), 10) || 0),
+          0
+        );
+        const sumDeudaMmvH = Number(
+          hijosRows
+            .reduce((s: number, h: any) => {
+              const mh = parseInt(String(h.meses_deuda || 0), 10) || 0;
+              const dh = parseFloat(String(h.deuda_mmv || 0)) || mh * (parseFloat(String(h.mmv_mes || 0)) || 0);
+              return s + dh;
+            }, 0)
+            .toFixed(4)
+        );
+        await sb
+          .from('inmuebles')
+          .update({ meses_deuda: maxMesesH, deuda_mmv: sumDeudaMmvH })
+          .eq('inmueble', codigoPadre);
       }
 
       const { data: existingCondo } = await sb.from('condominios').select('id').eq('codigo', codigoPadre).maybeSingle();

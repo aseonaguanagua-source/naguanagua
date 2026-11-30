@@ -916,10 +916,21 @@ function ContribuyentesPageContent() {
             const misInmuebles = (inmsBD && inmsBD.length > 0)
               ? inmsBD.filter(isActivo)
               : inmuebles.filter((i: any) => isActivo(i) && (i.identidad || '').replace(/-/g,'').toUpperCase() === (viewData?.Identidad || '').replace(/-/g,'').toUpperCase());
-            if (combined.length === 0 && misInmuebles.length > 0) {
+            if (misInmuebles.length > 0) {
+              const naContainersSet = new Set(
+                misInmuebles
+                  .filter((i: any) => (i.actividad_principal || '').trim().toUpperCase() === 'N/A' && misInmuebles.some((c: any) => c.inmueble !== i.inmueble && (c.padre_id === i.inmueble || c.condominio_padre_id === i.inmueble)))
+                  .map((i: any) => i.inmueble)
+              );
               const hasDeuda = misInmuebles.some((i: any) => parseFloat(i.deuda_mmv || '0') > 0 || parseFloat(i.deuda_congelada_bs || '0') > 0 || parseInt(i.meses_deuda || '0') > 0);
               if (hasDeuda) {
                 misInmuebles.forEach((inm: any) => {
+                  if (naContainersSet.has(inm.inmueble)) return;
+                  const hasFormalForInm = combined.some((f: any) => {
+                    const ref = String(f.referencia || '').toUpperCase();
+                    return inm.inmueble && ref.includes(String(inm.inmueble).toUpperCase());
+                  });
+                  if (hasFormalForInm) return;
                   const deudaMMV = parseFloat(inm.deuda_mmv || '0');
                   const congelada = parseFloat(inm.deuda_congelada_bs || '0');
                   const multa = parseFloat(inm.multa_bs || '0');
@@ -934,6 +945,7 @@ function ContribuyentesPageContent() {
                       combined.push({
                         id: `dummy-hist-${inm.inmueble}-${i}`,
                         referencia: `RECIB-HIST-${inm.inmueble}-M${i}`,
+                        inmueble: inm.inmueble,
                         identidad: viewData.Identidad,
                         contribuyente: viewData.Contribuyente,
                         emision: dateIso,
@@ -1309,30 +1321,40 @@ function ContribuyentesPageContent() {
       ? inmueblesContribuyente
       : [{ inmueble: 'Principal', tipo: 'Inmueble', clasificacion: 'Individual', actividad_principal: 'Inmueble Principal', cant_inmuebles: 1, direccion: viewData.Direccion || '' }];
 
-    // Si deudas sigue vacío pero los inmuebles tienen meses_deuda registrados, generar períodos
-    if (deudas.length === 0) {
-      const now = new Date();
-      userInms.forEach((inm: any) => {
-        const meses = parseInt(String(inm.meses_deuda || 0), 10);
-        if (meses > 0) {
-          const fechasIso = fechasIsoPeriodosPendientesInmueble(inm, meses, undefined, now);
-          for (let i = 1; i <= meses; i++) {
-            const targetDate = new Date(now.getFullYear(), now.getMonth() - meses + i - 1, 1, 12, 0, 0);
-            const dateIso = fechasIso[i - 1] || targetDate.toISOString();
-            deudas.push({
-              id: `dummy-hist-${inm.inmueble}-${i}`,
-              referencia: `RECIB-HIST-${inm.inmueble}-M${i}`,
-              identidad: viewData.Identidad,
-              contribuyente: viewData.Contribuyente,
-              emision: dateIso,
-              vencimiento: dateIso,
-              estado: 'Pendiente',
-              monto: '0'
-            });
-          }
-        }
+    // Para cada inmueble con meses_deuda registrados que aún no tenga recibos propios en `deudas`, generar sus períodos pendientes
+    const now = new Date();
+    const naContainersInms = new Set(
+      userInms
+        .filter((i: any) => (i.actividad_principal || '').trim().toUpperCase() === 'N/A' && userInms.some((c: any) => c.inmueble !== i.inmueble && (c.padre_id === i.inmueble || c.condominio_padre_id === i.inmueble)))
+        .map((i: any) => i.inmueble)
+    );
+    userInms.forEach((inm: any) => {
+      if (naContainersInms.has(inm.inmueble)) return;
+      const tieneDeudaEnLista = deudas.some((f: any) => {
+        const ref = String(f.referencia || '').toUpperCase();
+        return inm.inmueble && ref.includes(String(inm.inmueble).toUpperCase());
       });
-    }
+      if (tieneDeudaEnLista) return;
+      const meses = parseInt(String(inm.meses_deuda || 0), 10);
+      if (meses > 0) {
+        const fechasIso = fechasIsoPeriodosPendientesInmueble(inm, meses, undefined, now);
+        for (let i = 1; i <= meses; i++) {
+          const targetDate = new Date(now.getFullYear(), now.getMonth() - meses + i - 1, 1, 12, 0, 0);
+          const dateIso = fechasIso[i - 1] || targetDate.toISOString();
+          deudas.push({
+            id: `dummy-hist-${inm.inmueble}-${i}`,
+            referencia: `RECIB-HIST-${inm.inmueble}-M${i}`,
+            inmueble: inm.inmueble,
+            identidad: viewData.Identidad,
+            contribuyente: viewData.Contribuyente,
+            emision: dateIso,
+            vencimiento: dateIso,
+            estado: 'Pendiente',
+            monto: '0'
+          });
+        }
+      }
+    });
 
     deudas.sort((a: any, b: any) => new Date(a.emision || '1900-01-01').getTime() - new Date(b.emision || '1900-01-01').getTime());
 
@@ -1351,7 +1373,8 @@ function ContribuyentesPageContent() {
     const billable = userInms.filter((i: any) => {
       if (!isActivoInm(i)) return false;
       const act = (i.actividad_principal || '').trim().toUpperCase();
-      return act !== 'N/A' && act !== '';
+      if ((act === 'N/A' || act === '') && naContainersInms.has(i.inmueble)) return false;
+      return (act !== 'N/A' && act !== '') || (parseFloat(String(i.mmv_mes || 0)) || 0) > 0;
     });
     let candidates = billable.length > 0 ? billable : userInms.filter(isActivoInm);
 

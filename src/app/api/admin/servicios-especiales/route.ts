@@ -61,18 +61,66 @@ export async function GET(request: Request) {
       query = query.eq('estado', estado);
     }
 
-    const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(2000);
 
     if (error) {
       console.error('Error fetching servicios:', error);
       return NextResponse.json([]);
     }
 
-    const enriched = (data || []).map((s: any) => ({
-      ...s,
-      contacto: s.contacto || String(s.notas || '').match(/\[CONTACTO:([^\]]*)\]/)?.[1] || '',
-      origen: s.origen || (s.notas?.includes('[ORIGEN:contribuyente]') ? 'contribuyente' : 'funcionario')
-    }));
+    // Cruzar con pagos_reportados aprobados/activos para enriquecer fecha_pago y monto_pagado real del recibo
+    const refs = Array.from(new Set((data || []).map((s: any) => String(s.referencia || '').trim().toUpperCase()).filter(Boolean)));
+    const fechaPagoPorRef = new Map<string, string>();
+    const montoPagadoPorRef = new Map<string, number>();
+    if (refs.length > 0) {
+      try {
+        const { data: pagosData } = await supabase
+          .from('pagos_reportados')
+          .select('id, monto, estado, created_at, detalles')
+          .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
+          .order('created_at', { ascending: false })
+          .limit(3000);
+        const toVE = (d: any): string => {
+          if (!d) return '';
+          const str = String(d).trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+          const x = new Date(str);
+          return isNaN(x.getTime()) ? '' : new Date(x.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
+        };
+        (pagosData || []).forEach((p: any) => {
+          let det: any = {};
+          try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch { }
+          const servs = [
+            ...(Array.isArray(det.servicios) ? det.servicios : []),
+            ...(Array.isArray(det.tala_poda) ? det.tala_poda : []),
+            ...(Array.isArray(det.recibos) ? det.recibos : []),
+          ];
+          const uniqueRefs = Array.from(new Set(servs.map((it: any) => String(typeof it === 'string' ? it : (it?.referencia || it?.id || '')).trim().toUpperCase()).filter(Boolean)));
+          if (uniqueRefs.length === 0) return;
+          const fPag = toVE(det.fecha_transaccion || det.fecha_ingreso_caja || p.created_at || det.fecha_banco);
+          const mPag = Number(p.monto ?? det.monto_conciliado ?? det.monto_factura ?? det.total_seleccionado ?? 0) || 0;
+          uniqueRefs.forEach((rCode: string) => {
+            if (fPag && !fechaPagoPorRef.has(rCode)) fechaPagoPorRef.set(rCode, fPag);
+            if (mPag > 0 && uniqueRefs.length === 1) {
+              montoPagadoPorRef.set(rCode, Math.round(((montoPagadoPorRef.get(rCode) || 0) + mPag) * 100) / 100);
+            }
+          });
+        });
+      } catch (e) {
+        console.warn('Error cruzando pagos en GET /api/admin/servicios-especiales:', e);
+      }
+    }
+
+    const enriched = (data || []).map((s: any) => {
+      const refU = String(s.referencia || '').trim().toUpperCase();
+      return {
+        ...s,
+        fecha_pago: fechaPagoPorRef.get(refU) || null,
+        monto_pagado: montoPagadoPorRef.get(refU) || null,
+        contacto: s.contacto || String(s.notas || '').match(/\[CONTACTO:([^\]]*)\]/)?.[1] || '',
+        origen: s.origen || (s.notas?.includes('[ORIGEN:contribuyente]') ? 'contribuyente' : 'funcionario')
+      };
+    });
 
     return NextResponse.json(enriched);
   } catch {
