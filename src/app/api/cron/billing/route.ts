@@ -58,18 +58,16 @@ export async function GET(request: Request) {
 
   const caracas = getCaracasNow(simDateStr);
 
-  // El corte de Octubre 2026 (2026-10) y la multa de Septiembre 2026 (2026-09) entran en vigencia
-  // estrictamente DESPUÉS de las 12:00 AM hora Venezuela del 01/11/2026 (2026-11-01 00:00:00-04:00).
-  if (!testMode && caracas.dateStr < '2026-11-01') {
-    return NextResponse.json({
-      skipped: true,
-      caracasDate: caracas.dateStr,
-      caracasTime: caracas.timeStr,
-      reason: `Aún es ${caracas.dateStr} ${caracas.timeStr} (hora Venezuela). El mes de Octubre 2026 y la multa de Septiembre 2026 se activan automáticamente después de las 12:00 AM (2026-11-01 00:00:00 VET).`
-    });
-  }
+  // Calcular dinámicamente el mes vencido (mes anterior al actual en hora Venezuela) y el mes que entra en mora (2 meses atrás).
+  // Ejemplo: el 01/12/2026 -> periodoNuevo = '2026-11' (Noviembre 2026), periodoMora = '2026-10' (Octubre 2026).
+  const dNuevo = new Date(Date.UTC(caracas.year, caracas.month - 2, 1));
+  const dMora = new Date(Date.UTC(caracas.year, caracas.month - 3, 1));
+  const periodoNuevo = `${dNuevo.getUTCFullYear()}-${String(dNuevo.getUTCMonth() + 1).padStart(2, '0')}`;
+  const periodoNuevoFecha = `${periodoNuevo}-01`;
+  const periodoMora = `${dMora.getUTCFullYear()}-${String(dMora.getUTCMonth() + 1).padStart(2, '0')}`;
+  const periodoMoraFecha = `${periodoMora}-01`;
 
-  const CONFIG_KEY = 'corte_mensual_2026_10';
+  const CONFIG_KEY = `corte_mensual_${periodoNuevo.replace('-', '_')}`;
 
   try {
     // 1. Verificar idempotencia en sistema_config (columnas: id, valor)
@@ -83,10 +81,10 @@ export async function GET(request: Request) {
       return NextResponse.json({
         success: true,
         alreadyApplied: true,
-        periodo: '2026-10',
+        periodo: periodoNuevo,
         caracasDate: caracas.dateStr,
         caracasTime: caracas.timeStr,
-        message: 'El corte mensual de Octubre 2026 (2026-10) y la multa de Septiembre 2026 ya fueron aplicados.'
+        message: `El corte mensual de ${periodoNuevo} y la multa de ${periodoMora} ya fueron aplicados.`
       });
     }
 
@@ -144,20 +142,16 @@ export async function GET(request: Request) {
       return NextResponse.json({
         success: true,
         dryRun: true,
-        periodo: '2026-10',
+        periodo: periodoNuevo,
         caracasDate: caracas.dateStr,
         caracasTime: caracas.timeStr,
         inmueblesAProcesar: inmueblesFacturables.length,
-        message: `[SIMULACIÓN] Se agregaría el mes de Octubre 2026 (2026-10) y únicamente la multa de Septiembre 2026 (a quienes aún deban Septiembre) respetando los abonos parciales de multas previas.`
+        message: `[SIMULACIÓN] Se agregaría el mes ${periodoNuevo} y únicamente la multa de ${periodoMora} (a quienes aún deban ${periodoMora}) respetando los abonos parciales de multas previas.`
       });
     }
 
-    // 3. Agrupar inmuebles por meses_deuda actual para actualización masiva ultrarrápida
-    // Regla:
-    // - Si meses_deuda === 0 (ya pagó Septiembre), pasa a meses_deuda = 1 (Octubre 2026, 0 multas).
-    // - Si meses_deuda >= 1 (aún debe Septiembre), pasa a meses_deuda + 1 (se suma Octubre sin multa, y ÚNICAMENTE Septiembre pasa a tener multa; los meses anteriores conservan exactamente las multas que ya tenían).
-    const gruposPorMeses = new Map<number, string[]>();
-    const inmueblesConDeudaMmv: { id: string; nuevoMeses: number; nuevaDeudaMmv: number }[] = [];
+    // 3. Agrupar inmuebles por (nuevoMeses, nuevaDeudaMmv) para actualización masiva ultrarrápida dentro de los 60s de Vercel
+    const batchGroups = new Map<string, string[]>();
     const inmueblesConCustomNotas: { id: string; nuevoMeses: number; nuevaDeudaMmv?: number; nuevasNotas: string }[] = [];
 
     for (const inm of inmueblesFacturables) {
@@ -167,20 +161,18 @@ export async function GET(request: Request) {
       const nuevoMeses = mesesActual + 1;
       const nuevaDeudaMmv = (mesesActual > 0 && deudaMmvActual > 0)
         ? +(deudaMmvActual * nuevoMeses / mesesActual).toFixed(6)
-        : (mmvMes > 0 ? +(mmvMes * nuevoMeses).toFixed(6) : undefined);
+        : (mmvMes > 0 ? +(mmvMes * nuevoMeses).toFixed(6) : 0);
 
       let actualizoCustom = false;
       if (inm.notas && String(inm.notas).includes('periodos_custom')) {
         try {
           const parsed = JSON.parse(String(inm.notas));
           if (parsed && typeof parsed === 'object' && parsed.periodos_custom && typeof parsed.periodos_custom === 'object') {
-            // NO tocar lleva_multa de ningún mes anterior a 2026-09 (esos ya están listos / abonados poco a poco).
-            // Solo activar la multa de 2026-09 si 2026-09 sigue pendiente en periodos_custom, y agregar 2026-10 sin multa.
-            if (parsed.periodos_custom['2026-09'] && mesesActual > 0) {
-              parsed.periodos_custom['2026-09'].lleva_multa = true;
+            if (parsed.periodos_custom[periodoMora] && mesesActual > 0) {
+              parsed.periodos_custom[periodoMora].lleva_multa = true;
             }
-            if (!parsed.periodos_custom['2026-10']) {
-              parsed.periodos_custom['2026-10'] = {
+            if (!parsed.periodos_custom[periodoNuevo]) {
+              parsed.periodos_custom[periodoNuevo] = {
                 mmv: Number(inm.mmv_mes) || 0,
                 tarifa_mmv: Number(inm.mmv_mes) || 0,
                 actividad: inm.actividad_principal || undefined,
@@ -200,47 +192,46 @@ export async function GET(request: Request) {
             actualizoCustom = true;
           }
         } catch {}
+      } else if (mesesActual === 0 && inm.notas && String(inm.notas).includes('PERIODOS_PENDIENTES')) {
+        // Si estaba solvente (0 meses) pero conservaba un tag viejo [PERIODOS_PENDIENTES:...] de meses anteriores ya pagados,
+        // registrar explícitamente el nuevo mes vencido para que no muestre el mes anterior.
+        inmueblesConCustomNotas.push({
+          id: inm.id,
+          nuevoMeses,
+          nuevaDeudaMmv,
+          nuevasNotas: `${String(inm.notas).trim()}\n[PERIODOS_PENDIENTES:${periodoNuevo}]`
+        });
+        actualizoCustom = true;
       }
 
       if (!actualizoCustom) {
-        if (nuevaDeudaMmv !== undefined) {
-          inmueblesConDeudaMmv.push({ id: inm.id, nuevoMeses, nuevaDeudaMmv });
-        } else {
-          const arr = gruposPorMeses.get(mesesActual) || [];
-          arr.push(inm.id);
-          gruposPorMeses.set(mesesActual, arr);
-        }
+        const k = `${nuevoMeses}|${nuevaDeudaMmv}`;
+        const arr = batchGroups.get(k) || [];
+        arr.push(inm.id);
+        batchGroups.set(k, arr);
       }
     }
 
-    // Ejecutar updates masivos de inmuebles por lotes de 500 IDs
+    // Ejecutar updates masivos de inmuebles por lotes de 400 IDs
     const tareasBatch: (() => Promise<void>)[] = [];
-    for (const [mesesActual, ids] of gruposPorMeses.entries()) {
-      const nuevoMeses = mesesActual + 1;
-      for (let i = 0; i < ids.length; i += 500) {
-        const chunkIds = ids.slice(i, i + 500);
+    for (const [k, ids] of batchGroups.entries()) {
+      const [mStr, dStr] = k.split('|');
+      const nuevoMeses = Number(mStr);
+      const nuevaDeudaMmv = Number(dStr);
+      for (let i = 0; i < ids.length; i += 400) {
+        const chunkIds = ids.slice(i, i + 400);
         tareasBatch.push(async () => {
           const { error } = await supabase
             .from('inmuebles')
-            .update({ meses_deuda: nuevoMeses })
+            .update({ meses_deuda: nuevoMeses, deuda_mmv: nuevaDeudaMmv })
             .in('id', chunkIds);
           if (error) throw error;
         });
       }
     }
 
-    for (let i = 0; i < tareasBatch.length; i += 10) {
-      await Promise.all(tareasBatch.slice(i, i + 10).map(fn => fn()));
-    }
-
-    for (let i = 0; i < inmueblesConDeudaMmv.length; i += 50) {
-      await Promise.all(inmueblesConDeudaMmv.slice(i, i + 50).map(async (item) => {
-        const { error } = await supabase
-          .from('inmuebles')
-          .update({ meses_deuda: item.nuevoMeses, deuda_mmv: item.nuevaDeudaMmv })
-          .eq('id', item.id);
-        if (error) throw error;
-      }));
+    for (let i = 0; i < tareasBatch.length; i += 20) {
+      await Promise.all(tareasBatch.slice(i, i + 20).map(fn => fn()));
     }
 
     for (const item of inmueblesConCustomNotas) {
@@ -279,9 +270,9 @@ export async function GET(request: Request) {
       if (!desde) {
         condosSolventesIds.push(c.id);
         condosSolventesCount++;
-      } else if (desde <= '2026-09-01') {
+      } else if (desde <= periodoMoraFecha) {
         const exonHasta = c.multa_exonerada_hasta ? String(c.multa_exonerada_hasta).slice(0, 7) : '';
-        if (!exonHasta || exonHasta < '2026-09') {
+        if (!exonHasta || exonHasta < periodoMora) {
           const mAct = Math.max(0, parseInt(String(c.multa_meses || 0), 10) || 0);
           const arr = condosPorMulta.get(mAct) || [];
           arr.push(c.id);
@@ -295,7 +286,7 @@ export async function GET(request: Request) {
       for (let i = 0; i < condosSolventesIds.length; i += 500) {
         await supabase
           .from('condominios')
-          .update({ aseo_pendiente_desde: '2026-10-01' })
+          .update({ aseo_pendiente_desde: periodoNuevoFecha })
           .in('id', condosSolventesIds.slice(i, i + 500));
       }
     }
@@ -336,9 +327,9 @@ export async function GET(request: Request) {
       const desde = u.aseo_pendiente_desde ? String(u.aseo_pendiente_desde).slice(0, 10) : null;
       if (!desde) {
         unidadesSolventesIds.push(u.id);
-      } else if (desde <= '2026-09-01') {
+      } else if (desde <= periodoMoraFecha) {
         const exonHasta = u.multa_exonerada_hasta ? String(u.multa_exonerada_hasta).slice(0, 7) : '';
-        if (!exonHasta || exonHasta < '2026-09') {
+        if (!exonHasta || exonHasta < periodoMora) {
           const mAct = Math.max(0, parseInt(String(u.multa_meses || 0), 10) || 0);
           const arr = unidadesPorMulta.get(mAct) || [];
           arr.push(u.id);
@@ -351,7 +342,7 @@ export async function GET(request: Request) {
     for (let i = 0; i < unidadesSolventesIds.length; i += 500) {
       await supabase
         .from('condominio_unidades')
-        .update({ aseo_pendiente_desde: '2026-10-01' })
+        .update({ aseo_pendiente_desde: periodoNuevoFecha })
         .in('id', unidadesSolventesIds.slice(i, i + 500));
     }
 
@@ -374,7 +365,7 @@ export async function GET(request: Request) {
       await Promise.all(tareasUnidadesMulta.slice(i, i + 10).map(fn => fn()));
     }
 
-    // 5. Marcar el corte de Octubre 2026 como APLICADO
+    // 5. Marcar el corte del mes como APLICADO
     await supabase.from('sistema_config').upsert({
       id: CONFIG_KEY,
       valor: 'APLICADO'
@@ -384,20 +375,20 @@ export async function GET(request: Request) {
     try {
       await supabase.from('auditoria').insert({
         usuario: 'Sistema (Corte Mensual)',
-        accion: 'Activación Mes Octubre 2026 y Multa Única Septiembre 2026',
+        accion: `Activación Mes ${periodoNuevo} y Multa Única ${periodoMora}`,
         categoria: 'FACTURACION',
         modulo: '/api/cron/billing',
         detalles: {
           criticidad: 'ALTA',
           _categoria: 'FACTURACION',
           _modulo: '/api/cron/billing',
-          periodo_agregado: '2026-10',
-          multa_agregada: 'Solo 2026-09 (respetando multas previas y pagos parciales)',
+          periodo_agregado: periodoNuevo,
+          multa_agregada: `Solo ${periodoMora} (respetando multas previas y pagos parciales)`,
           inmuebles_actualizados: inmueblesFacturables.length,
           condominios_solventes_activados: condosSolventesCount,
-          condominios_multa_sep_agregada: condosMultaSepCount,
+          condominios_multa_agregada: condosMultaSepCount,
           unidades_solventes_activadas: unidadesSolventesIds.length,
-          unidades_multa_sep_agregada: unidadesMultaSepCount,
+          unidades_multa_agregada: unidadesMultaSepCount,
           fecha_caracas: `${caracas.dateStr} ${caracas.timeStr}`,
           _ts: new Date().toISOString()
         }
@@ -406,18 +397,18 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
-      periodo: '2026-10',
+      periodo: periodoNuevo,
       caracasDate: caracas.dateStr,
       caracasTime: caracas.timeStr,
       inmueblesActualizados: inmueblesFacturables.length,
       condominiosActivados: condosSolventesCount,
-      condominiosMultaSep: condosMultaSepCount,
+      condominiosMulta: condosMultaSepCount,
       unidadesActivadas: unidadesSolventesIds.length,
-      unidadesMultaSep: unidadesMultaSepCount,
-      message: `Corte de Octubre 2026 (2026-10) y multa exclusiva de Septiembre 2026 aplicados exitosamente.`
+      unidadesMulta: unidadesMultaSepCount,
+      message: `Corte de ${periodoNuevo} y multa exclusiva de ${periodoMora} aplicados exitosamente.`
     });
   } catch (error: any) {
-    console.error('Error en Corte Mensual Octubre 2026:', error);
+    console.error(`Error en Corte Mensual ${periodoNuevo}:`, error);
     try {
       await supabase.from('sistema_config').upsert([
         { id: CONFIG_KEY, valor: 'ERROR' },

@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/billing",
-      "schedule": "59 3 28-31 * *"
+      "schedule": "5 4 1 * *"
     },
     {
       "path": "/api/cron/ucd-semanal",
