@@ -5259,19 +5259,6 @@ export default function CajaPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <label className="block text-sm font-semibold text-slate-700">Buscar Contribuyente</label>
           <div className="flex flex-wrap items-center gap-2">
-            <label className={`inline-flex items-center gap-2 text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer transition-colors select-none shadow-xs ${
-              omitirMultaSeptiembre
-                ? 'bg-emerald-100 border-emerald-400 text-emerald-950 ring-1 ring-emerald-300'
-                : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
-            }`} title="Omite el cobro de la multa correspondiente al mes de Septiembre 2026 (2026-09) en este cobro">
-              <input
-                type="checkbox"
-                checked={omitirMultaSeptiembre}
-                onChange={(e) => setOmitirMultaSeptiembre(e.target.checked)}
-                className="rounded border-amber-400 text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
-              />
-              <span>Omitir Multa de Septiembre 2026</span>
-            </label>
             <Link
               href="/admin/recibo-demo"
               className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-lg transition-colors shadow-xs"
@@ -6655,15 +6642,6 @@ export default function CajaPage() {
                   <FileText className="w-5 h-5 text-slate-600" />
                   <h3 className="font-bold text-slate-800">Recibos de Aseo Mensual</h3>
                   <span className="text-xs text-slate-500 font-medium">({recibosConMonto.length} pendiente{recibosConMonto.length !== 1 ? 's' : ''})</span>
-                  <label className="ml-2 inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200/80 border border-amber-300 px-2.5 py-1 rounded-md cursor-pointer transition-colors select-none">
-                    <input
-                      type="checkbox"
-                      checked={omitirMultaSeptiembre}
-                      onChange={(e) => setOmitirMultaSeptiembre(e.target.checked)}
-                      className="rounded border-amber-400 text-amber-600 focus:ring-amber-500 w-3.5 h-3.5 cursor-pointer"
-                    />
-                    <span>Omitir Multa Sep 2026</span>
-                  </label>
                 </div>
 
                 {/* Botones de selección rápida para pagos múltiples */}
@@ -7242,25 +7220,6 @@ export default function CajaPage() {
                 <span>Multa Total:</span>
                 <span className="font-semibold text-rose-600">Bs. {formatBs(sumMulta)}</span>
               </div>
-              <label className="mt-2 flex items-center justify-between gap-2 bg-amber-50 hover:bg-amber-100/70 border border-amber-300 rounded-lg px-3 py-2 cursor-pointer transition-colors select-none">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={omitirMultaSeptiembre}
-                    onChange={(e) => setOmitirMultaSeptiembre(e.target.checked)}
-                    className="rounded border-amber-400 text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
-                  />
-                  <div>
-                    <span className="text-xs font-bold text-amber-900 block">Omitir Multa de Septiembre 2026</span>
-                    <span className="text-[10px] text-amber-700 block">Exonera el recargo por mora del período 09/2026</span>
-                  </div>
-                </div>
-                {omitirMultaSeptiembre && (
-                  <span className="text-[10px] font-black uppercase bg-emerald-600 text-white px-2 py-0.5 rounded">
-                    Activa
-                  </span>
-                )}
-              </label>
               {sumIVARetencionable > 0 && (
                 <div className="mt-1 inline-flex items-center gap-1.5 bg-amber-100 text-amber-900 text-xs font-bold px-2.5 py-1 rounded-md border border-amber-300">
                   <span>⚠️ Agente de Retención — Aplica retención sobre comercios autorizados (Bs. {formatBs(sumIVARetencionable)} de IVA)</span>

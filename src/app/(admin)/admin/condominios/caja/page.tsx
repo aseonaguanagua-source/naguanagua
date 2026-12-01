@@ -1018,20 +1018,6 @@ function Caja() {
               <button onClick={() => setActiveTab('Pagos')} className={`px-4 py-1.5 text-xs font-bold rounded transition ${activeTab === 'Pagos' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600'}`}>Pagos</button>
               <button onClick={() => setActiveTab('NotasCredito')} className={`px-4 py-1.5 text-xs font-bold rounded transition ${activeTab === 'NotasCredito' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600'}`}>Notas de Crédito</button>
             </div>
-
-            <label className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors select-none ${
-              omitirMultaSeptiembre
-                ? 'bg-emerald-100 border-emerald-400 text-emerald-950 shadow-2xs ring-1 ring-emerald-300'
-                : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
-            }`} title="Omite el cobro de la multa correspondiente al mes de Septiembre 2026 (2026-09)">
-              <input
-                type="checkbox"
-                checked={omitirMultaSeptiembre}
-                onChange={e => setOmitirMultaSeptiembre(e.target.checked)}
-                className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-              />
-              <span>Omitir Multa de Septiembre 2026</span>
-            </label>
             
             {admin && activa !== null && (
               <button id="btn-interruptor-caja-condominios" onClick={() => setModalInt(true)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer">
@@ -1804,21 +1790,6 @@ function Caja() {
                       </label>
                     )}
 
-                    <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
-                      omitirMultaSeptiembre
-                        ? 'bg-emerald-100 border-emerald-400 text-emerald-950 shadow-2xs ring-1 ring-emerald-300'
-                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                    }`} title="Omite el cobro de la multa correspondiente al mes de Septiembre 2026 (2026-09)">
-                      <input
-                        id="omitir-multa-sep-condominio"
-                        type="checkbox"
-                        checked={omitirMultaSeptiembre}
-                        onChange={e => setOmitirMultaSeptiembre(e.target.checked)}
-                        className="w-4 h-4 accent-emerald-600 rounded"
-                      />
-                      <span>Omitir Multa Sep 2026</span>
-                    </label>
-
                     <div className="flex flex-wrap items-center gap-1.5">
                       <label className="text-xs font-bold text-slate-600">
                         {soloMultas ? 'Multas:' : 'Meses:'}
@@ -2466,22 +2437,6 @@ function Caja() {
               <div className="text-xs space-y-1 border-t border-white/10 pt-3">
                 <div className="flex justify-between"><span className="text-white/70">Aseo</span><b className="tabular-nums">Bs {fmtBs(cobro.totales.baseBs)}</b></div>
                 <div className="flex justify-between"><span className="text-white/70">Multas</span><b className="tabular-nums">Bs {fmtBs(cobro.totales.multaBs)}</b></div>
-                <label className="mt-1.5 flex items-center justify-between gap-2 bg-white/10 hover:bg-white/15 border border-white/20 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors select-none">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={omitirMultaSeptiembre}
-                      onChange={e => setOmitirMultaSeptiembre(e.target.checked)}
-                      className="w-3.5 h-3.5 accent-emerald-500 rounded cursor-pointer"
-                    />
-                    <span className="text-[11px] font-bold text-amber-200">Omitir Multa de Septiembre 2026</span>
-                  </div>
-                  {omitirMultaSeptiembre && (
-                    <span className="text-[9px] font-black uppercase bg-emerald-500 text-slate-950 px-1.5 py-0.5 rounded">
-                      Omitida
-                    </span>
-                  )}
-                </label>
                 {cobro.totales.ivaBs > 0 && <div className="flex justify-between"><span className="text-white/70">IVA 16%</span><b className="tabular-nums">Bs {fmtBs(cobro.totales.ivaBs)}</b></div>}
                 {cobro.totales.retencionBs > 0 && <div className="flex justify-between text-violet-300"><span>Retención IVA ({retencionIVA}%)</span><b className="tabular-nums">− Bs {fmtBs(cobro.totales.retencionBs)}</b></div>}
 
