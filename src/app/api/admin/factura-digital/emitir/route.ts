@@ -2836,7 +2836,7 @@ export async function POST(request: Request) {
               banco: paEx.banco || pagoRow?.banco || tipoNorm,
               referencia: refEx,
               tipo: tipoNorm,
-              estado: pagoRow?.estado || 'Aprobado',
+              estado: (pagoRow as any)?.estado || 'Aprobado',
               modulo: modulo || pagoRow?.modulo || 'caja',
               grupo_pago: grpIdEmit,
               created_at: pagoRow?.created_at || new Date().toISOString(),
