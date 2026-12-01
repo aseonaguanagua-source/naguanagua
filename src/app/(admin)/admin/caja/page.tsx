@@ -3710,17 +3710,144 @@ export default function CajaPage() {
           } : {})
         };
 
-        let { error: insertErr } = await supabase.from('pagos_reportados').insert({
-          id: pagoId,
-          identidad: foundUser.Identidad,
-          monto: montoReal,
-          banco: paymentMethod === 'TMD' ? 'PUNTO TMD (MASTER)' : paymentMethod === 'TVD' ? 'PUNTO TVD (VISA)' : paymentMethod === 'Credito' ? 'PUNTO CRÉDITO' : paymentMethod === 'Saldo a Favor' ? 'NOTA DE CRÉDITO / SALDO A FAVOR' : paymentMethod,
-          referencia: refEfectiva,
-          tipo: paymentMethod,
-          estado: 'Aprobado',
-          created_at: fechaUTC,
-          detalles: fullDetalles
+        // Si el contribuyente paga múltiples códigos INDEPENDIENTES (sin padre_id compartido) con un solo comprobante,
+        // dividir automáticamente en 1 fila de pagos_reportados por código independiente (ref, ref-2, ref-3)
+        // para que cada código genere su propia factura fiscal individual.
+        const buildRowsDivisionIndependientes = (params: {
+          baseId: string;
+          baseRef: string;
+          baseBanco: string;
+          baseEstado: string;
+          baseDetalles: any;
+          baseFpsList: any[];
+          baseDeudaPrevia: any[];
+          esAbonoFlag: boolean;
+          pagosPreviosLen: number;
+          recibosList: string[];
+        }) => {
+          const singleRow = [{
+            id: params.baseId,
+            identidad: foundUser.Identidad,
+            monto: montoReal,
+            banco: params.baseBanco,
+            referencia: params.baseRef,
+            tipo: paymentMethod,
+            estado: params.baseEstado,
+            created_at: fechaUTC,
+            detalles: params.baseDetalles,
+          }];
+          if (
+            isCondominio ||
+            params.esAbonoFlag ||
+            selectedCuotas.length > 0 ||
+            selectedServicios.length > 0 ||
+            selectedTalaPoda.length > 0 ||
+            params.pagosPreviosLen > 0 ||
+            realMontoRetencionIVA > 0 ||
+            descuentoSaldoFavor > 0 ||
+            params.recibosList.length <= 1
+          ) {
+            return singleRow;
+          }
+
+          const poolInms = [...(freshInmuebles || []), ...(inmuebles as any[] || [])];
+          const gruposMap = new Map<string, { codInmueble: string; codes: Set<string>; refs: string[]; rawSum: number; inmObj: any }>();
+          for (const ref of params.recibosList) {
+            const cod = extraerCodigoInmuebleRef(ref);
+            if (!cod) return singleRow;
+            const inmObj = poolInms.find((i: any) => String(i?.inmueble || '').toUpperCase() === cod || String(i?.cod_cont || '').toUpperCase() === cod);
+            const gKey = inmObj?.padre_id ? String(inmObj.padre_id).trim().toUpperCase() : cod;
+            if (!gruposMap.has(gKey)) {
+              gruposMap.set(gKey, { codInmueble: gKey, codes: new Set([cod, gKey]), refs: [], rawSum: 0, inmObj });
+            }
+            const g = gruposMap.get(gKey)!;
+            g.codes.add(cod);
+            g.refs.push(ref);
+            g.rawSum += Number(reciboMontoMap.get(ref) ?? 0);
+          }
+
+          const grupos = Array.from(gruposMap.values());
+          if (grupos.length <= 1) return singleRow;
+
+          const sumRaw = grupos.reduce((s, g) => s + g.rawSum, 0);
+          const grpSplitId = params.baseId;
+          let acumulado = 0;
+
+          return grupos.map((g, idx) => {
+            const isLast = idx === grupos.length - 1;
+            const ratio = sumRaw > 0 ? (g.rawSum / sumRaw) : (1 / grupos.length);
+            const montoParte = isLast
+              ? Math.round((montoReal - acumulado) * 100) / 100
+              : Math.round(montoReal * ratio * 100) / 100;
+            acumulado = Math.round((acumulado + montoParte) * 100) / 100;
+
+            const refParte = idx === 0 ? params.baseRef : `${params.baseRef}-${idx + 1}`;
+            const montosParte: Record<string, number> = {};
+            g.refs.forEach(r => { montosParte[r] = Number(reciboMontoMap.get(r) ?? 0); });
+            const deudaPreviaParte = (params.baseDeudaPrevia || []).filter((dp: any) => g.codes.has(String(dp?.inmueble || '').toUpperCase()));
+            const multaParte = sumMulta > 0 ? Math.round(sumMulta * ratio * 100) / 100 : 0;
+            const fpsParte = (params.baseFpsList || []).map((fp: any) => ({
+              ...fp,
+              monto: montoParte,
+              referencia: params.baseRef,
+            }));
+
+            return {
+              id: idx === 0 ? params.baseId : crypto.randomUUID(),
+              identidad: foundUser.Identidad,
+              monto: montoParte,
+              banco: params.baseBanco,
+              referencia: refParte,
+              tipo: paymentMethod,
+              estado: params.baseEstado,
+              created_at: fechaUTC,
+              detalles: {
+                ...params.baseDetalles,
+                codigo_inmueble: g.codInmueble,
+                cod_inmueble: g.codInmueble,
+                direccion: g.inmObj?.direccion || params.baseDetalles.direccion,
+                recibos: g.refs,
+                montos: montosParte,
+                deuda_previa: deudaPreviaParte.length > 0 ? deudaPreviaParte : params.baseDeudaPrevia,
+                referencia: params.baseRef,
+                referencia_origen: params.baseRef,
+                monto_factura: montoParte,
+                monto_neto_factura: paymentMethod === 'Saldo a Favor' ? 0 : montoParte,
+                montoTotal: montoParte,
+                total_seleccionado: montoParte,
+                multa_bs: multaParte > 0 ? multaParte : undefined,
+                monto_multa: multaParte > 0 ? multaParte : undefined,
+                montoMulta: multaParte > 0 ? multaParte : undefined,
+                llevaMulta: multaParte > 0,
+                formasPago: fpsParte,
+                saldo_favor: idx === 0 ? saldoAFavorNuevo : 0,
+                saldo_a_favor_nuevo: idx === 0 && saldoAFavorNuevo > 0 ? saldoAFavorNuevo : undefined,
+                monto_sobrante: idx === 0 && saldoAFavorNuevo > 0 ? saldoAFavorNuevo : undefined,
+                grupo_pago: {
+                  id: grpSplitId,
+                  parte: idx + 1,
+                  partes: grupos.length,
+                  monto_total: montoReal,
+                },
+              },
+            };
+          });
+        };
+
+        const rowsToInsertDirecto = buildRowsDivisionIndependientes({
+          baseId: pagoId,
+          baseRef: refEfectiva,
+          baseBanco: paymentMethod === 'TMD' ? 'PUNTO TMD (MASTER)' : paymentMethod === 'TVD' ? 'PUNTO TVD (VISA)' : paymentMethod === 'Credito' ? 'PUNTO CRÉDITO' : paymentMethod === 'Saldo a Favor' ? 'NOTA DE CRÉDITO / SALDO A FAVOR' : paymentMethod,
+          baseEstado: 'Aprobado',
+          baseDetalles: fullDetalles,
+          baseFpsList: fpsList,
+          baseDeudaPrevia: deudaPrevia,
+          esAbonoFlag: esAbonoDebito,
+          pagosPreviosLen: pagosAgregadosPrevios.length,
+          recibosList: digitalRecibos,
         });
+
+        let { error: insertErr } = await supabase.from('pagos_reportados').insert(rowsToInsertDirecto);
         if (insertErr && (insertErr.code === '23505' || String(insertErr.message).includes('referencia_key') || String(insertErr.message).includes('duplicate'))) {
           throw new Error(`La referencia de pago "${refEfectiva}" ya se encuentra registrada en el sistema (Referencia duplicada).`);
         }
@@ -4472,7 +4599,9 @@ export default function CajaPage() {
           omitir_multa_septiembre: omitirMultaSeptiembre || undefined
         };
 
-        let { error: pErr } = await supabase.from('pagos_reportados').insert({
+        // Si el contribuyente paga múltiples códigos INDEPENDIENTES (sin padre_id compartido) con un solo comprobante,
+        // dividir automáticamente en 1 fila por código independiente (ref, ref-2, ref-3) para generar 1 factura por código.
+        let rowsToInsertTransf: any[] = [{
           id: pagoIdT,
           identidad: foundUser.Identidad,
           monto: montoReal,
@@ -4482,7 +4611,90 @@ export default function CajaPage() {
           estado: 'Por Verificar',
           created_at: fechaUTC,
           detalles: detallesTransferenciaObj
-        });
+        }];
+        if (
+          !isCondominio &&
+          !esAbono &&
+          selectedCuotas.length === 0 &&
+          selectedServicios.length === 0 &&
+          selectedTalaPoda.length === 0 &&
+          pagosAgregadosPreviosT.length === 0 &&
+          realMontoRetencionIVA <= 0 &&
+          descuentoSaldoFavor <= 0 &&
+          selectedRecibos.length > 1
+        ) {
+          const poolInmsT = [...(freshInmuebles || []), ...(inmuebles as any[] || [])];
+          const gruposMapT = new Map<string, { codInmueble: string; codes: Set<string>; refs: string[]; rawSum: number; inmObj: any }>();
+          let allMappedT = true;
+          for (const ref of selectedRecibos) {
+            const cod = extraerCodigoInmuebleRef(ref);
+            if (!cod) { allMappedT = false; break; }
+            const inmObj = poolInmsT.find((i: any) => String(i?.inmueble || '').toUpperCase() === cod || String(i?.cod_cont || '').toUpperCase() === cod);
+            const gKey = inmObj?.padre_id ? String(inmObj.padre_id).trim().toUpperCase() : cod;
+            if (!gruposMapT.has(gKey)) {
+              gruposMapT.set(gKey, { codInmueble: gKey, codes: new Set([cod, gKey]), refs: [], rawSum: 0, inmObj });
+            }
+            const g = gruposMapT.get(gKey)!;
+            g.codes.add(cod);
+            g.refs.push(ref);
+            g.rawSum += Number(reciboMontoMap.get(ref) ?? 0);
+          }
+          const gruposT = Array.from(gruposMapT.values());
+          if (allMappedT && gruposT.length > 1) {
+            const sumRawT = gruposT.reduce((s, g) => s + g.rawSum, 0);
+            let acumT = 0;
+            rowsToInsertTransf = gruposT.map((g, idx) => {
+              const isLast = idx === gruposT.length - 1;
+              const ratio = sumRawT > 0 ? (g.rawSum / sumRawT) : (1 / gruposT.length);
+              const montoParte = isLast
+                ? Math.round((montoReal - acumT) * 100) / 100
+                : Math.round(montoReal * ratio * 100) / 100;
+              acumT = Math.round((acumT + montoParte) * 100) / 100;
+              const refParte = idx === 0 ? referencia : `${referencia}-${idx + 1}`;
+              const montosParte: Record<string, number> = {};
+              g.refs.forEach(r => { montosParte[r] = Number(reciboMontoMap.get(r) ?? 0); });
+              const deudaPreviaParte = (deudaPreviaT || []).filter((dp: any) => g.codes.has(String(dp?.inmueble || '').toUpperCase()));
+              const fpsParte = (fpsListT || []).map((fp: any) => ({ ...fp, monto: montoParte, referencia }));
+              return {
+                id: idx === 0 ? pagoIdT : crypto.randomUUID(),
+                identidad: foundUser.Identidad,
+                monto: montoParte,
+                banco: banco,
+                referencia: refParte,
+                tipo: paymentMethod,
+                estado: 'Por Verificar',
+                created_at: fechaUTC,
+                detalles: {
+                  ...detallesTransferenciaObj,
+                  codigo_inmueble: g.codInmueble,
+                  cod_inmueble: g.codInmueble,
+                  direccion: g.inmObj?.direccion || detallesTransferenciaObj.direccion,
+                  recibos: g.refs,
+                  montos: montosParte,
+                  deuda_previa: deudaPreviaParte.length > 0 ? deudaPreviaParte : deudaPreviaT,
+                  referencia,
+                  referencia_origen: referencia,
+                  monto_factura: montoParte,
+                  monto_neto_factura: montoParte,
+                  montoTotal: montoParte,
+                  total_seleccionado: montoParte,
+                  formasPago: fpsParte.length > 0 ? fpsParte : undefined,
+                  saldo_favor: idx === 0 ? saldoAFavorNuevo : 0,
+                  saldo_a_favor_nuevo: idx === 0 && saldoAFavorNuevo > 0 ? saldoAFavorNuevo : undefined,
+                  monto_sobrante: idx === 0 && saldoAFavorNuevo > 0 ? saldoAFavorNuevo : undefined,
+                  grupo_pago: {
+                    id: pagoIdT,
+                    parte: idx + 1,
+                    partes: gruposT.length,
+                    monto_total: montoReal,
+                  },
+                },
+              };
+            });
+          }
+        }
+
+        let { error: pErr } = await supabase.from('pagos_reportados').insert(rowsToInsertTransf);
 
         if (pErr && (pErr.code === '23505' || String(pErr.message).includes('referencia_key') || String(pErr.message).includes('duplicate'))) {
           throw new Error(`La referencia de pago "${referencia}" ya se encuentra registrada en el sistema (Referencia duplicada).`);

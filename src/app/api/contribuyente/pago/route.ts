@@ -252,21 +252,25 @@ export async function POST(request: Request) {
       }
 
       let deudaPrevia = Array.isArray(body.deuda_previa) && body.deuda_previa.length > 0 ? body.deuda_previa : null;
-      if (!deudaPrevia && codigosInm.length > 0) {
+      let inmsInfoMeta: any[] = [];
+      if (codigosInm.length > 0) {
         const { data: inmsSnap } = await supabase
           .from('inmuebles')
-          .select('id, inmueble, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs, saldo_favor_bs')
+          .select('id, inmueble, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs, saldo_favor_bs, padre_id, direccion, mmv_mes')
           .in('inmueble', codigosInm);
         if (inmsSnap && inmsSnap.length > 0) {
-          deudaPrevia = inmsSnap.map((i: any) => ({
-            id: i.id,
-            inmueble: i.inmueble,
-            meses_deuda: Number(i.meses_deuda) || 0,
-            deuda_mmv: Number(i.deuda_mmv) || 0,
-            multa_bs: Number(i.multa_bs) || 0,
-            deuda_congelada_bs: Number(i.deuda_congelada_bs) || 0,
-            saldo_favor_bs: Number(i.saldo_favor_bs) || 0,
-          }));
+          inmsInfoMeta = inmsSnap;
+          if (!deudaPrevia) {
+            deudaPrevia = inmsSnap.map((i: any) => ({
+              id: i.id,
+              inmueble: i.inmueble,
+              meses_deuda: Number(i.meses_deuda) || 0,
+              deuda_mmv: Number(i.deuda_mmv) || 0,
+              multa_bs: Number(i.multa_bs) || 0,
+              deuda_congelada_bs: Number(i.deuda_congelada_bs) || 0,
+              saldo_favor_bs: Number(i.saldo_favor_bs) || 0,
+            }));
+          }
         }
       }
       const tasaBcvReportada = parseFloat(String(body.tasa_bcv || body.tasa_bcv_aplicada || 0)) || 0;
@@ -388,37 +392,123 @@ export async function POST(request: Request) {
           },
         });
       } else {
-        listaTransferencias.forEach((t, idx) => {
-          const isMain = idx === 0;
-          const rowId = isMain ? mainPagoId : crypto.randomUUID();
-          rowsToInsert.push({
-            id: rowId,
-            identidad: cleanIdentidad,
-            monto: t.monto,
-            banco: t.banco,
-            referencia: t.referencia,
-            tipo: 'Transferencia (Web)',
-            estado: 'Por Verificar',
-            ...(grupoId ? { grupo_pago: grupoId } : {}),
-            detalles: {
-              ...baseDetallesCommon,
-              banco_destino: t.bancoDestino,
-              comprobante_url: t.comprobanteUrl,
-              fecha_transaccion: t.fecha,
-              ...(esMultiTransf ? {
-                pago_principal_id: mainPagoId,
-                es_pago_adicional: !isMain,
-                tipo_registro_multi: isMain ? 'ANTICIPO' : 'DIFERENCIA',
-                grupo_pago: {
-                  id: grupoId,
-                  parte: idx + 1,
-                  partes: listaTransferencias.length,
-                  monto_total: montoNum,
+        // Si es 1 transferencia cubriendo múltiples códigos INDEPENDIENTES (sin padre_id compartido),
+        // dividir en 1 fila por código independiente (ref, ref-2, ref-3) para que cada inmueble tenga su propia factura fiscal.
+        let didSplitIndep = false;
+        if (
+          !esMultiTransf &&
+          listaTransferencias.length === 1 &&
+          montoRetencionIva <= 0 &&
+          saldoFavorUsado <= 0 &&
+          convenioIds.length === 0 &&
+          servicioRefs.length === 0 &&
+          finalRecibos.length > 1 &&
+          inmsInfoMeta.length > 1
+        ) {
+          const gruposMapP = new Map<string, { codInmueble: string; codes: Set<string>; refs: string[]; weight: number; inmObj: any }>();
+          let allMappedP = true;
+          for (const ref of finalRecibos) {
+            const mCod = String(ref || '').match(/(URB\d+|AURI\d+|CONDO[A-Z0-9_-]*)/i);
+            const cod = mCod ? mCod[1].toUpperCase() : '';
+            if (!cod) { allMappedP = false; break; }
+            const inmObj = inmsInfoMeta.find((i: any) => String(i?.inmueble || '').toUpperCase() === cod);
+            const gKey = inmObj?.padre_id ? String(inmObj.padre_id).trim().toUpperCase() : cod;
+            if (!gruposMapP.has(gKey)) {
+              gruposMapP.set(gKey, { codInmueble: gKey, codes: new Set([cod, gKey]), refs: [], weight: 0, inmObj });
+            }
+            const g = gruposMapP.get(gKey)!;
+            g.codes.add(cod);
+            g.refs.push(ref);
+            const mFromMap = montosReportados && typeof montosReportados[ref] === 'number' ? Number(montosReportados[ref]) : 0;
+            g.weight += mFromMap > 0 ? mFromMap : (Number(inmObj?.mmv_mes || 0) || 1);
+          }
+          const gruposP = Array.from(gruposMapP.values());
+          if (allMappedP && gruposP.length > 1) {
+            didSplitIndep = true;
+            const t = listaTransferencias[0];
+            const sumW = gruposP.reduce((s, g) => s + g.weight, 0);
+            let acumP = 0;
+            gruposP.forEach((g, idx) => {
+              const isLast = idx === gruposP.length - 1;
+              const ratio = sumW > 0 ? (g.weight / sumW) : (1 / gruposP.length);
+              const montoParte = isLast
+                ? Math.round((t.monto - acumP) * 100) / 100
+                : Math.round(t.monto * ratio * 100) / 100;
+              acumP = Math.round((acumP + montoParte) * 100) / 100;
+              const refParte = idx === 0 ? t.referencia : `${t.referencia}-${idx + 1}`;
+              const deudaPreviaParte = Array.isArray(deudaPrevia)
+                ? deudaPrevia.filter((dp: any) => g.codes.has(String(dp?.inmueble || '').toUpperCase()))
+                : undefined;
+              rowsToInsert.push({
+                id: idx === 0 ? mainPagoId : crypto.randomUUID(),
+                identidad: cleanIdentidad,
+                monto: montoParte,
+                banco: t.banco,
+                referencia: refParte,
+                tipo: 'Transferencia (Web)',
+                estado: 'Por Verificar',
+                detalles: {
+                  ...baseDetallesCommon,
+                  cod_inmueble: g.codInmueble,
+                  codigo_inmueble: g.codInmueble,
+                  direccion: g.inmObj?.direccion || undefined,
+                  recibos: g.refs,
+                  ...(deudaPreviaParte && deudaPreviaParte.length > 0 ? { deuda_previa: deudaPreviaParte } : {}),
+                  banco_destino: t.bancoDestino,
+                  comprobante_url: t.comprobanteUrl,
+                  fecha_transaccion: t.fecha,
+                  referencia: t.referencia,
+                  referencia_origen: t.referencia,
+                  total_seleccionado: montoParte,
+                  monto_factura: montoParte,
+                  monto_neto_factura: montoParte,
+                  montoTotal: montoParte,
+                  formasPago: formasPagoList.map((fp: any) => ({ ...fp, monto: montoParte })),
+                  grupo_pago: {
+                    id: mainPagoId,
+                    parte: idx + 1,
+                    partes: gruposP.length,
+                    monto_total: t.monto,
+                  },
                 },
-              } : {}),
-            },
+              });
+            });
+          }
+        }
+
+        if (!didSplitIndep) {
+          listaTransferencias.forEach((t, idx) => {
+            const isMain = idx === 0;
+            const rowId = isMain ? mainPagoId : crypto.randomUUID();
+            rowsToInsert.push({
+              id: rowId,
+              identidad: cleanIdentidad,
+              monto: t.monto,
+              banco: t.banco,
+              referencia: t.referencia,
+              tipo: 'Transferencia (Web)',
+              estado: 'Por Verificar',
+              ...(grupoId ? { grupo_pago: grupoId } : {}),
+              detalles: {
+                ...baseDetallesCommon,
+                banco_destino: t.bancoDestino,
+                comprobante_url: t.comprobanteUrl,
+                fecha_transaccion: t.fecha,
+                ...(esMultiTransf ? {
+                  pago_principal_id: mainPagoId,
+                  es_pago_adicional: !isMain,
+                  tipo_registro_multi: isMain ? 'ANTICIPO' : 'DIFERENCIA',
+                  grupo_pago: {
+                    id: grupoId,
+                    parte: idx + 1,
+                    partes: listaTransferencias.length,
+                    monto_total: montoNum,
+                  },
+                } : {}),
+              },
+            });
           });
-        });
+        }
       }
 
       // 1. Insertar primero en pagos_reportados y verificar que no haya error antes de bloquear recibos
