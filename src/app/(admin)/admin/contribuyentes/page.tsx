@@ -868,9 +868,6 @@ function ContribuyentesPageContent() {
           const filtered = data.filter((i: any) => {
             if (!isActivo(i)) return false;
             if (!viewData.condominio_padre_id && !viewData.es_condominio && i.condominio_padre_id && !rawCodes.includes(String(i.inmueble || '').toUpperCase())) return false;
-            // Si fue traído por padre_id pero pertenece a otro RIF distinto al titular consultado, no mezclarlo
-            const iIdClean = String(i.identidad || '').replace(/-/g, '').toUpperCase();
-            if (idClean && iIdClean && iIdClean !== idClean && !rawCodes.includes(String(i.inmueble || '').toUpperCase())) return false;
             return true;
           });
           setViewInmuebles(filtered);
@@ -1299,11 +1296,7 @@ function ContribuyentesPageContent() {
         if (naCodes.length) {
           const { data: hijos } = await supabase.from('inmuebles').select('*').in('padre_id', naCodes);
           const ya = new Set(lista.map((i: any) => i.inmueble));
-          lista = lista.concat((hijos || []).filter((h: any) => {
-            if (!isActivoInm(h) || ya.has(h.inmueble)) return false;
-            const hIdClean = String(h.identidad || '').replace(/-/g, '').toUpperCase();
-            return !idLimpio || !hIdClean || hIdClean === idLimpio;
-          }));
+          lista = lista.concat((hijos || []).filter((h: any) => isActivoInm(h) && !ya.has(h.inmueble)));
         }
         if (lista.length) inmueblesContribuyente = lista;
       }

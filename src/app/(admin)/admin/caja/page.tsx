@@ -1117,29 +1117,19 @@ export default function CajaPage() {
         .or(orFilterInms);
 
       const sanitizedFresh = sanitizeNAParentLinks(inmFreshRaw || []);
-      const searchOwnerIdentSet = new Set(
-        userIdentVariants.map((v: string) => v.replace(/[^A-Z0-9]/gi, '').toUpperCase()).filter(Boolean)
-      );
       const inmFresh = (isCodeFormat && searchedSpecificCode)
         ? (() => {
             const searchedObj = sanitizedFresh.find((i: any) => String(i?.inmueble || '').trim().toUpperCase() === searchedSpecificCode);
-            const searchedIdentClean = String(searchedObj?.identidad || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
             const rootCode = searchedObj?.padre_id
               ? String(searchedObj.padre_id).trim().toUpperCase()
               : searchedSpecificCode;
             return sanitizedFresh.filter((i: any) => {
               const ic = String(i?.inmueble || '').trim().toUpperCase();
               const ip = String(i?.padre_id || '').trim().toUpperCase();
-              if (ic === searchedSpecificCode) return true;
-              const iIdentClean = String(i?.identidad || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-              if (searchedIdentClean && iIdentClean && iIdentClean !== searchedIdentClean) return false;
-              return ic === rootCode || ip === rootCode;
+              return ic === searchedSpecificCode || ic === rootCode || ip === rootCode;
             });
           })()
-        : sanitizedFresh.filter((i: any) => {
-            const iIdentClean = String(i?.identidad || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-            return searchOwnerIdentSet.size === 0 || !iIdentClean || searchOwnerIdentSet.has(iIdentClean);
-          });
+        : sanitizedFresh;
 
       // N/A = suma de sus actividades. Si la deuda (meses) está registrada en el contenedor N/A,
       // sus actividades hijas heredan esos meses (misma lógica que Estado de Cuenta y Detalles Contribuyente).
