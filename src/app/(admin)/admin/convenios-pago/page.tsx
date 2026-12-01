@@ -54,6 +54,9 @@ export default function ConveniosPagoPage() {
     setListaCuotas([]);
     setCuotas(1);
     setDocumento(null);
+    setTasaInput('');
+    setFechaTasa('');
+    setNotaTasaFecha('');
     setIsProcessing(false);
   };
 
@@ -63,6 +66,9 @@ export default function ConveniosPagoPage() {
     setListaCuotas([]);
     setCuotas(1);
     setDocumento(null);
+    setTasaInput('');
+    setFechaTasa('');
+    setNotaTasaFecha('');
     setIsProcessing(false);
     setIsModalOpen(true);
   };
@@ -116,8 +122,123 @@ export default function ConveniosPagoPage() {
   const [mantenerDia, setMantenerDia] = useState(true);
   const [documento, setDocumento] = useState<File | null>(null);
   const [listaCuotas, setListaCuotas] = useState<any[]>([]);
+  const [tasaInput, setTasaInput] = useState<string>('');
+  const [fechaTasa, setFechaTasa] = useState<string>('');
+  const [cargandoTasaFecha, setCargandoTasaFecha] = useState(false);
+  const [notaTasaFecha, setNotaTasaFecha] = useState<string>('');
   
   const [isProcessing, setIsProcessing] = useState(false);
+
+  // Recalcular montos del convenio en vivo al cambiar la tasa BCV (manual o por fecha histórica)
+  const aplicarNuevaTasaConvenio = (nuevaTasa: number, userBase?: any) => {
+    const u = userBase || foundUser;
+    if (!u || !(nuevaTasa > 0)) return;
+
+    const userInmuebles = u.inmuebles || [];
+    const userCondoUnidades = u.condoUnidades || [];
+    const totalFacturasBs = Number(u.totalFacturasBs) || 0;
+    const identidad = u.identidad;
+
+    const naCodes = codigosContenedoresNA(userInmuebles);
+    const inmsActivos = userInmuebles.filter((curr: any) => {
+      const est = String(curr.estado || 'Activo').trim().toLowerCase();
+      if (est === 'eliminado' || est === 'inactivo' || est === 'desactivado') return false;
+      if (naCodes.includes(curr.inmueble)) return false;
+      if (isTerrenoInm(curr)) return false;
+      return true;
+    });
+
+    let totalBaseInmueblesBs = 0;
+    let totalIvaInmueblesBs = 0;
+    let totalMultasInmueblesBs = 0;
+
+    const totalOrdenanzaInmueblesBs = inmsActivos.reduce((acc: number, curr: any) => {
+      const congelada = parseFloat(curr.deuda_congelada_bs) || parseFloat(curr.DeudaCongelada) || 0;
+      if (congelada > 0) {
+        totalBaseInmueblesBs += congelada;
+        return acc + congelada;
+      }
+      const regla = reglaCobroInmueble(curr, naCodes, identidad);
+      const multaFija = isExoneradoTotalMultas(curr) ? 0 : (parseFloat(curr.multa_bs || '0') || 0);
+      if (regla === 'solo_multa') {
+        totalMultasInmueblesBs += multaFija;
+        return acc + multaFija;
+      }
+      const meses = parseInt(curr.meses_deuda || '0') || 0;
+      if (meses <= 0) return acc;
+      const inmConMeses = { ...curr, meses_deuda: meses };
+      const d = calcularDeudaInmueble(inmConMeses, nuevaTasa, mesesHistoricos(inmConMeses));
+      const multaFinal = isExoneradoTotalMultas(curr)
+        ? 0
+        : (isCondominioPagoIndividual(curr) ? multaFija : d.multa);
+      totalBaseInmueblesBs += d.base;
+      totalIvaInmueblesBs += d.iva;
+      totalMultasInmueblesBs += multaFinal;
+      return acc + d.base + d.iva + multaFinal;
+    }, 0);
+
+    const totalCondoBs = userCondoUnidades.reduce((acc: number, curr: any) => {
+      const meses = parseInt(curr.multa_meses || '0') || 0;
+      if (meses <= 0) return acc;
+      const mmv = parseFloat(curr.tarifa_mmv || '0') || 0;
+      const act = String(curr.actividad || curr.clasificacion || '');
+      const esRes = act.toLowerCase().includes('residencial');
+      const far = esRes ? getFAR(act) : 0.128;
+      const bMes = mmv * 57 * far * nuevaTasa;
+      const base = Math.round(meses * bMes * 100) / 100;
+      const iva = esRes ? 0 : Math.round(base * 0.16 * 100) / 100;
+      const mesesConMora = Math.max(0, meses - 1);
+      const tasaMora = esRes ? 0.10 : 0.12;
+      const multaFinal = Math.round(mesesConMora * bMes * tasaMora * 100) / 100;
+      totalBaseInmueblesBs += base;
+      totalIvaInmueblesBs += iva;
+      totalMultasInmueblesBs += multaFinal;
+      return acc + base + iva + multaFinal;
+    }, 0);
+
+    const montoACongelarNum = Math.round((totalOrdenanzaInmueblesBs + totalCondoBs + totalFacturasBs) * 100) / 100;
+    const totalMeses = Math.max(1, parseInt(String(u.totalMesesDeuda || 1)));
+    const valorMesBs = totalMeses > 0 ? (montoACongelarNum / totalMeses) : montoACongelarNum;
+
+    setFoundUser((prev: any) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        tasaEfectiva: nuevaTasa,
+        totalBaseBs: Math.round(totalBaseInmueblesBs * 100) / 100,
+        totalIvaBs: Math.round(totalIvaInmueblesBs * 100) / 100,
+        totalMultasBs: Math.round(totalMultasInmueblesBs * 100) / 100,
+        valorMesBs: Math.round(valorMesBs * 100) / 100,
+        montoACongelar: montoACongelarNum > 0 ? montoACongelarNum.toFixed(2) : prev.montoACongelar,
+      };
+    });
+  };
+
+  const handleSeleccionarFechaTasa = async (fechaIso: string) => {
+    setFechaTasa(fechaIso);
+    if (!fechaIso || !/^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) {
+      setNotaTasaFecha('');
+      return;
+    }
+    setCargandoTasaFecha(true);
+    setNotaTasaFecha('');
+    try {
+      const res = await fetch(`/api/bcv/historico?fecha=${encodeURIComponent(fechaIso)}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok || !data.success || !(Number(data.euro_redondeado || data.euro) > 0)) {
+        setNotaTasaFecha(data.error || 'No se encontró tasa BCV para esa fecha.');
+        return;
+      }
+      const tasaDia = Number(data.euro_redondeado || data.euro);
+      setTasaInput(tasaDia.toFixed(2));
+      setNotaTasaFecha(`Tasa BCV oficial del ${data.fecha_valor}: Bs. ${tasaDia.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+      aplicarNuevaTasaConvenio(tasaDia);
+    } catch {
+      setNotaTasaFecha('Error consultando la tasa histórica del BCV.');
+    } finally {
+      setCargandoTasaFecha(false);
+    }
+  };
 
   // Generar cuotas cuando cambian cuotas, frecuencia, fechaInicio, usuario o meses totales
   useEffect(() => {
@@ -533,6 +654,7 @@ export default function ConveniosPagoPage() {
           identidad,
           contribuyente,
           inmuebles: userInmuebles,
+          condoUnidades: userCondoUnidades,
           recibos: userFacturas,
           totalMMV: Math.round((totalMMV + totalCondoMMV) * 100) / 100,
           totalCongelada,
@@ -543,10 +665,14 @@ export default function ConveniosPagoPage() {
           totalMesesDeuda,
           valorMesBs: Math.round(valorMesBs * 100) / 100,
           tasaEfectiva,
+          tasaOriginal: tasaEfectiva,
           montoACongelar: Number(montoBase).toFixed(2),
           convExistenteId,
           convExistenteNumero
         });
+        setTasaInput(Number(tasaEfectiva).toFixed(2));
+        setFechaTasa('');
+        setNotaTasaFecha('');
       } else {
         setFoundUser(null);
         alert('Contribuyente no encontrado. Verifique la cédula, RIF o código de inmueble.');
@@ -788,7 +914,59 @@ export default function ConveniosPagoPage() {
                     <span className="font-semibold">Inmueble(s):</span> {foundUser.inmuebles.map((i: any) => i.inmueble).filter(Boolean).join(', ') || 'N/A'}
                   </p>
                   <div className="pt-2 mt-2 border-t border-blue-200/50">
-                    <p className="text-xs text-slate-500 mb-1">Tasa BCV (UCD) Aplicada: <span className="font-semibold text-slate-700">Bs. {Number(foundUser.tasaEfectiva || tcmmv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></p>
+                    <div className="bg-white/80 border border-blue-200 rounded-md p-2.5 mb-2 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-700">Tasa BCV (UCD) Aplicada:</span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex items-center border border-blue-300 bg-white rounded px-2 py-1 focus-within:ring-1 focus-within:ring-blue-500">
+                            <span className="text-[11px] font-bold text-slate-500 mr-1">Bs.</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={tasaInput}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                setTasaInput(raw);
+                                setNotaTasaFecha('');
+                                const parsed = parseFloat(raw.replace(',', '.'));
+                                if (!isNaN(parsed) && parsed > 10) {
+                                  aplicarNuevaTasaConvenio(parsed);
+                                }
+                              }}
+                              className="w-24 text-right font-mono text-xs font-bold text-slate-900 focus:outline-none"
+                              placeholder="1012.51"
+                            />
+                          </div>
+                          <input
+                            type="date"
+                            value={fechaTasa}
+                            onChange={(e) => handleSeleccionarFechaTasa(e.target.value)}
+                            title="Seleccionar fecha para cargar la tasa BCV oficial de ese día"
+                            className="border border-blue-300 bg-white rounded px-2 py-1 text-[11px] font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const tHoy = Number(foundUser.tasaOriginal || tcmmv || 1012.51);
+                              setFechaTasa('');
+                              setNotaTasaFecha('');
+                              setTasaInput(tHoy.toFixed(2));
+                              aplicarNuevaTasaConvenio(tHoy);
+                            }}
+                            className="text-[11px] font-bold text-blue-700 hover:text-blue-900 bg-blue-100 hover:bg-blue-200 px-2 py-1 rounded transition-colors cursor-pointer"
+                            title="Volver a la tasa BCV vigente de hoy"
+                          >
+                            Hoy
+                          </button>
+                        </div>
+                      </div>
+                      {cargandoTasaFecha && (
+                        <p className="text-[11px] text-blue-600 font-medium">Consultando tasa BCV oficial...</p>
+                      )}
+                      {notaTasaFecha && !cargandoTasaFecha && (
+                        <p className="text-[11px] text-emerald-700 font-semibold">{notaTasaFecha}</p>
+                      )}
+                    </div>
                     <p className="flex justify-between items-center text-red-600 font-medium">
                       <span>Deuda Fluctuante a Congelar (UCD):</span>
                       <span>{foundUser.totalMMV} UCD</span>
