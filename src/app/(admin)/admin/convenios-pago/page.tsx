@@ -129,6 +129,25 @@ export default function ConveniosPagoPage() {
   
   const [isProcessing, setIsProcessing] = useState(false);
 
+  // En convenios de pago, cuando el inmueble refinancia varios meses en mora (> 1 mes),
+  // todos los meses refinanciados llevan su multa correspondiente (igual que al cobrar meses vencidos en Caja),
+  // respetando exoneraciones totales o por mes específico.
+  const calcularDeudaConvenioInmueble = (inmConMeses: any, tasa: number) => {
+    const meses = parseInt(inmConMeses?.meses_deuda || '0') || 0;
+    const hist = mesesHistoricos(inmConMeses);
+    if (meses > 1) {
+      const now = new Date();
+      const fechaRefConvenio = new Date(now.getFullYear(), now.getMonth() + 1, 15);
+      return calcularDeudaInmueble(
+        inmConMeses,
+        tasa,
+        hist.map((m) => ({ ...m, esUltimo: false })),
+        fechaRefConvenio
+      );
+    }
+    return calcularDeudaInmueble(inmConMeses, tasa, hist);
+  };
+
   // Recalcular montos del convenio en vivo al cambiar la tasa BCV (manual o por fecha histórica)
   const aplicarNuevaTasaConvenio = (nuevaTasa: number, userBase?: any) => {
     const u = userBase || foundUser;
@@ -167,7 +186,7 @@ export default function ConveniosPagoPage() {
       const meses = parseInt(curr.meses_deuda || '0') || 0;
       if (meses <= 0) return acc;
       const inmConMeses = { ...curr, meses_deuda: meses };
-      const d = calcularDeudaInmueble(inmConMeses, nuevaTasa, mesesHistoricos(inmConMeses));
+      const d = calcularDeudaConvenioInmueble(inmConMeses, nuevaTasa);
       const multaFinal = isExoneradoTotalMultas(curr)
         ? 0
         : (isCondominioPagoIndividual(curr) ? multaFija : d.multa);
@@ -187,7 +206,7 @@ export default function ConveniosPagoPage() {
       const bMes = mmv * 57 * far * nuevaTasa;
       const base = Math.round(meses * bMes * 100) / 100;
       const iva = esRes ? 0 : Math.round(base * 0.16 * 100) / 100;
-      const mesesConMora = Math.max(0, meses - 1);
+      const mesesConMora = meses > 1 ? meses : 0;
       const tasaMora = esRes ? 0.10 : 0.12;
       const multaFinal = Math.round(mesesConMora * bMes * tasaMora * 100) / 100;
       totalBaseInmueblesBs += base;
@@ -564,7 +583,7 @@ export default function ConveniosPagoPage() {
           const meses = parseInt(curr.meses_deuda || '0') || 0;
           if (meses <= 0) return acc;
           const inmConMeses = { ...curr, meses_deuda: meses };
-          const d = calcularDeudaInmueble(inmConMeses, tasaEfectiva, mesesHistoricos(inmConMeses));
+          const d = calcularDeudaConvenioInmueble(inmConMeses, tasaEfectiva);
           const multaFinal = isExoneradoTotalMultas(curr)
             ? 0
             : (isCondominioPagoIndividual(curr) ? multaFija : d.multa);
@@ -584,7 +603,7 @@ export default function ConveniosPagoPage() {
           const bMes = mmv * 57 * far * tasaEfectiva;
           const base = Math.round(meses * bMes * 100) / 100;
           const iva = esRes ? 0 : Math.round(base * 0.16 * 100) / 100;
-          const mesesConMora = Math.max(0, meses - 1);
+          const mesesConMora = meses > 1 ? meses : 0;
           const tasaMora = esRes ? 0.10 : 0.12;
           const multaFinal = Math.round(mesesConMora * bMes * tasaMora * 100) / 100;
           totalBaseInmueblesBs += base;
@@ -757,7 +776,7 @@ export default function ConveniosPagoPage() {
         const meses = parseInt(inm.meses_deuda || '0') || 0;
         if (meses <= 0) return acc;
         const inmConMeses = { ...inm, meses_deuda: meses };
-        const d = calcularDeudaInmueble(inmConMeses, tasaAplicada, mesesHistoricos(inmConMeses));
+        const d = calcularDeudaConvenioInmueble(inmConMeses, tasaAplicada);
         const multaFinal = isExoneradoTotalMultas(inm)
           ? 0
           : (isCondominioPagoIndividual(inm) ? multaFija : d.multa);
@@ -776,7 +795,7 @@ export default function ConveniosPagoPage() {
             calcBs = multaFija;
           } else if (meses > 0) {
             const inmConMeses = { ...inm, meses_deuda: meses };
-            const d = calcularDeudaInmueble(inmConMeses, tasaAplicada, mesesHistoricos(inmConMeses));
+            const d = calcularDeudaConvenioInmueble(inmConMeses, tasaAplicada);
             const multaFinal = isExoneradoTotalMultas(inm)
               ? 0
               : (isCondominioPagoIndividual(inm) ? multaFija : d.multa);
