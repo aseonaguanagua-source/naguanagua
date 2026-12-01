@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { RUTAS_NAGUANAGUA } from '@/data/rutasNaguanagua';
 import { CUENTAS_BANCARIAS_OFICIALES } from '@/lib/cuentasBancarias';
+import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
 
 export const dynamic = 'force-dynamic';
 
@@ -128,13 +129,78 @@ export async function POST(req: NextRequest) {
       /historial|ultimos pagos|mis pagos|pagos realizados|factura fiscal|factura electronica|seniat|recibo de pago|comprobante|retencion/.test(q);
 
     const pideSolvenciaOServicios =
-      /solvencia|certificado|tala|poda|arbol|visto bueno|inspeccion|servicio especial|servicios extraordinarios|escombros|denuncia|reclamo/.test(q);
+      /solvencia|certificado|tala|poda|arbol|visto bueno|inspeccion|servicio especial|servicios extraordinarios|escombros/.test(q);
+
+    // Detectar si el usuario está notificando una incidencia, problema con pago/reverso, reclamo o denuncia
+    const esNotificacionOIncidencia =
+      /revers|no pod|no me dej|no puedo registrar|notific|incidencia|problema con|error al|falla|fallo|reclamo|denuncia|queja|soporte|asesor|humano|atencion|duplicad|volvi a realizar|se hizo el pago|hice el pago|realice el pago|no aparece|no se refleja|equivoc|corregir/.test(q);
 
     let respuesta = '';
     const netoAPagar = Math.max(0, deudaTotalBs - totalRetencionBs - saldoFavorBs);
 
+    const registrarEnDenunciasCiudadanas = async (tipoCaso: string, respIa: string): Promise<string> => {
+      const ticket = `IA-${Math.floor(100000 + Math.random() * 900000)}`;
+      try {
+        await supabase.from('auditoria').insert({
+          usuario: nombre || doc || 'Contribuyente',
+          accion: tipoCaso,
+          categoria: 'DENUNCIA_CIUDADANA',
+          modulo: '/portal/asistente',
+          detalles: {
+            ticket,
+            origen: 'Asistente IA (Global)',
+            identidad: doc,
+            contribuyente: nombre,
+            telefono: String(ctx.telefono || ''),
+            correo: String(ctx.correo || ''),
+            tipo: tipoCaso,
+            sector: direccion || 'Portal Soy Contribuyente',
+            descripcion: mensajeUsuario,
+            respuesta_ia: respIa,
+            estado: 'Abierto',
+            respuesta_admin: '',
+            atendido_por: '',
+            fecha_resolucion: '',
+            _categoria: 'DENUNCIA_CIUDADANA',
+            criticidad: 'MEDIA',
+          },
+        });
+      } catch (eLog) {
+        console.warn('No se pudo registrar notificación IA en Denuncias Ciudadanas:', eLog);
+      }
+      return ticket;
+    };
+
+    // ── INTENCIÓN 0: NOTIFICACIÓN / INCIDENCIA DE PAGO / RECLAMO AL EQUIPO ──
+    if (esNotificacionOIncidencia && !pideDescargarEstadoCuenta) {
+      const tipoDetectado = /revers|pago|transfer|referencia|duplicad|registrar/.test(q)
+        ? 'Notificación de Pago / Incidencia (IA)'
+        : (/camion|basura|recoleccion|bote/.test(q)
+            ? 'Incidencia de Recolección (IA)'
+            : 'Reclamo / Notificación Ciudadana (IA)');
+
+      const respBase =
+        `¡Recibido, **${nombre}**! 📩✅\n\n` +
+        `Soy **Global** y acabo de **registrar tu notificación directamente en el panel de Denuncias Ciudadanas y Atención al Contribuyente del IAMEC** para que un analista revise tu caso a la brevedad.`;
+
+      const ticketIa = await registrarEnDenunciasCiudadanas(tipoDetectado, respBase);
+
+      respuesta =
+        `${respBase}\n\n` +
+        `🎫 **Número de Ticket:** \`${ticketIa}\`\n` +
+        `👤 **Contribuyente:** ${nombre}${doc ? ` (${doc})` : ''}\n` +
+        `📋 **Motivo clasificado:** ${tipoDetectado}\n` +
+        `💬 **Mensaje registrado:** *"${mensajeUsuario}"*\n\n` +
+        `Nuestro equipo de recaudación / atención al ciudadano ya puede ver tu reporte en el sistema y darle seguimiento. También puedes consultar el estatus o agregar más detalles en la sección **Denuncias y Reclamos**.`;
+
+      acciones.push(
+        { label: '📢 Ver mis Reportes y Denuncias', href: '/portal/denuncias', variant: 'primary' },
+        { label: '💳 Ir a Pagar / Reportar Pago', href: '/portal/pagos', variant: 'secondary' },
+        { label: '📄 Ver mi Estado de Cuenta', href: '/portal/estado-cuenta', variant: 'secondary' }
+      );
+    }
     // ── INTENCIÓN 1: DESCARGAR ESTADO DE CUENTA EN PDF ──
-    if (pideDescargarEstadoCuenta) {
+    else if (pideDescargarEstadoCuenta) {
       accionEspecial = 'DESCARGAR_ESTADO_CUENTA';
       respuesta =
         `¡Por supuesto, **${nombre}**! 📄✨\n\n` +

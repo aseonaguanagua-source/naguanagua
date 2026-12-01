@@ -9,6 +9,8 @@ interface Denuncia {
   direccion: string;
   descripcion: string;
   estado: string;
+  origen?: string;
+  respuesta_admin?: string;
 }
 
 export default function DenunciasPage() {
@@ -17,42 +19,90 @@ export default function DenunciasPage() {
   const [tipo, setTipo] = useState('');
   const [direccion, setDireccion] = useState('');
   const [descripcion, setDescripcion] = useState('');
+  const [enviando, setEnviando] = useState(false);
   const [enviadoMsg, setEnviadoMsg] = useState<string | null>(null);
 
-  useEffect(() => {
+  const cargarHistorial = async () => {
     const doc = localStorage.getItem('portal_doc') || '';
-    if (doc) {
-      try {
-        const guardadas = JSON.parse(localStorage.getItem(`portal_denuncias_${doc}`) || '[]');
-        setDenuncias(Array.isArray(guardadas) ? guardadas : []);
-      } catch {
-        setDenuncias([]);
+    if (!doc) return;
+    try {
+      const res = await fetch(`/api/denuncias?identidad=${encodeURIComponent(doc)}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.denuncias)) {
+        const mapped: Denuncia[] = data.denuncias.map((d: any) => ({
+          id: d.id,
+          fecha: d.fecha,
+          tipo: d.tipo,
+          direccion: d.sector || d.direccion || '',
+          descripcion: d.descripcion || '',
+          estado: d.estado || 'Abierto',
+          origen: d.origen || 'Portal Ciudadano',
+          respuesta_admin: d.respuesta_admin || '',
+        }));
+        setDenuncias(mapped);
+        return;
       }
+    } catch {}
+    try {
+      const guardadas = JSON.parse(localStorage.getItem(`portal_denuncias_${doc}`) || '[]');
+      setDenuncias(Array.isArray(guardadas) ? guardadas : []);
+    } catch {
+      setDenuncias([]);
     }
+  };
+
+  useEffect(() => {
+    cargarHistorial();
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const doc = localStorage.getItem('portal_doc') || 'GEN';
-    const nuevoTicket: Denuncia = {
-      id: `REC-${Math.floor(100000 + Math.random() * 900000)}`,
-      fecha: new Date().toLocaleDateString('es-VE'),
-      tipo,
-      direccion,
-      descripcion,
-      estado: 'Recibido'
-    };
-
-    const actualizadas = [nuevoTicket, ...denuncias];
-    setDenuncias(actualizadas);
+    const doc = localStorage.getItem('portal_doc') || '';
+    const nombre = localStorage.getItem('portal_nombre') || localStorage.getItem('portal_name') || doc || 'Contribuyente';
+    setEnviando(true);
     try {
-      localStorage.setItem(`portal_denuncias_${doc}`, JSON.stringify(actualizadas));
-    } catch {}
+      const res = await fetch('/api/denuncias', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identidad: doc,
+          contribuyente: nombre,
+          tipo,
+          sector: direccion,
+          descripcion,
+          origen: 'Portal Ciudadano',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'No se pudo registrar su reporte');
+      }
 
-    setEnviadoMsg(`Su reporte fue registrado con éxito bajo el Nro. de Ticket: ${nuevoTicket.id}. La Dirección de Ecosocialismo lo revisará a la brevedad.`);
-    setTipo('');
-    setDireccion('');
-    setDescripcion('');
+      const nuevoTicket: Denuncia = {
+        id: data.ticket,
+        fecha: data.fecha || new Date().toLocaleDateString('es-VE'),
+        tipo,
+        direccion,
+        descripcion,
+        estado: 'Abierto',
+        origen: 'Portal Ciudadano',
+      };
+
+      const actualizadas = [nuevoTicket, ...denuncias];
+      setDenuncias(actualizadas);
+      try {
+        if (doc) localStorage.setItem(`portal_denuncias_${doc}`, JSON.stringify(actualizadas));
+      } catch {}
+
+      setEnviadoMsg(`Su reporte fue registrado con éxito bajo el Nro. de Ticket: ${nuevoTicket.id}. Ya está visible en el panel de Denuncias Ciudadanas del IAMEC para su atención.`);
+      setTipo('');
+      setDireccion('');
+      setDescripcion('');
+    } catch (err: any) {
+      alert(err.message || 'Error al registrar reporte. Intente nuevamente.');
+    } finally {
+      setEnviando(false);
+    }
   };
 
   return (
@@ -145,10 +195,11 @@ export default function DenunciasPage() {
 
                   <div className="pt-2">
                     <button 
-                      type="submit" 
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-6 rounded-xl w-full transition-colors flex items-center justify-center gap-2 text-xs shadow-sm"
+                      type="submit"
+                      disabled={enviando}
+                      className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold py-2.5 px-6 rounded-xl w-full transition-colors flex items-center justify-center gap-2 text-xs shadow-sm"
                     >
-                      <Send className="w-4 h-4" /> Registrar Reporte
+                      <Send className="w-4 h-4" /> {enviando ? 'Enviando...' : 'Registrar Reporte'}
                     </button>
                   </div>
                 </form>
@@ -179,12 +230,32 @@ export default function DenunciasPage() {
                     <tbody className="divide-y divide-slate-100">
                       {denuncias.map((denuncia) => (
                         <tr key={denuncia.id} className="hover:bg-slate-50">
-                          <td className="px-4 py-3 font-mono font-bold text-slate-700">{denuncia.id}</td>
+                          <td className="px-4 py-3 font-mono font-bold text-slate-700">
+                            <div>{denuncia.id}</div>
+                            {denuncia.origen && (
+                              <div className="text-[10px] font-sans font-semibold text-slate-400">{denuncia.origen}</div>
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-slate-600">{denuncia.fecha}</td>
                           <td className="px-4 py-3 font-medium text-slate-800">{denuncia.tipo}</td>
-                          <td className="px-4 py-3 text-slate-500 truncate max-w-xs">{denuncia.direccion}</td>
+                          <td className="px-4 py-3 text-slate-500 max-w-xs">
+                            <div className="truncate" title={denuncia.descripcion || denuncia.direccion}>
+                              {denuncia.descripcion || denuncia.direccion}
+                            </div>
+                            {denuncia.respuesta_admin && (
+                              <div className="mt-1 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                                <b>Respuesta IAMEC:</b> {denuncia.respuesta_admin}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-center">
-                            <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-full text-[10px] font-bold">
+                            <span className={`px-2.5 py-0.5 border rounded-full text-[10px] font-bold ${
+                              denuncia.estado === 'Abierto'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : denuncia.estado === 'En Revisión'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            }`}>
                               {denuncia.estado}
                             </span>
                           </td>
