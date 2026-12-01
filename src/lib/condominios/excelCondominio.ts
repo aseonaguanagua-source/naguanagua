@@ -303,19 +303,23 @@ export async function exportarExcelEstadoCuenta(c: any, e: EstadoCuenta, cajero:
     let cManuales = conv(Number(r.multasManualesBs) || 0);
 
     if (hijos.length > 0) {
-      // Consolidar la suma completa de todas las sub-actividades en las columnas de la unidad/local
+      // Consolidar la suma completa de todas las sub-actividades en las columnas de la unidad/local.
+      // Si la fila raíz es un contenedor N/A (esGrupo o actividad N/A), su mensualBs ya representa la suma de sus hijos,
+      // por lo que NO debe sumarse dos veces a la sumatoria de los hijos.
+      const esContenedorNA = Boolean(r.esGrupo || /^N\/?A$/i.test(String(r.actividad || '').trim()));
       const actsHijos = [...new Set(hijos.map(h => cleanClasificacionActividad(h.actividad)).filter(Boolean))];
       actividadStr = actsHijos.length > 0 ? actsHijos.join(' / ') : (cleanAct || 'Múltiples Actividades');
 
-      cMensual = rnd(cMensual + hijos.reduce((acc, h) => rnd(acc + convMensualConIva(Number(h.mensualBs) || 0, h.residencial)), 0));
+      const mensualHijos = hijos.reduce((acc, h) => rnd(acc + convMensualConIva(Number(h.mensualBs) || 0, h.residencial)), 0);
+      cMensual = esContenedorNA ? mensualHijos : rnd(cMensual + mensualHijos);
       mesesAseo = Math.max(mesesAseo, ...hijos.map(h => Number(h.deuda?.meses) || 0));
       mesesMulta = Math.max(mesesMulta, ...hijos.map(h => Number(h.multaMeses) || 0));
-      cBase = rnd(cBase + hijos.reduce((acc, h) => rnd(acc + conv(Number(h.deuda?.baseBs) || 0)), 0));
-      cMulta = rnd(cMulta + hijos.reduce((acc, h) => rnd(acc + conv((Number(h.deuda?.multaBs) || 0) + (Number(h.multaExtraBs) || 0))), 0));
-      const esParHomogeneo = (enEUR || enUCD) && !r.residencial && Number(r.deuda?.baseBs || 0) === 0 && hijos.length === 2 && Math.abs((Number(hijos[0].deuda?.baseBs) || 0) - (Number(hijos[1].deuda?.baseBs) || 0)) < 0.01;
+      cBase = rnd((esContenedorNA ? 0 : cBase) + hijos.reduce((acc, h) => rnd(acc + conv(Number(h.deuda?.baseBs) || 0)), 0));
+      cMulta = rnd((esContenedorNA ? 0 : cMulta) + hijos.reduce((acc, h) => rnd(acc + conv((Number(h.deuda?.multaBs) || 0) + (Number(h.multaExtraBs) || 0))), 0));
+      const esParHomogeneo = (enEUR || enUCD) && !r.residencial && (esContenedorNA || Number(r.deuda?.baseBs || 0) === 0) && hijos.length === 2 && Math.abs((Number(hijos[0].deuda?.baseBs) || 0) - (Number(hijos[1].deuda?.baseBs) || 0)) < 0.01;
       cIva = esParHomogeneo
         ? rnd(cBase * 0.16)
-        : rnd(cIva + hijos.reduce((acc, h) => rnd(acc + conv(Number(h.deuda?.ivaBs) || 0)), 0));
+        : rnd((esContenedorNA ? 0 : cIva) + hijos.reduce((acc, h) => rnd(acc + conv(Number(h.deuda?.ivaBs) || 0)), 0));
       cManuales = rnd(cManuales + hijos.reduce((acc, h) => rnd(acc + conv(Number(h.multasManualesBs) || 0)), 0));
     }
 
