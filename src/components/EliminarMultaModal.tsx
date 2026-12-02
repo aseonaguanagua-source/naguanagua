@@ -20,6 +20,7 @@ interface MonthItem {
   label: string; // e.g. "AGOSTO 2026"
   baseBs: number;
   multaBs: number;
+  multaPotencialBs: number;
   isOverdue: boolean;
   yaExoneradoPreviamente: boolean;
 }
@@ -130,6 +131,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
 
       let sumBaseBs = 0;
       let sumMultaBs = 0;
+      let sumMultaPotencialBs = 0;
       let allExonerados = true;
 
       for (const inm of targetInms) {
@@ -148,6 +150,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
         const yaExoneradoEsteMes = yaExoneradoTodo || isMesExoneradoMulta(inm.notas, key);
         if (!yaExoneradoEsteMes) allExonerados = false;
         sumBaseBs += baseUnMes;
+        if (isOverdue) sumMultaPotencialBs += baseMultaMes;
         let multaEsteMes = (!isOverdue || yaExoneradoEsteMes) ? 0 : baseMultaMes;
         if (multaEsteMes === 0 && !yaExoneradoEsteMes && i === 1) {
           if (multaGuardada > 0) {
@@ -162,6 +165,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
         label: monthName,
         baseBs: parseFloat(sumBaseBs.toFixed(2)),
         multaBs: parseFloat(sumMultaBs.toFixed(2)),
+        multaPotencialBs: parseFloat(Math.max(sumMultaPotencialBs, sumMultaBs).toFixed(2)),
         isOverdue: isOverdue || sumMultaBs > 0,
         yaExoneradoPreviamente: isOverdue && allExonerados
       });
@@ -170,14 +174,14 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
     return items;
   }, [activeInm, userInms, isTodosSelected, tcmmv]);
 
-  // Meses seleccionados para eliminar multa
+  // Meses marcados = meses que DEBEN TENER MULTA (desmarcar = exonerar; volver a marcar = agregar/restaurar multa)
   const [selectedMonths, setSelectedMonths] = useState<string[]>([]);
   const [clave, setClave] = useState('');
   const [nota, setNota] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Inicializar selección con los meses que tienen multa
+  // Inicializar con los meses que actualmente tienen multa activa
   React.useEffect(() => {
     const conMulta = mesesAdeudados.filter(m => m.multaBs > 0).map(m => m.key);
     setSelectedMonths(conMulta);
@@ -190,18 +194,34 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
   };
 
   const selectAll = () => {
-    setSelectedMonths(mesesAdeudados.filter(m => m.multaBs > 0).map(m => m.key));
+    setSelectedMonths(mesesAdeudados.filter(m => m.isOverdue).map(m => m.key));
   };
 
   const deselectAll = () => {
     setSelectedMonths([]);
   };
 
-  const totalMultaAEliminar = useMemo(() => {
-    return mesesAdeudados
-      .filter(m => selectedMonths.includes(m.key))
-      .reduce((sum, m) => sum + m.multaBs, 0);
+  const mesesAExonerar = useMemo(() => {
+    return mesesAdeudados.filter(m => m.isOverdue && m.multaBs > 0 && !selectedMonths.includes(m.key));
   }, [mesesAdeudados, selectedMonths]);
+
+  const mesesARestaurar = useMemo(() => {
+    return mesesAdeudados.filter(m => m.isOverdue && m.yaExoneradoPreviamente && selectedMonths.includes(m.key));
+  }, [mesesAdeudados, selectedMonths]);
+
+  const totalMultaFinal = useMemo(() => {
+    return mesesAdeudados
+      .filter(m => m.isOverdue && selectedMonths.includes(m.key))
+      .reduce((sum, m) => sum + m.multaPotencialBs, 0);
+  }, [mesesAdeudados, selectedMonths]);
+
+  const totalMultaAEliminar = useMemo(() => {
+    return mesesAExonerar.reduce((sum, m) => sum + m.multaBs, 0);
+  }, [mesesAExonerar]);
+
+  const totalMultaARestaurar = useMemo(() => {
+    return mesesARestaurar.reduce((sum, m) => sum + m.multaPotencialBs, 0);
+  }, [mesesARestaurar]);
 
   const handleConfirm = async () => {
     setErrorMsg('');
@@ -214,13 +234,13 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
     }
 
     // Validar nota obligatoria
-    if (!nota.trim() || nota.trim().length < 8) {
-      setErrorMsg('Es OBLIGATORIO ingresar una nota de justificación detallada (mínimo 8 caracteres).');
+    if (!nota.trim() || nota.trim().length < 5) {
+      setErrorMsg('Es OBLIGATORIO ingresar una nota de justificación (mínimo 5 caracteres).');
       return;
     }
 
-    if (selectedMonths.length === 0) {
-      setErrorMsg('Debe seleccionar al menos un mes para eliminar la multa.');
+    if (mesesAExonerar.length === 0 && mesesARestaurar.length === 0) {
+      setErrorMsg('No hay cambios seleccionados. Desmarque un mes con multa para exonerarlo o marque un mes exonerado para agregarle la multa.');
       return;
     }
 
@@ -233,9 +253,9 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
     try {
       const fechaHoy = new Date().toLocaleDateString('es-VE');
       const hora = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
-      
-      const todosLosMesesConMulta = mesesAdeudados.filter(m => m.multaBs > 0);
-      const exoneroTodos = selectedMonths.length >= todosLosMesesConMulta.length;
+
+      const keysAExonerar = mesesAExonerar.map(m => m.key);
+      const keysARestaurar = mesesARestaurar.map(m => m.key);
       const activeCode = String(activeInm.inmueble || '').trim().toUpperCase();
       const activePadre = String(activeInm.padre_id || '').trim().toUpperCase();
       const targetInms = isTodosSelected
@@ -249,54 +269,86 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
               (activePadre && (c === activePadre || p === activePadre))
             );
           });
-      const registroExoneracion = `[${fechaHoy} ${hora}] EXONERACIÓN DE MULTAS: Se eliminaron las multas de ${selectedMonths.length} mes(es) (${selectedMonths.join(', ')}). Motivo: ${nota.trim()} (Autorizado por: dzara)`;
+
+      const partesLog: string[] = [];
+      if (keysAExonerar.length > 0) {
+        partesLog.push(`EXONERACIÓN DE MULTAS: Se eliminaron las multas de ${keysAExonerar.length} mes(es) (${keysAExonerar.join(', ')})`);
+      }
+      if (keysARestaurar.length > 0) {
+        partesLog.push(`RESTAURACIÓN DE MULTAS: Se agregaron/restauraron las multas de ${keysARestaurar.length} mes(es) (${keysARestaurar.join(', ')})`);
+      }
+      const registroExoneracion = `[${fechaHoy} ${hora}] ${partesLog.join(' | ')}. Motivo: ${nota.trim()} (Autorizado por: dzara)`;
 
       const now = new Date();
       for (const inm of targetInms) {
         let nuevaNota = (inm.notas || '').trim();
-        const tagsNuevos = selectedMonths.map(k => `[EXONERADO:${k}]`);
+        const tagsAExonerar = keysAExonerar.map(k => `[EXONERADO:${k}]`);
 
         if (nuevaNota.startsWith('{') && nuevaNota.endsWith('}')) {
           try {
             const parsed = JSON.parse(nuevaNota);
-            // Guardar únicamente exoneración por mes específico (nunca marcar exoneración total permanente para futuros meses)
-            parsed.ultima_exoneracion = `${registroExoneracion} ${tagsNuevos.join(' ')}`;
+            if (keysARestaurar.length > 0) {
+              delete parsed.exonerado_multas;
+            }
+            parsed.ultima_exoneracion = `${registroExoneracion} ${tagsAExonerar.join(' ')}`.trim();
             if (!parsed.periodos_custom || typeof parsed.periodos_custom !== 'object') {
               parsed.periodos_custom = {};
             }
-            for (const k of selectedMonths) {
+            for (const k of keysAExonerar) {
               parsed.periodos_custom[k] = {
                 ...(parsed.periodos_custom[k] || {}),
                 lleva_multa: false,
                 exonerar_multa: true
               };
             }
+            for (const k of keysARestaurar) {
+              parsed.periodos_custom[k] = {
+                ...(parsed.periodos_custom[k] || {}),
+                lleva_multa: true,
+                exonerar_multa: false
+              };
+            }
             nuevaNota = JSON.stringify(parsed);
           } catch {
-            nuevaNota = `${nuevaNota}\n---\n${registroExoneracion}\n${tagsNuevos.join(' ')}`;
+            nuevaNota = `${nuevaNota}\n---\n${registroExoneracion}${tagsAExonerar.length ? `\n${tagsAExonerar.join(' ')}` : ''}`;
           }
         } else {
+          // Si se restauran multas, limpiar exoneración total previa y las etiquetas [EXONERADO:YYYY-MM] de esos meses
+          if (keysARestaurar.length > 0) {
+            nuevaNota = nuevaNota
+              .replace(/Caso especial:\s*Exonerado de multas\s*\n?/gi, '')
+              .replace(/EXONERADO SEGUN (?:GACETA|ORDENANZA)[^\n]*\n?/gi, '')
+              .replace(/EXONERACI[OÓ]N TOTAL[^\n]*\n?/gi, '')
+              .replace(/EXONERADO TOTAL[^\n]*\n?/gi, '');
+            for (const k of keysARestaurar) {
+              nuevaNota = nuevaNota.replace(new RegExp(`\\[EXONERADO:${k}\\]\\s*`, 'g'), '');
+            }
+            nuevaNota = nuevaNota.trim();
+          }
+
           if (nuevaNota) {
             nuevaNota += `\n---\n${registroExoneracion}`;
           } else {
             nuevaNota = registroExoneracion;
           }
 
-          const tagsExistentes = nuevaNota.match(/\[EXONERADO:\d{4}-\d{2}\]/g) || [];
-          const tagsFaltantes = tagsNuevos.filter(t => !tagsExistentes.includes(t));
-          if (tagsFaltantes.length > 0) {
-            nuevaNota += `\n${tagsFaltantes.join(' ')}`;
+          if (tagsAExonerar.length > 0) {
+            const tagsExistentes = nuevaNota.match(/\[EXONERADO:\d{4}-\d{2}\]/g) || [];
+            const tagsFaltantes = tagsAExonerar.filter(t => !tagsExistentes.includes(t));
+            if (tagsFaltantes.length > 0) {
+              nuevaNota += `\n${tagsFaltantes.join(' ')}`;
+            }
           }
         }
 
-        // Calcular multa remanente para este inmueble específico
+        // Calcular multa remanente exacta para este inmueble específico según estado final de checkboxes
         const inmMeses = Math.max(0, parseInt(String(inm.meses_deuda || '0'), 10));
         const esRes = isResidencialInm(inm);
         const tasaUcd = tcmmv > 0 ? tcmmv : 1;
         const baseUnMes = calcularMensualidad(inm, tasaUcd);
         const multaPorcentaje = esRes ? 0.10 : 0.12;
         const baseMultaMes = parseFloat((baseUnMes * multaPorcentaje).toFixed(2));
-        const yaExoneradoTodo = isExoneradoTotalMultas(nuevaNota) || exoneroTodos;
+        const yaExoneradoTodo = isExoneradoTotalMultas(nuevaNota);
 
         let nuevosMeses = 0;
         if (!yaExoneradoTodo && inmMeses > 1) {
@@ -307,7 +359,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
             const key = `${year}-${String(monthNum + 1).padStart(2, '0')}`;
             const monthsDiff = (now.getFullYear() - year) * 12 + (now.getMonth() - monthNum);
             const isOverdue = monthsDiff > 1;
-            if (isOverdue && !selectedMonths.includes(key) && !isMesExoneradoMulta(nuevaNota, key)) {
+            if (isOverdue && !keysAExonerar.includes(key) && !isMesExoneradoMulta(nuevaNota, key)) {
               nuevosMeses++;
             }
           }
@@ -336,11 +388,13 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
           const nuevosMesesMulta = (yaExoneradoTodo || nuevaMultaBsInm <= 0)
             ? 0
             : Math.max(0, Math.round(nuevaMultaBsInm / (baseMultaMes || 1)));
-          const sortedSel = [...selectedMonths].sort();
-          const lastSelKey = sortedSel[sortedSel.length - 1];
-          const exoneradaHasta = (yaExoneradoTodo || nuevosMesesMulta === 0)
-            ? '2099-12-31'
-            : (lastSelKey ? `${lastSelKey}-01` : null);
+          const sortedExon = [...keysAExonerar].sort();
+          const lastExonKey = sortedExon[sortedExon.length - 1];
+          const exoneradaHasta = keysARestaurar.length > 0
+            ? null
+            : ((yaExoneradoTodo || nuevosMesesMulta === 0)
+              ? '2099-12-31'
+              : (lastExonKey ? `${lastExonKey}-01` : null));
 
           if (inm.inmueble) {
             if (nuevosMesesMulta === 0) {
@@ -398,8 +452,8 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
                   .update({ estado: 'Anulada' })
                   .in('unidad_id', uIds)
                   .eq('estado', 'Pendiente');
-              } else if (selectedMonths.length > 0) {
-                const periodosDates = selectedMonths.map(k => `${k}-01`);
+              } else if (keysAExonerar.length > 0) {
+                const periodosDates = keysAExonerar.map(k => `${k}-01`);
                 await supabase
                   .from('condominio_multas')
                   .update({ estado: 'Anulada' })
@@ -533,13 +587,16 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
       // 3. Registrar en Auditoría Municipal
       const codigosExonerados = targetInms.map((i: any) => i.inmueble).join(', ');
       await logAudit(
-        'Exoneración de Multas por Mes',
+        'Gestión de Multas por Mes (Exonerar / Restaurar)',
         {
           contribuyente: row.Contribuyente || row.contribuyente || row.nombre,
           identidad: row.Identidad || row.identidad,
           inmueble: codigosExonerados,
-          meses_exonerados: selectedMonths,
+          meses_exonerados: keysAExonerar,
+          meses_restaurados: keysARestaurar,
           total_multa_eliminada_bs: totalMultaAEliminar,
+          total_multa_restaurada_bs: totalMultaARestaurar,
+          total_multa_final_bs: totalMultaFinal,
           motivo: nota.trim(),
           autorizado_por: 'dzara'
         },
@@ -554,7 +611,11 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
       }
       await refreshData(true);
 
-      alert(`✅ Multas eliminadas exitosamente para ${selectedMonths.length} mes(es) en ${targetInms.length > 1 ? `TODOS los inmuebles (${codigosExonerados})` : `el inmueble ${activeInm.inmueble}`}.\n\nTotal exonerado: Bs. ${totalMultaAEliminar.toFixed(2)}`);
+      const resumenAlert = [
+        keysAExonerar.length > 0 ? `• Exonerados (${keysAExonerar.length}): ${keysAExonerar.join(', ')} (- Bs. ${totalMultaAEliminar.toFixed(2)})` : '',
+        keysARestaurar.length > 0 ? `• Multas agregadas/restauradas (${keysARestaurar.length}): ${keysARestaurar.join(', ')} (+ Bs. ${totalMultaARestaurar.toFixed(2)})` : '',
+      ].filter(Boolean).join('\n');
+      alert(`✅ Cambios de multas guardados en ${targetInms.length > 1 ? `TODOS los inmuebles (${codigosExonerados})` : `el inmueble ${activeInm.inmueble}`}.\n\n${resumenAlert}\nTotal Multa Final: Bs. ${totalMultaFinal.toFixed(2)}`);
       
       if (onSuccess) await onSuccess();
       onClose();
@@ -660,21 +721,32 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
               ) : (
                 mesesAdeudados.map((m) => {
                   const isChecked = selectedMonths.includes(m.key);
-                  const tieneMulta = m.multaBs > 0;
+                  const esDeshabilitado = !m.isOverdue;
+                  const seAgregara = m.isOverdue && m.yaExoneradoPreviamente && isChecked;
+                  const seExonerara = m.isOverdue && m.multaBs > 0 && !isChecked;
 
                   return (
                     <label
                       key={m.key}
-                      className={`flex items-center justify-between p-2.5 text-xs cursor-pointer hover:bg-slate-50 transition-colors ${
-                        isChecked ? 'bg-rose-50/40' : ''
+                      className={`flex items-center justify-between p-2.5 text-xs transition-colors ${
+                        esDeshabilitado
+                          ? 'opacity-60 cursor-not-allowed bg-slate-50/40'
+                          : seAgregara
+                            ? 'cursor-pointer bg-emerald-50/60 hover:bg-emerald-50'
+                            : seExonerara
+                              ? 'cursor-pointer bg-amber-50/60 hover:bg-amber-50'
+                              : isChecked
+                                ? 'cursor-pointer bg-rose-50/40 hover:bg-rose-50/60'
+                                : 'cursor-pointer hover:bg-slate-50'
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
                         <input
                           type="checkbox"
+                          disabled={esDeshabilitado}
                           checked={isChecked}
-                          onChange={() => toggleMonth(m.key)}
-                          className="w-4 h-4 rounded text-rose-600 focus:ring-rose-500 border-slate-300"
+                          onChange={() => !esDeshabilitado && toggleMonth(m.key)}
+                          className="w-4 h-4 rounded text-rose-600 focus:ring-rose-500 border-slate-300 disabled:opacity-40"
                         />
                         <div>
                           <span className="font-bold text-slate-800 block">{m.label}</span>
@@ -683,17 +755,25 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
                       </div>
 
                       <div className="text-right">
-                        {tieneMulta ? (
-                          <span className="font-bold text-rose-600 font-mono">
-                            Multa: Bs. {m.multaBs.toFixed(2)}
-                          </span>
-                        ) : m.yaExoneradoPreviamente ? (
-                          <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
-                            Exonerado previamente
-                          </span>
-                        ) : (
+                        {esDeshabilitado ? (
                           <span className="text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">
                             Sin multa (al día)
+                          </span>
+                        ) : seAgregara ? (
+                          <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded font-mono">
+                            + Agregar multa: Bs. {m.multaPotencialBs.toFixed(2)}
+                          </span>
+                        ) : seExonerara ? (
+                          <span className="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded font-mono">
+                            Se exonerará (- Bs. {m.multaBs.toFixed(2)})
+                          </span>
+                        ) : isChecked ? (
+                          <span className="font-bold text-rose-600 font-mono">
+                            Multa activa: Bs. {m.multaBs.toFixed(2)}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                            Exonerado (marcar para agregar multa)
                           </span>
                         )}
                       </div>
@@ -704,14 +784,21 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
             </div>
           </div>
 
-          {/* Resumen Total Exoneración */}
-          <div className="bg-rose-50 p-3.5 rounded-xl border border-rose-200 flex items-center justify-between">
+          {/* Resumen de Cambios de Multas */}
+          <div className="bg-rose-50 p-3.5 rounded-xl border border-rose-200 flex items-center justify-between gap-2">
             <div>
-              <span className="text-xs font-bold text-rose-900 block">Total Multas a Exonerar:</span>
-              <span className="text-[11px] text-rose-700">{selectedMonths.length} mes(es) seleccionados</span>
+              <span className="text-xs font-bold text-rose-900 block">Total Multa Final del Inmueble:</span>
+              <span className="text-[11px] text-rose-700 block">
+                {mesesAExonerar.length === 0 && mesesARestaurar.length === 0
+                  ? 'Marque para activar multa · Desmarque para exonerar'
+                  : [
+                      mesesAExonerar.length > 0 ? `Exonerar ${mesesAExonerar.length} mes(es) (- Bs. ${totalMultaAEliminar.toFixed(2)})` : '',
+                      mesesARestaurar.length > 0 ? `Agregar ${mesesARestaurar.length} mes(es) (+ Bs. ${totalMultaARestaurar.toFixed(2)})` : '',
+                    ].filter(Boolean).join(' · ')}
+              </span>
             </div>
-            <span className="text-xl font-black text-rose-600 font-mono">
-              Bs. {totalMultaAEliminar.toFixed(2)}
+            <span className="text-xl font-black text-rose-600 font-mono whitespace-nowrap">
+              Bs. {totalMultaFinal.toFixed(2)}
             </span>
           </div>
 
@@ -777,7 +864,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
               {isProcessing ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
               ) : (
-                'Confirmar Exoneración'
+                'Guardar Cambios de Multas'
               )}
             </button>
           </div>
