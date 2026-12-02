@@ -145,7 +145,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
         const baseMultaMes = parseFloat((baseUnMes * multaPorcentaje).toFixed(2));
         const multaGuardada = parseFloat(String(inm.multa_bs || '0')) || 0;
         const yaExoneradoTodo = multaGuardada > 0 ? false : isExoneradoTotalMultas(inm.notas);
-        const yaExoneradoEsteMes = yaExoneradoTodo || (multaGuardada > 0 ? false : isMesExoneradoMulta(inm.notas, key));
+        const yaExoneradoEsteMes = yaExoneradoTodo || isMesExoneradoMulta(inm.notas, key);
         if (!yaExoneradoEsteMes) allExonerados = false;
         sumBaseBs += baseUnMes;
         let multaEsteMes = (!isOverdue || yaExoneradoEsteMes) ? 0 : baseMultaMes;
