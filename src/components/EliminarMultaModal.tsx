@@ -259,9 +259,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
         if (nuevaNota.startsWith('{') && nuevaNota.endsWith('}')) {
           try {
             const parsed = JSON.parse(nuevaNota);
-            if (exoneroTodos) {
-              parsed.exonerado_multas = 'Caso especial: Exonerado de multas';
-            }
+            // Guardar únicamente exoneración por mes específico (nunca marcar exoneración total permanente para futuros meses)
             parsed.ultima_exoneracion = `${registroExoneracion} ${tagsNuevos.join(' ')}`;
             if (!parsed.periodos_custom || typeof parsed.periodos_custom !== 'object') {
               parsed.periodos_custom = {};
@@ -275,19 +273,13 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
             }
             nuevaNota = JSON.stringify(parsed);
           } catch {
-            nuevaNota = `${ exoneroTodos ? 'Caso especial: Exonerado de multas\n' : '' }${nuevaNota}\n---\n${registroExoneracion}\n${tagsNuevos.join(' ')}`;
+            nuevaNota = `${nuevaNota}\n---\n${registroExoneracion}\n${tagsNuevos.join(' ')}`;
           }
         } else {
           if (nuevaNota) {
             nuevaNota += `\n---\n${registroExoneracion}`;
           } else {
             nuevaNota = registroExoneracion;
-          }
-
-          if (exoneroTodos) {
-            if (!nuevaNota.includes('Caso especial: Exonerado de multas')) {
-              nuevaNota = `Caso especial: Exonerado de multas\n${nuevaNota}`;
-            }
           }
 
           const tagsExistentes = nuevaNota.match(/\[EXONERADO:\d{4}-\d{2}\]/g) || [];

@@ -321,37 +321,41 @@ export function AsignarMultaModal({ row, inmuebles, tcmmv, onClose, onSuccess }:
       const multaActual = parseFloat(String(freshInm.multa_bs || 0)) || 0;
       const nuevaMultaTotal = Math.round((multaActual + montoNum) * 100) / 100;
 
-      // Limpiar marca de exoneración total o del mes específico para que la multa sea visible en Contribuyentes
-      const rawNotaTrim = String(freshInm.notas || '').trim();
-      const registroMulta = `[${fechaHoy} ${hora}] ASIGNACIÓN DE MULTA: Período ${periodoTexto} (${periodoFinal}) - Monto Bs. ${montoNum.toFixed(2)} - Concepto: "${conceptoFinal}". Motivo: ${motivo.trim()} (Autorizado por: ${claveLimpia})`;
-      let nuevaNota = '';
-      if (rawNotaTrim.startsWith('{')) {
-        try {
-          const parsed = JSON.parse(rawNotaTrim);
-          delete parsed.exonerado_multas;
-          if (parsed.periodos_custom && parsed.periodos_custom[periodoFinal]) {
-            parsed.periodos_custom[periodoFinal].exonerar_multa = false;
-            parsed.periodos_custom[periodoFinal].lleva_multa = true;
+      const limpiarExoneracionEnNota = (rawNotas: any, agregarRegistro: boolean) => {
+        const rawTrim = String(rawNotas || '').trim();
+        if (rawTrim.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(rawTrim);
+            delete parsed.exonerado_multas;
+            if (parsed.periodos_custom && parsed.periodos_custom[periodoFinal]) {
+              parsed.periodos_custom[periodoFinal].exonerar_multa = false;
+              parsed.periodos_custom[periodoFinal].lleva_multa = true;
+            }
+            if (agregarRegistro) {
+              const prevObs = String(parsed.observaciones || '').trim();
+              parsed.observaciones = prevObs ? `${prevObs}\n---\n${registroMulta}` : registroMulta;
+            }
+            return JSON.stringify(parsed);
+          } catch {
+            // fallback texto plano
           }
-          const prevObs = String(parsed.observaciones || '').trim();
-          parsed.observaciones = prevObs ? `${prevObs}\n---\n${registroMulta}` : registroMulta;
-          nuevaNota = JSON.stringify(parsed);
-        } catch {
-          const notaPrev = rawNotaTrim
-            .replace(/Caso especial:\s*Exonerado de multas\n?/gi, '')
-            .replace(new RegExp(`\\[EXONERADO:${periodoFinal}\\]\\s*`, 'g'), '')
-            .trim();
-          nuevaNota = notaPrev ? `${notaPrev}\n---\n${registroMulta}` : registroMulta;
         }
-      } else {
-        const notaPrev = rawNotaTrim
-          .replace(/Caso especial:\s*Exonerado de multas\n?/gi, '')
+        const notaPrev = rawTrim
+          .replace(/Caso especial:\s*Exonerado de multas\s*\n?/gi, '')
+          .replace(/EXONERADO SEGUN (?:GACETA|ORDENANZA)[^\n]*\n?/gi, '')
+          .replace(/EXONERACI[OÓ]N TOTAL[^\n]*\n?/gi, '')
+          .replace(/EXONERADO TOTAL[^\n]*\n?/gi, '')
           .replace(new RegExp(`\\[EXONERADO:${periodoFinal}\\]\\s*`, 'g'), '')
           .trim();
-        nuevaNota = notaPrev ? `${notaPrev}\n---\n${registroMulta}` : registroMulta;
-      }
+        if (!agregarRegistro) return notaPrev;
+        return notaPrev ? `${notaPrev}\n---\n${registroMulta}` : registroMulta;
+      };
 
-      // 2. Actualizar tabla inmuebles
+      // Limpiar marca de exoneración total o del mes específico para que la multa sea visible en Contribuyentes y Caja
+      const registroMulta = `[${fechaHoy} ${hora}] ASIGNACIÓN DE MULTA: Período ${periodoTexto} (${periodoFinal}) - Monto Bs. ${montoNum.toFixed(2)} - Concepto: "${conceptoFinal}". Motivo: ${motivo.trim()} (Autorizado por: ${claveLimpia})`;
+      const nuevaNota = limpiarExoneracionEnNota(freshInm.notas, true);
+
+      // 2. Actualizar tabla inmuebles (inmueble seleccionado + todos sus hijos/padre del mismo contenedor N/A)
       const { error: errUpdateInm } = await supabase
         .from('inmuebles')
         .update({
@@ -361,6 +365,29 @@ export function AsignarMultaModal({ row, inmuebles, tcmmv, onClose, onSuccess }:
         .eq('id', freshInm.id);
 
       if (errUpdateInm) throw errUpdateInm;
+
+      // Propagar limpieza de exoneración del período (y de "Caso especial: Exonerado de multas") a hijos y padre N/A
+      try {
+        const codigoGrupoNa = freshInm.padre_id || freshInm.inmueble;
+        if (codigoGrupoNa) {
+          const { data: relacionadosNa } = await supabase
+            .from('inmuebles')
+            .select('id, notas')
+            .or(`padre_id.eq.${codigoGrupoNa},inmueble.eq.${codigoGrupoNa}`)
+            .neq('id', freshInm.id);
+          for (const rel of (relacionadosNa || [])) {
+            const notaLimpiaRel = limpiarExoneracionEnNota(rel.notas, false);
+            if (notaLimpiaRel !== String(rel.notas || '').trim()) {
+              await supabase
+                .from('inmuebles')
+                .update({ notas: notaLimpiaRel })
+                .eq('id', rel.id);
+            }
+          }
+        }
+      } catch (propErr) {
+        console.warn('Error propagando limpieza de exoneración a actividades hijas:', propErr);
+      }
 
       // 3. Sincronizar con Condominios (condominios, condominio_unidades y condominio_multas)
       try {
