@@ -771,9 +771,7 @@ export default function DondePagarPage() {
           );
           const conceptoTexto = esMulta
             ? `Multa Municipal del Inmueble (${inmId})`
-            : esCondoIndivOPropio
-              ? `${getMonthLabel(r.emision)} • Servicio de Aseo Urbano`
-              : `${getMonthLabel(r.emision)} • Aseo Urbano y Recargo de Ley`;
+            : `${getMonthLabel(r.emision)} • Servicio de Aseo Urbano`;
 
           return {
             id: r.id || r.referencia,
