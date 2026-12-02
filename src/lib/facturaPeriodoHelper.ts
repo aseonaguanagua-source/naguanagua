@@ -180,9 +180,22 @@ export function resolverConceptoPeriodoPago(pago: any): string {
         ? (det.deuda_previa.find((dp: any) => String(dp?.inmueble || '').toUpperCase() === firstCod) || det.deuda_previa[0])
         : null;
       const deudaPreviaMeses = parseInt(String(previaInm?.meses_deuda || 0), 10) || 0;
-      // Usar la fecha real en la que se tomó el snapshot de deuda_previa (deuda_previa_at / fecha_ingreso_caja / fecha_conciliado)
-      // en lugar de pago.created_at (que en Caja puede ser la fecha retroactiva del comprobante bancario del mes anterior).
-      const snapRaw = det.deuda_previa_at || det.fecha_conciliado || det.recibo_caja_at || det.fecha_ingreso_caja || pago.created_at || det.fecha_pago || det.fecha_transaccion;
+      // Usar la fecha real en la que se tomó el snapshot de deuda_previa (deuda_previa_at / fecha_conciliado / recibo_caja_at).
+      // Si el pago aún está "Por Verificar" y fue registrado con fecha retroactiva de Caja (created_at sintético T16:00:00+00:00),
+      // deuda_previa corresponde a la fecha actual (hoy), no al mes retroactivo del comprobante bancario.
+      const esPendienteBackdated =
+        String(pago?.estado || '').trim().toLowerCase() === 'por verificar' &&
+        !det.deuda_previa_at &&
+        /T16:00:00(?:\.000)?(?:Z|\+00:00)$/i.test(String(pago?.created_at || ''));
+      const snapRaw =
+        det.deuda_previa_at ||
+        det.fecha_conciliado ||
+        det.recibo_caja_at ||
+        (esPendienteBackdated ? new Date().toISOString() : null) ||
+        det.fecha_ingreso_caja ||
+        pago.created_at ||
+        det.fecha_pago ||
+        det.fecha_transaccion;
       if (deudaPreviaMeses > 0 && mIndices.length > 0 && snapRaw) {
         const dSnap = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(snapRaw)) ? `${snapRaw}T12:00:00-04:00` : snapRaw);
         if (!isNaN(dSnap.getTime())) {
