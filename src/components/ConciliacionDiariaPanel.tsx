@@ -944,6 +944,23 @@ export default function ConciliacionDiariaPanel({
 
         if (!fechaIso || centavos <= 0) return;
 
+        // Corregir fechas DD/MM invertidas por Excel en inglés (ej. 01/12/2026 guardado como serial 2026-01-12)
+        // Si la fecha cae fuera del rango activo [fechaInicio, fechaFin], comprobar si al intercambiar mes y día entra en el rango
+        const dFromCmp = String(fechaInicio || '').slice(0, 10);
+        const dToCmp = String(fechaFin || '').slice(0, 10);
+        if ((dFromCmp && fechaIso < dFromCmp) || (dToCmp && fechaIso > dToCmp)) {
+          const [yy, mm, dd] = fechaIso.split('-');
+          const mNum = parseInt(mm, 10);
+          const dNum = parseInt(dd, 10);
+          if (dNum >= 1 && dNum <= 12 && mNum >= 1 && mNum <= 31 && mNum !== dNum) {
+            const swapped = `${yy}-${dd}-${mm}`;
+            const swappedValid = (!dFromCmp || swapped >= dFromCmp) && (!dToCmp || swapped <= dToCmp);
+            if (swappedValid) {
+              fechaIso = swapped;
+            }
+          }
+        }
+
         let targetIso = fechaIso;
         if (agruparFinDeSemanaLunes) {
           const dt = new Date(`${fechaIso}T00:00:00Z`);
