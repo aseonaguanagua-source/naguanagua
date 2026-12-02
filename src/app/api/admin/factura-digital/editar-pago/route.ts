@@ -337,25 +337,46 @@ export async function POST(req: Request) {
     // Si se enviaron múltiples formasPago (Pago Múltiple Activo), garantizar que los pagos adicionales existan como filas en pagos_reportados para que aparezcan en Conciliación
     if (Array.isArray(nuevosDetalles.pagos_agregados) && nuevosDetalles.pagos_agregados.length > 1) {
       try {
-        const pagosRealesEdit = nuevosDetalles.pagos_agregados.filter(
+        const pagosRealesRaw = nuevosDetalles.pagos_agregados.filter(
           (pa: any) => pa && !/saldo\s*a\s*favor|nota\s*de\s*cr[eé]dito/i.test(String(pa.metodo || pa.tipo || pa.descripcion || ''))
         );
+        // Deduplicar por referencia + monto para nunca crear filas repetidas
+        const seenPaEdit = new Set<string>();
+        const pagosRealesEdit = pagosRealesRaw.filter((pa: any) => {
+          const r = String(pa.referencia || '').trim().toUpperCase();
+          const m = Math.round((Number(pa.monto) || 0) * 100);
+          const k = r ? `${r}|${m}` : `ID:${pa.id || Math.random()}`;
+          if (seenPaEdit.has(k)) return false;
+          seenPaEdit.add(k);
+          return true;
+        });
         if (pagosRealesEdit.length > 1) {
-          const firstReal = pagosRealesEdit[0];
+          const pagoRefClean = String(nuevaRef || pago.referencia || '').trim();
+          const pagoMontoNum = Number(montoCambio ? nuevoMonto : pago.monto) || 0;
+          let mainPaIdx = pagosRealesEdit.findIndex((pa: any) => pa.id && String(pa.id) === String(pagoId));
+          if (mainPaIdx < 0 && pagoRefClean) {
+            mainPaIdx = pagosRealesEdit.findIndex((pa: any) => String(pa.referencia || '').trim() === pagoRefClean);
+          }
+          if (mainPaIdx < 0) {
+            mainPaIdx = pagosRealesEdit.findIndex((pa: any) => Math.abs(Number(pa.monto || 0) - pagoMontoNum) < 0.05);
+          }
+          if (mainPaIdx < 0) mainPaIdx = 0;
+
+          const mainPaEdit = pagosRealesEdit[mainPaIdx];
           const grpId = pago.grupo_pago || pago.id;
-          if (!pago.grupo_pago || (firstReal.monto > 0 && Math.abs(Number(pago.monto) - Number(firstReal.monto)) > 0.05)) {
+          if (!pago.grupo_pago || (mainPaEdit.monto > 0 && Math.abs(pagoMontoNum - Number(mainPaEdit.monto)) > 0.05)) {
             await sb.from('pagos_reportados').update({
               grupo_pago: grpId,
-              monto: firstReal.monto > 0 ? firstReal.monto : pago.monto,
-              referencia: firstReal.referencia || nuevaRef,
-              banco: firstReal.banco || pago.banco,
+              monto: mainPaEdit.monto > 0 ? mainPaEdit.monto : pago.monto,
+              referencia: mainPaEdit.referencia || nuevaRef,
+              banco: mainPaEdit.banco || pago.banco,
             }).eq('id', pagoId);
           }
 
           const { data: hijosActuales } = await sb
             .from('pagos_reportados')
             .select('id, referencia, monto, estado, detalles')
-            .or(`grupo_pago.eq.${grpId},detalles->>pago_principal_id.eq.${pagoId}`)
+            .or(`grupo_pago.eq.${grpId},detalles->>pago_principal_id.eq.${pagoId},detalles->>pago_integrador_id.eq.${pagoId}`)
             .neq('id', pagoId);
 
           const usadosIds = new Set<string>();
@@ -363,7 +384,8 @@ export async function POST(req: Request) {
             ? nuevosDetalles.recibos[0]
             : `MULTI-${pagoId.slice(0, 6)}`;
 
-          for (let idxPa = 1; idxPa < pagosRealesEdit.length; idxPa++) {
+          for (let idxPa = 0; idxPa < pagosRealesEdit.length; idxPa++) {
+            if (idxPa === mainPaIdx) continue;
             const paExtra = pagosRealesEdit[idxPa];
             const refEx = String(paExtra.referencia || '').trim();
             const montoEx = Number(paExtra.monto) || 0;
@@ -375,9 +397,31 @@ export async function POST(req: Request) {
               : (/cr[eé]dito|tmd|tvd/i.test(metodoRaw) ? 'Credito' : 'Transferencia');
             const fTxEx = String(paExtra.fechaTransaccion || paExtra.fecha || nuevosDetalles.fecha_transaccion || nuevosDetalles.fecha_banco || String(pago.created_at || '').slice(0, 10)).slice(0, 10);
 
-            const matchHijo = (hijosActuales || []).find(
+            let matchHijo = (hijosActuales || []).find(
               (h: any) => !usadosIds.has(h.id) && (String(h.referencia || '').trim() === refEx || Math.abs(Number(h.monto) - montoEx) < 0.05)
             );
+            if (!matchHijo) {
+              const { data: existingByRef } = await sb
+                .from('pagos_reportados')
+                .select('id, referencia, monto, estado, identidad, detalles')
+                .eq('referencia', refEx)
+                .neq('id', pagoId)
+                .not('estado', 'in', '("Rechazado","Anulado","Reversado")')
+                .limit(5);
+              const found = (existingByRef || []).find(
+                (h: any) => !usadosIds.has(h.id) && (
+                  String(h.identidad || '').replace(/-/g, '').toUpperCase() === nuevaIdentidad.replace(/-/g, '').toUpperCase() ||
+                  Math.abs(Number(h.monto) - montoEx) < 0.05
+                )
+              );
+              if (found) matchHijo = found;
+            }
+
+            if (matchHijo && (matchHijo.detalles?.es_abono || matchHijo.detalles?.es_abono_integrado || matchHijo.detalles?.factura_digital?.es_abono_integrado)) {
+              usadosIds.add(matchHijo.id);
+              await sb.from('pagos_reportados').update({ grupo_pago: grpId }).eq('id', matchHijo.id);
+              continue;
+            }
 
             const detHijo = {
               ...(matchHijo?.detalles || nuevosDetalles),
@@ -437,8 +481,23 @@ export async function POST(req: Request) {
               };
               const { error: errInsChild } = await sb.from('pagos_reportados').insert(payloadNewChild);
               if (errInsChild && (errInsChild.code === '23505' || errInsChild.message.includes('duplicate'))) {
-                payloadNewChild.referencia = `${refEx}-${Date.now().toString().slice(-4)}`;
-                await sb.from('pagos_reportados').insert(payloadNewChild);
+                // Verificar que no exista ya una transferencia activa con la misma referencia antes de crear un sufijo
+                const { data: dupCheck } = await sb
+                  .from('pagos_reportados')
+                  .select('id, identidad, monto, estado')
+                  .eq('referencia', refEx)
+                  .not('estado', 'in', '("Rechazado","Anulado","Reversado")')
+                  .limit(5);
+                const yaExiste = (dupCheck || []).some(
+                  (d: any) =>
+                    String(d.id) === String(pagoId) ||
+                    String(d.identidad || '').replace(/-/g, '').toUpperCase() === nuevaIdentidad.replace(/-/g, '').toUpperCase() ||
+                    Math.abs(Number(d.monto) - montoEx) < 0.05
+                );
+                if (!yaExiste) {
+                  payloadNewChild.referencia = `${refEx}-${Date.now().toString().slice(-4)}`;
+                  await sb.from('pagos_reportados').insert(payloadNewChild);
+                }
               }
             }
           }

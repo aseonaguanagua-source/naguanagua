@@ -2748,15 +2748,27 @@ export async function POST(request: Request) {
       }
 
       // Si el pago tiene múltiples pagos_agregados (Pago Múltiple Activo) y aún no existen sus filas hijas en pagos_reportados, crearlas/actualizarlas para que siempre salgan en Conciliación
-      const pagosAgEmit = Array.isArray(nuevosDetalles.pagos_agregados)
+      const pagosAgEmitRaw = Array.isArray(nuevosDetalles.pagos_agregados)
         ? nuevosDetalles.pagos_agregados.filter((pa: any) => pa && !/saldo\s*a\s*favor|nota\s*de\s*cr[eé]dito/i.test(String(pa.metodo || pa.tipo || pa.descripcion || '')))
         : [];
+      const seenPaEmit = new Set<string>();
+      const pagosAgEmit = pagosAgEmitRaw.filter((pa: any) => {
+        const r = String(pa.referencia || '').trim().toUpperCase();
+        const m = Math.round((Number(pa.monto) || 0) * 100);
+        const k = r ? `${r}|${m}` : `ID:${pa.id || Math.random()}`;
+        if (seenPaEmit.has(k)) return false;
+        seenPaEmit.add(k);
+        return true;
+      });
       if (pagosAgEmit.length > 1) {
         const pagoRefClean = String(pagoRow?.referencia || '').trim();
         const pagoMontoNum = Number(pagoRow?.monto || 0);
-        // Identificar cuál elemento de pagosAgEmit corresponde realmente a pagoRow (por referencia primero, luego por monto)
+        // Identificar cuál elemento de pagosAgEmit corresponde realmente a pagoRow (por id, luego referencia, luego monto)
         // para NUNCA sobrescribir pagoRow con el monto de un abono previo ya registrado en otra fila.
-        let mainPaIdx = pagosAgEmit.findIndex((pa: any) => pagoRefClean && String(pa.referencia || '').trim() === pagoRefClean);
+        let mainPaIdx = pagosAgEmit.findIndex((pa: any) => pa.id && String(pa.id) === String(pagoId));
+        if (mainPaIdx < 0 && pagoRefClean) {
+          mainPaIdx = pagosAgEmit.findIndex((pa: any) => String(pa.referencia || '').trim() === pagoRefClean);
+        }
         if (mainPaIdx < 0) {
           mainPaIdx = pagosAgEmit.findIndex((pa: any) => Math.abs(Number(pa.monto || 0) - pagoMontoNum) < 0.05);
         }
@@ -2792,16 +2804,23 @@ export async function POST(request: Request) {
           let matchH = (hijosExistentesEmit || []).find(
             (h: any) => !usadosEmit.has(h.id) && (String(h.referencia || '').trim() === refEx || Math.abs(Number(h.monto) - montoEx) < 0.05)
           );
-          if (!matchH && finalIdentidad) {
+          if (!matchH) {
+            const identCleanEmit = String(finalIdentidad || pagoRow?.identidad || '').replace(/-/g, '').toUpperCase();
             const { data: existingByRef } = await supabase
               .from('pagos_reportados')
-              .select('id, referencia, monto, detalles')
-              .eq('identidad', finalIdentidad)
+              .select('id, referencia, monto, identidad, estado, detalles')
               .eq('referencia', refEx)
               .neq('id', pagoId)
-              .limit(1);
-            if (existingByRef && existingByRef[0] && !usadosEmit.has(existingByRef[0].id)) {
-              matchH = existingByRef[0];
+              .not('estado', 'in', '("Rechazado","Anulado","Reversado")')
+              .limit(5);
+            const foundByRef = (existingByRef || []).find(
+              (h: any) => !usadosEmit.has(h.id) && (
+                (identCleanEmit && String(h.identidad || '').replace(/-/g, '').toUpperCase() === identCleanEmit) ||
+                Math.abs(Number(h.monto) - montoEx) < 0.05
+              )
+            );
+            if (foundByRef) {
+              matchH = foundByRef;
             }
           }
 
@@ -2809,7 +2828,7 @@ export async function POST(request: Request) {
             usadosEmit.add(matchH.id);
             idsHijos.add(matchH.id);
             // Si ya es un abono integrado existente, respetar su banco/tipo/detalles y solo asegurar grupo_pago
-            if (matchH.detalles?.es_abono || matchH.detalles?.es_abono_integrado) {
+            if (matchH.detalles?.es_abono || matchH.detalles?.es_abono_integrado || matchH.detalles?.factura_digital?.es_abono_integrado) {
               await supabase.from('pagos_reportados').update({
                 grupo_pago: grpIdEmit,
               }).eq('id', matchH.id);
@@ -2878,8 +2897,24 @@ export async function POST(request: Request) {
             };
             const { error: errChild } = await supabase.from('pagos_reportados').insert(payloadChild);
             if (errChild && (errChild.code === '23505' || errChild.message.includes('duplicate'))) {
-              payloadChild.referencia = `${refEx}-${Date.now().toString().slice(-4)}`;
-              await supabase.from('pagos_reportados').insert(payloadChild);
+              // Verificar que no exista ya una transferencia activa con la misma referencia antes de crear un sufijo
+              const identCleanDup = String(finalIdentidad || pagoRow?.identidad || '').replace(/-/g, '').toUpperCase();
+              const { data: dupCheckEmit } = await supabase
+                .from('pagos_reportados')
+                .select('id, identidad, monto, estado')
+                .eq('referencia', refEx)
+                .not('estado', 'in', '("Rechazado","Anulado","Reversado")')
+                .limit(5);
+              const yaExisteEmit = (dupCheckEmit || []).some(
+                (d: any) =>
+                  String(d.id) === String(pagoId) ||
+                  (identCleanDup && String(d.identidad || '').replace(/-/g, '').toUpperCase() === identCleanDup) ||
+                  Math.abs(Number(d.monto) - montoEx) < 0.05
+              );
+              if (!yaExisteEmit) {
+                payloadChild.referencia = `${refEx}-${Date.now().toString().slice(-4)}`;
+                await supabase.from('pagos_reportados').insert(payloadChild);
+              }
             }
           }
         }
