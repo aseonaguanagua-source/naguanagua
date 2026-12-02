@@ -34,8 +34,17 @@ export interface DesglosePago {
   esAbono: boolean;
 }
 
-/** Fecha del pago en hora de Venezuela (mediodía, para evitar saltos de mes por zona horaria). */
+/** Fecha de referencia para reconstruir los meses de deuda_previa en hora de Venezuela (mediodía).
+ * Prioriza deuda_previa_at / fecha_conciliado / recibo_caja_at porque deuda_previa.meses_deuda se capturó
+ * en esa fecha (no en la fecha retroactiva del comprobante bancario cuando se carga un pago de un mes anterior). */
 function fechaPagoVE(pago: any, det: any): Date {
+  const snapIso = det?.deuda_previa_at || det?.fecha_conciliado || det?.recibo_caja_at;
+  if (snapIso) {
+    const tSnap = new Date(new Date(snapIso).getTime() - 4 * 3600 * 1000);
+    if (!isNaN(tSnap.getTime())) {
+      return new Date(tSnap.getUTCFullYear(), tSnap.getUTCMonth(), tSnap.getUTCDate(), 12, 0, 0);
+    }
+  }
   const iso = String(det?.fecha_transaccion || '');
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
     const [y, m, d] = iso.split('-').map(Number);

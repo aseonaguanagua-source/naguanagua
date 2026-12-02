@@ -144,7 +144,8 @@ export async function GET(request: Request) {
         maxHistPorCod.set(c, Math.max(maxHistPorCod.get(c) || 0, idx));
       }
     });
-    const fechaPago = new Date(new Date(pago.created_at).getTime() - 4 * 3600 * 1000); // hora Venezuela
+    const fechaRefSnap = det.deuda_previa_at || det.fecha_conciliado || det.recibo_caja_at || pago.created_at;
+    const fechaPago = new Date(new Date(fechaRefSnap).getTime() - 4 * 3600 * 1000); // hora Venezuela
     const mesKey = (ref: string): string | null => {
       const h = ref.match(/^RECIB-HIST-(.+)-M(\d+)$/i);
       if (h) {
