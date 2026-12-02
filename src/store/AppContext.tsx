@@ -250,28 +250,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setIsLoading(false);
           setCacheStatus('cached');
 
-          // Revalidación ligera en segundo plano (tasa BCV y pre-registros) sin bloquear la pantalla
+          // Revalidación ligera en segundo plano (solo tasa BCV; facturas/pre-registros solo cada 10 min para no saturar Postgres)
           (async () => {
             try {
-              const [{ data: dbCfg }, apiBcv, preRegRes] = await Promise.all([
-                supabase.from('sistema_config').select('*'),
-                fetch(`/api/bcv?t=${Date.now()}`, { cache: 'no-store' }).then(r => r.json()).catch(() => ({ tcmmv: 0 })),
-                fetch('/api/admin/pre-registros', { cache: 'no-store' }).then(r => r.json()).catch(() => ({ data: [] }))
-              ]);
+              const lastSyncTs = Number(cached.updatedAt || cached.timestamp || 0);
+              const needsBgRefresh = !lastSyncTs || (Date.now() - lastSyncTs > 10 * 60 * 1000);
+              const apiBcv = await fetch(`/api/bcv?t=${Date.now()}`, { cache: 'no-store' }).then(r => r.json()).catch(() => ({ tcmmv: 0 }));
               if (apiBcv?.tcmmv && apiBcv.tcmmv !== cached.tcmmv) {
                 setTcmmv(apiBcv.tcmmv);
                 cached.tcmmv = apiBcv.tcmmv;
                 saveToIndexedDB('naguanagua_full_cache', cached).catch(() => {});
               }
-              if (preRegRes?.data) setPreRegistros(preRegRes.data);
-              // Sincronizar facturas frescas en vivo desde el servidor para evitar bloqueo RLS
-              try {
-                const resF = await fetch('/api/admin/facturas?limit=5000');
-                const jsonF = await resF.json();
-                if (jsonF.success && Array.isArray(jsonF.facturas) && jsonF.facturas.length > 0) {
-                  setFacturas(jsonF.facturas);
+              if (needsBgRefresh) {
+                const [preRegRes, resF] = await Promise.all([
+                  fetch('/api/admin/pre-registros', { cache: 'no-store' }).then(r => r.json()).catch(() => ({ data: [] })),
+                  fetch('/api/admin/facturas?limit=1500').then(r => r.json()).catch(() => ({ success: false }))
+                ]);
+                if (preRegRes?.data) setPreRegistros(preRegRes.data);
+                if (resF?.success && Array.isArray(resF.facturas) && resF.facturas.length > 0) {
+                  setFacturas(resF.facturas);
+                  cached.facturas = resF.facturas;
                 }
-              } catch (_) {}
+                cached.updatedAt = Date.now();
+                saveToIndexedDB('naguanagua_full_cache', cached).catch(() => {});
+              }
             } catch (err) {
               // Silencioso en segundo plano
             }
@@ -280,6 +282,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // (Recarga automática en segundo plano DESACTIVADA: saturaba la base de datos con
           //  todas las computadoras descargando ~87.000 registros a la vez. Usar el botón de sincronizar.)
 
+          return;
+        }
+
+        // Si no hay caché aún y el operador está en una pantalla que consulta directo por búsqueda/API
+        // (Caja, Conciliación, Facturación Electrónica, Condominios, Denuncias, Auditoría),
+        // evitar descargar el padrón completo de 40.000+ inmuebles en el arranque para no saturar Supabase.
+        const pNow = window.location.pathname || '';
+        const esRutaConsultaDirecta =
+          pNow.startsWith('/admin/caja') ||
+          pNow.startsWith('/admin/facturacion-electronica') ||
+          pNow.startsWith('/admin/condominios') ||
+          pNow.startsWith('/admin/denuncias') ||
+          pNow.startsWith('/admin/auditoria');
+        if (esRutaConsultaDirecta) {
+          try {
+            const [{ data: dbCfg }, apiBcv] = await Promise.all([
+              supabase.from('sistema_config').select('*'),
+              fetch(`/api/bcv?t=${Date.now()}`, { cache: 'no-store' }).then(r => r.json()).catch(() => ({ tcmmv: 0 })),
+            ]);
+            let manualTcmmv = 0;
+            let semanalTcmmv = 0;
+            if (dbCfg) {
+              const ordenanza = dbCfg.find((c: any) => c.id === 'tarifas_ordenanza');
+              if (ordenanza?.valor) {
+                setOrdenanzasConfig({ ...ordenanzaData, ...ordenanza.valor, tiposResidenciales: ordenanzaData.tiposResidenciales });
+              }
+              const manual = dbCfg.find((c: any) => c.id === 'tasa_bcv_manual');
+              if (manual?.valor) manualTcmmv = parseFloat(manual.valor);
+              const semanal = dbCfg.find((c: any) => c.id === 'tasa_bcv_semanal');
+              if (semanal?.valor) semanalTcmmv = parseFloat(semanal.valor);
+            }
+            const currentTcmmv = manualTcmmv > 0 ? manualTcmmv : (apiBcv?.tcmmv > 0 ? apiBcv.tcmmv : semanalTcmmv);
+            if (currentTcmmv > 0) setTcmmv(currentTcmmv);
+          } catch (_) {
+            // Silencioso
+          }
+          setIsLoading(false);
+          setCacheStatus('cached');
           return;
         }
       }
@@ -318,14 +358,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           results.push(...data);
           lastId = (data[data.length - 1] as any).id;
           if (data.length < step) break;
+          // Pequeña pausa entre bloques para no saturar el CPU/Disk IO de Postgres
+          await new Promise(r => setTimeout(r, 60));
         }
         return results;
       };
 
-      // Descarga de facturas activas desde API para bypass de RLS
+      // Descarga de facturas activas desde API para bypass de RLS (tope 1500 para no saturar Postgres)
       let allFacturas: any[] = [];
       try {
-        const resF = await fetch('/api/admin/facturas?limit=5000');
+        const resF = await fetch('/api/admin/facturas?limit=1500');
         const jsonF = await resF.json();
         if (jsonF.success && Array.isArray(jsonF.facturas)) {
           allFacturas = jsonF.facturas;
@@ -334,11 +376,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         console.error('Error fetching facturas from API in AppContext:', e);
       }
 
-      // Descarga concurrente de Inmuebles y Contribuyentes
-      const [rawInmuebles, rawContribuyentes] = await Promise.all([
-        fetchAllClientParallel('inmuebles', 'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio,condominio_padre_id,padre_id,created_at,notas'),
-        fetchAllClientParallel('contribuyentes', '*')
-      ]);
+      // Descarga secuencial de Inmuebles y Contribuyentes (evita duplicar conexiones simultáneas en Supabase)
+      const rawInmuebles = await fetchAllClientParallel('inmuebles', 'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio,condominio_padre_id,padre_id,created_at,notas');
+      const rawContribuyentes = await fetchAllClientParallel('contribuyentes', '*');
 
       const contribMap = new Map();
       rawContribuyentes.forEach(c => contribMap.set(c.identidad, c));
