@@ -136,8 +136,8 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
         const codInm = String(inm.inmueble || '').trim().toUpperCase();
         const esContenedorConHijos = parentsWithChildren.has(codInm) && String(inm.actividad_principal || '').trim().toUpperCase() === 'N/A';
         const inmMeses = Math.max(0, parseInt(String(inm.meses_deuda || '0'), 10));
-        // Verificar si este inmueble debe este mes específico
-        const debeEsteMes = monthsDiff < inmMeses;
+        // Verificar si este inmueble debe este mes específico (monthsDiff va de 1 hasta inmMeses inclusive)
+        const debeEsteMes = monthsDiff <= inmMeses;
         if (!debeEsteMes && inmMeses > 0) continue;
         const esRes = isResidencialInm(inm);
         const baseUnMes = esContenedorConHijos ? 0 : calcularMensualidad(inm, tcmmv > 0 ? tcmmv : 1);
