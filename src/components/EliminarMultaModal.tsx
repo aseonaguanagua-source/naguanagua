@@ -27,10 +27,78 @@ interface MonthItem {
 
 export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, onSuccess }: Props) {
   const { refreshData, refreshUserData } = useAppContext();
-  const rawId = (row?.Identidad || row?.identidad || '').replace(/-/g, '').toUpperCase();
-  
-  // Inmuebles del contribuyente (incluyendo contenedores N/A y todas sus actividades hijas por padre_id)
+  const identProp = String(row?.Identidad || row?.identidad || '').trim();
+  const rawId = identProp.replace(/-/g, '').toUpperCase();
+  const [inmsBD, setInmsBD] = useState<any[] | null>(null);
+  const [cargandoInms, setCargandoInms] = useState<boolean>(true);
+
+  // Cargar siempre los inmuebles FRESCOS desde Supabase (evita que salga "0 meses" si el caché local está vacío o desactualizado)
+  React.useEffect(() => {
+    let cancelado = false;
+    (async () => {
+      setCargandoInms(true);
+      try {
+        const directCodes = Array.from(new Set(
+          [
+            row?.inmueble,
+            row?.codigo_inmueble,
+            row?.cod_inmueble,
+            ...String(row?.cod_cont || row?.CodCont || '').split(/[\s,;]+/),
+          ]
+            .map((c: any) => String(c || '').trim().toUpperCase())
+            .filter((c: string) => c && /^(?:URB|AURI|CONDO)/i.test(c))
+        ));
+        const idVars = Array.from(new Set([
+          identProp,
+          rawId,
+          rawId.length > 1 ? `${rawId[0]}-${rawId.slice(1)}` : '',
+        ].filter(Boolean)));
+        const orClauses = [
+          ...idVars.map(v => `identidad.eq.${v}`),
+          ...directCodes.map(c => `inmueble.eq.${c}`),
+          ...directCodes.map(c => `padre_id.eq.${c}`),
+        ];
+        if (orClauses.length === 0) {
+          if (!cancelado) { setInmsBD([]); setCargandoInms(false); }
+          return;
+        }
+        const { data: fresh } = await supabase
+          .from('inmuebles')
+          .select('*')
+          .or(orClauses.join(','))
+          .neq('estado', 'Eliminado');
+        let list = Array.isArray(fresh) ? fresh : [];
+        // Traer también actividades hijas o padre N/A relacionados
+        const extraCodes = Array.from(new Set([
+          ...list.map((i: any) => String(i.inmueble || '').trim().toUpperCase()),
+          ...list.map((i: any) => String(i.padre_id || '').trim().toUpperCase()),
+        ].filter(Boolean)));
+        if (extraCodes.length > 0) {
+          const { data: rels } = await supabase
+            .from('inmuebles')
+            .select('*')
+            .or(`${extraCodes.map(c => `inmueble.eq.${c}`).join(',')},${extraCodes.map(c => `padre_id.eq.${c}`).join(',')}`)
+            .neq('estado', 'Eliminado');
+          if (Array.isArray(rels) && rels.length > 0) {
+            const byIdMap = new Map<string, any>();
+            [...list, ...rels].forEach((x: any) => { if (x?.id) byIdMap.set(x.id, x); });
+            list = Array.from(byIdMap.values());
+          }
+        }
+        if (!cancelado) setInmsBD(list);
+      } catch (e) {
+        console.warn('Error cargando inmuebles frescos en EliminarMultaModal:', e);
+        if (!cancelado) setInmsBD(null);
+      } finally {
+        if (!cancelado) setCargandoInms(false);
+      }
+    })();
+    return () => { cancelado = true; };
+  }, [identProp, rawId, row]);
+
+  // Inmuebles del contribuyente (prioriza datos frescos de Supabase, con fallback a caché en memoria)
   const allRelatedInms = useMemo(() => {
+    if (inmsBD && inmsBD.length > 0) return inmsBD;
     const byId = inmuebles.filter((i: any) =>
       (i.identidad || '').replace(/-/g, '').toUpperCase() === rawId && i.estado !== 'Eliminado'
     );
@@ -54,7 +122,7 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
       }
     });
     return Array.from(map.values());
-  }, [inmuebles, rawId, row]);
+  }, [inmsBD, inmuebles, rawId, row]);
 
   const userInms = useMemo(() => {
     const rawList = allRelatedInms;
@@ -83,6 +151,12 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
   const [selectedInmCode, setSelectedInmCode] = useState<string>(
     rowSpecificInm || (userInms.length > 1 ? '__TODOS__' : (userInms.length > 0 ? userInms[0].inmueble : ''))
   );
+
+  React.useEffect(() => {
+    if (!selectedInmCode && userInms.length > 0) {
+      setSelectedInmCode(rowSpecificInm || (userInms.length > 1 ? '__TODOS__' : userInms[0].inmueble));
+    }
+  }, [userInms, selectedInmCode, rowSpecificInm]);
 
   const isTodosSelected = selectedInmCode === '__TODOS__' && userInms.length > 1;
 
@@ -714,7 +788,11 @@ export function EliminarMultaModal({ row, inmuebles, tcmmv, recibos, onClose, on
             </div>
 
             <div className="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto divide-y divide-slate-100 bg-white">
-              {mesesAdeudados.length === 0 ? (
+              {cargandoInms && mesesAdeudados.length === 0 ? (
+                <div className="p-4 text-center text-xs text-slate-500">
+                  Cargando meses adeudados desde el servidor...
+                </div>
+              ) : mesesAdeudados.length === 0 ? (
                 <div className="p-4 text-center text-xs text-slate-400">
                   Este inmueble no registra meses de mora en el padrón.
                 </div>
