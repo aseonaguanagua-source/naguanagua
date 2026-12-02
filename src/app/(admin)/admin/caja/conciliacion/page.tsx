@@ -354,7 +354,7 @@ function ModalComprobante({ pago, onClose }: { pago: Pago; onClose: () => void }
                 })()}
               </div>
               <p className="text-lg font-black text-slate-800">
-                Bs. {parseFloat(String(pago.monto || '0').replace(/[^0-9.]/g, '')).toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}
+                Bs. {parseFloat(String(pago.monto || '0').replace(/[^0-9.]/g, '')).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </p>
               <p className="text-[11px] font-mono text-slate-500 mt-1">Ref: {pago.referencia || 'N/A'}</p>
             </div>
@@ -364,7 +364,7 @@ function ModalComprobante({ pago, onClose }: { pago: Pago; onClose: () => void }
                 {det.tasa_bcv ? 'Bs. ' + Number(det.tasa_bcv).toFixed(2) : '---'}
               </p>
               {det.total_seleccionado && Number(det.total_seleccionado) !== Number(pago.monto) && (
-                <p className="text-[11px] text-slate-500 mt-1">Deuda total: Bs. {parseFloat(String(det.total_seleccionado)).toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}</p>
+                <p className="text-[11px] text-slate-500 mt-1">Deuda total: Bs. {parseFloat(String(det.total_seleccionado)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
               )}
             </div>
           </div>
@@ -431,7 +431,7 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
   const [loading, setLoading] = useState(true);
   const [inmueble, setInmueble] = useState<any>(null);
   const det = parseDetalles(pago.detalles);
-  const mesesNombre = ['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC'];
+  const mesesNombre = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
 
   useEffect(() => {
     (async () => {
@@ -455,15 +455,15 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
               .or(`identidad.eq.${pago.identidad},identidad.eq.${idLimpio}`)
               .in('estado', ['Pendiente', 'Por Verificar']);
             if (facs) {
-              deudaTotal = facs.reduce((a, f) => a + (parseFloat(String(f.monto || '0').replace(/[^0-9.]/g,'')) || 0), 0);
+              deudaTotal = facs.reduce((a, f) => a + (parseFloat(String(f.monto || '0').replace(/[^0-9.]/g, '')) || 0), 0);
             }
-          } catch(e) {}
+          } catch (e) { }
           const saldoFavor = inms.reduce((a: number, i: any) => a + (parseFloat(i.saldo_favor_bs || '0') || 0), 0);
           const esCondo = det.modulo === 'condominios' || (pago as any).modulo === 'condominios' || !!det.es_condominio || !!det.condominio;
           const unidadCod = det.condominio?.lineas?.[0]?.inmueble || det.inmueble || det.cod_inmueble || det.codigo_inmueble;
           const codInmDet = unidadCod || det.condominio?.codigo || det.codigo_condominio || pago.cod_inmueble;
           const inmPrincipal = codInmDet
-            ? (inms.find((i: any) => i.inmueble === codInmDet || i.cod_cont === codInmDet || i.cod_cont === codInmDet.replace(/-/g,'')) || inms[0])
+            ? (inms.find((i: any) => i.inmueble === codInmDet || i.cod_cont === codInmDet || i.cod_cont === codInmDet.replace(/-/g, '')) || inms[0])
             : inms[0];
           setInmueble({ ...inmPrincipal, _deudaTotal: deudaTotal, _saldoFavor: saldoFavor, _todos: inms });
         }
@@ -471,7 +471,7 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
           .or(`identidad.eq.${pago.identidad},identidad.eq.${idLimpio}`)
           .order('emision', { ascending: true });
         setFacturas(facs || []);
-      } catch(e) { console.error(e); }
+      } catch (e) { console.error(e); }
       setLoading(false);
     })();
   }, [pago.identidad]);
@@ -483,8 +483,8 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
     : (det.total_seleccionado && Number(det.total_seleccionado) > 0)
       ? Number(det.total_seleccionado)
       : parseLocalFloat(pago.monto);
-  const totalPendiente = pendientes.reduce((a, f) => a + (parseFloat(String(f.monto||'0').replace(/[^0-9.]/g,''))||0), 0);
-  const totalPagado = pagadas.reduce((a, f) => a + (parseFloat(String(f.monto||'0').replace(/[^0-9.]/g,''))||0), 0);
+  const totalPendiente = pendientes.reduce((a, f) => a + (parseFloat(String(f.monto || '0').replace(/[^0-9.]/g, '')) || 0), 0);
+  const totalPagado = pagadas.reduce((a, f) => a + (parseFloat(String(f.monto || '0').replace(/[^0-9.]/g, '')) || 0), 0);
 
   // Desglose real del pago (misma fórmula de Caja): base, multa, IVA completo, IVA retenido y total a cancelar
   const desglose = (() => {
@@ -583,7 +583,7 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
                 <div className="space-y-1 text-sm px-2">
                   <div className="flex justify-between">
                     <span className="text-blue-600 font-semibold">Periodos Calculados ({pendientes.length}):</span>
-                    <span className="font-bold">{pendientes.map(f => { const p = (f.emision||'').split('-'); return p.length>=2 ? mesesNombre[parseInt(p[1])-1]+'-'+p[0] : f.emision; }).join(', ') || '---'}</span>
+                    <span className="font-bold">{pendientes.map(f => { const p = (f.emision || '').split('-'); return p.length >= 2 ? mesesNombre[parseInt(p[1]) - 1] + '-' + p[0] : f.emision; }).join(', ') || '---'}</span>
                   </div>
                   <div className="flex justify-between"><span className="text-blue-600">Monto del Pago Reportado Bs.:</span><span className="font-bold">{fmt(totalDoc)}</span></div>
                   <div className="flex justify-between"><span className="text-slate-600">Total Recibos Pendientes:</span><span className="text-red-600 font-semibold">{fmt(totalPendiente)}</span></div>
@@ -609,7 +609,7 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
                 <div className="bg-slate-200 px-3 py-1.5 font-bold text-sm text-slate-700 text-center uppercase mb-2 rounded">Estado de Cuenta Detallado</div>
                 <table className="w-full text-xs border border-slate-200 rounded">
                   <thead className="bg-slate-100">
-                    <tr>{['Periodo','Inmueble','Recoleccion','Multa','IVA 16%','IVA Retenido','A Cancelar'].map(h=><th key={h} className="px-3 py-2 text-left">{h}</th>)}</tr>
+                    <tr>{['Periodo', 'Inmueble', 'Recoleccion', 'Multa', 'IVA 16%', 'IVA Retenido', 'A Cancelar'].map(h => <th key={h} className="px-3 py-2 text-left">{h}</th>)}</tr>
                   </thead>
                   <tbody>
                     {desglose ? desglose.lineas.map((l, i) => (
@@ -622,11 +622,11 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
                         <td className="px-3 py-2 text-right text-amber-700">{l.retencion > 0 ? `- ${fmt(l.retencion)}` : '0,00'}</td>
                         <td className="px-3 py-2 text-right font-bold">{fmt(l.total)}</td>
                       </tr>
-                    )) : pendientes.length > 0 ? pendientes.map((f,i) => {
-                      const m = parseFloat(String(f.monto||'0').replace(/[^0-9.]/g,''));
+                    )) : pendientes.length > 0 ? pendientes.map((f, i) => {
+                      const m = parseFloat(String(f.monto || '0').replace(/[^0-9.]/g, ''));
                       return (
                         <tr key={i} className="border-t border-slate-100 hover:bg-slate-50">
-                          <td className="px-3 py-2">{f.emision||'---'}</td>
+                          <td className="px-3 py-2">{f.emision || '---'}</td>
                           <td className="px-3 py-2">{cleanClasificacionActividad(inmueble?.actividad_principal || '') || 'Servicio de Aseo Urbano'}</td>
                           <td className="px-3 py-2 text-right">{fmt(m)}</td>
                           <td className="px-3 py-2 text-right">0,00</td><td className="px-3 py-2 text-right">0,00</td>
@@ -660,7 +660,7 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
         </div>
         <div className="flex justify-end gap-3 px-6 pb-4">
           <button onClick={() => window.print()} className="px-5 py-2 bg-blue-600 text-white hover:bg-blue-700 rounded font-semibold text-sm">Imprimir</button>
-          <button onClick={onClose} className="px-5 py-2 border border-red-400 text-red-600 hover:bg-red-50 rounded font-semibold text-sm flex items-center gap-2"><X size={14}/> Cerrar</button>
+          <button onClick={onClose} className="px-5 py-2 border border-red-400 text-red-600 hover:bg-red-50 rounded font-semibold text-sm flex items-center gap-2"><X size={14} /> Cerrar</button>
         </div>
       </div>
     </div>
@@ -691,7 +691,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
     : montoReportadoBase;
 
   const [estatus, setEstatus] = useState<string>(
-    ['Aprobado','Rechazado','Con Diferencia'].includes(pago.estado || '')
+    ['Aprobado', 'Rechazado', 'Con Diferencia'].includes(pago.estado || '')
       ? (pago.estado || 'Aprobado')
       : 'Aprobado'
   );
@@ -763,7 +763,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           setTasaCustom(Number(d.tcmmv).toFixed(2));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [tasaOriginal]);
   const [facturasParaConciliar, setFacturasParaConciliar] = useState<any[]>([]);
   const [pagosVinculados, setPagosVinculados] = useState<any[]>([]);
@@ -797,7 +797,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           .from('pagos_reportados')
           .select('*')
           .or(orParts.join(','));
-        
+
         const filterValidLinked = (rows: any[]) => {
           const isCurrentRejected = ['Rechazado', 'Anulado', 'Reversado'].includes(String(pago.estado || ''));
           return (rows || []).filter((r: any) => {
@@ -826,7 +826,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             }
           }
         }
-        
+
         const validData = filterValidLinked(data || []);
         if (!cancel && validData.length > 1) {
           setPagosVinculados(validData);
@@ -862,7 +862,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           }
         }
 
-        const unidadCod = det.condominio?.lineas?.[0]?.inmueble 
+        const unidadCod = det.condominio?.lineas?.[0]?.inmueble
           || (recibosCodesModal.length > 0 ? recibosCodesModal[0] : null)
           || (det.inmueble && det.inmueble !== condoCod ? det.inmueble : null)
           || (det.cod_inmueble && det.cod_inmueble !== condoCod ? det.cod_inmueble : null)
@@ -881,7 +881,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           det.modo === 'CONTRIBUYENTE' ||
           String(det.condominio_modo || '').toLowerCase() === 'local' ||
           String(det.condominio?.modalidad || '').toUpperCase() === 'INDIVIDUAL' ||
-          (!tieneMultiplesLineas && !!unidadCod && unidadCod !== condoCod) || 
+          (!tieneMultiplesLineas && !!unidadCod && unidadCod !== condoCod) ||
           (!!idCondoLimpio && !!idPagoLimpio && idPagoLimpio !== idCondoLimpio)
         );
 
@@ -960,7 +960,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
         let inm = null;
         if (inms && inms.length > 0) {
           if (detCod) {
-            inm = inms.find((i: any) => i.inmueble === detCod || i.cod_cont === detCod || i.cod_cont === detCod.replace(/-/g,'')) || inms[0];
+            inm = inms.find((i: any) => i.inmueble === detCod || i.cod_cont === detCod || i.cod_cont === detCod.replace(/-/g, '')) || inms[0];
           } else {
             inm = inms[0];
           }
@@ -977,9 +977,9 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               .or(`identidad.eq.${pago.identidad},identidad.eq.${idLimpio}`)
               .in('estado', ['Pendiente', 'Por Verificar']);
             if (facs) {
-              deudaTotal = facs.reduce((a, f) => a + (parseFloat(String(f.monto || '0').replace(/[^0-9.]/g,'')) || 0), 0);
+              deudaTotal = facs.reduce((a, f) => a + (parseFloat(String(f.monto || '0').replace(/[^0-9.]/g, '')) || 0), 0);
             }
-          } catch(e) {}
+          } catch (e) { }
           const saldoFavor = (inms || []).reduce((acc: number, i: any) => {
             return acc + (parseFloat(i.saldo_favor_bs || '0') || 0);
           }, 0);
@@ -1013,7 +1013,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             });
           }
         }
-      } catch(e) { console.error('[Conciliacion] Error cargando contribuyente:', e); }
+      } catch (e) { console.error('[Conciliacion] Error cargando contribuyente:', e); }
       setLoadingContrib(false);
     })();
   }, [pago.id, pago.identidad, det.condominio?.codigo]);
@@ -1035,9 +1035,9 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   const tasaCambio = tasaOriginal > 0 && tasaNum > 0 ? tasaNum / tasaOriginal : 1;
   const deudaRecalculada = facturasParaConciliar.length > 0 && tasaNum > 0 && tasaOriginal > 0
     ? facturasParaConciliar.reduce((sum, f) => {
-        const montoOriginal = parseFloat(f.monto || '0');
-        return sum + parseFloat((montoOriginal * tasaCambio).toFixed(2));
-      }, 0)
+      const montoOriginal = parseFloat(f.monto || '0');
+      return sum + parseFloat((montoOriginal * tasaCambio).toFixed(2));
+    }, 0)
     : 0;
   const hayRecalculo = tasaNum > 0 && tasaOriginal > 0 && Math.abs(tasaNum - tasaOriginal) > 0.01;
 
@@ -1057,13 +1057,14 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   const periodos = (() => {
     const detConFallback = (!Array.isArray(det.deuda_previa) || det.deuda_previa.length === 0) && contribInfo?.inmueble
       ? {
-          ...det,
-          deuda_previa: [{
-            inmueble: contribInfo.inmueble,
-            meses_deuda: Number(contribInfo.meses_deuda) || recibos.filter((r: string) => /RECIB-HIST-|CM-/i.test(String(r))).length || 1,
-            multa_bs: Number(contribInfo.multa_bs) || 0,
-          }]
-        }
+        ...det,
+        deuda_previa_at: new Date().toISOString(),
+        deuda_previa: [{
+          inmueble: contribInfo.inmueble,
+          meses_deuda: Number(contribInfo.meses_deuda) || recibos.filter((r: string) => /RECIB-HIST-|CM-/i.test(String(r))).length || 1,
+          multa_bs: Number(contribInfo.multa_bs) || 0,
+        }]
+      }
       : det;
     const resuelto = resolverPeriodoFactura(pago, detConFallback);
     if (resuelto && resuelto !== 'Servicio de Aseo Urbano Comercial') return resuelto;
@@ -1141,8 +1142,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   const saldoFavorUsado = (() => {
     let s = parseFloat(String(det.saldo_usado || det.saldo_favor_usado || det.descuentoSaldoFavor || det.saldo_aplicado || 0)) || 0;
     if (s <= 0 && Array.isArray(det.pagos_agregados)) {
-      const pSF = det.pagos_agregados.find((pa: any) => 
-        String(pa.metodo || pa.tipo || '').toLowerCase().includes('saldo') || 
+      const pSF = det.pagos_agregados.find((pa: any) =>
+        String(pa.metodo || pa.tipo || '').toLowerCase().includes('saldo') ||
         String(pa.referencia || '').toLowerCase().includes('saldo')
       );
       if (pSF && parseFloat(String(pSF.monto || 0)) > 0) {
@@ -1150,8 +1151,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
       }
     }
     if (s <= 0 && Array.isArray(det.formasPago)) {
-      const fSF = det.formasPago.find((fp: any) => 
-        String(fp.descripcion || fp.metodo || '').toLowerCase().includes('saldo') || 
+      const fSF = det.formasPago.find((fp: any) =>
+        String(fp.descripcion || fp.metodo || '').toLowerCase().includes('saldo') ||
         String(fp.referencia || '').toLowerCase().includes('saldo')
       );
       if (fSF && parseFloat(String(fSF.monto || 0)) > 0) {
@@ -1163,9 +1164,9 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
   // Detectar si esta fila es parte de un pago múltiple / fraccionado
   const esMultiPago = Boolean(
-    pagosVinculados.length > 1 || 
-    pago.grupo_pago || 
-    (!det.vinculado_a_referencia && (det.pago_principal_id || det.es_pago_adicional)) || 
+    pagosVinculados.length > 1 ||
+    pago.grupo_pago ||
+    (!det.vinculado_a_referencia && (det.pago_principal_id || det.es_pago_adicional)) ||
     (Array.isArray(det.pagos_agregados) && det.pagos_agregados.length > 1)
   );
 
@@ -1173,8 +1174,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   const totalTransferenciasVinculadas = pagosVinculados.length > 1
     ? Math.round(pagosVinculados.reduce((acc, p) => acc + (parseFloat(String(p.monto || '0')) || 0), 0) * 100) / 100
     : (Array.isArray(det.pagos_agregados)
-        ? Math.round(det.pagos_agregados.filter((pa: any) => !String(pa.metodo || pa.tipo || '').toLowerCase().includes('saldo')).reduce((acc: number, pa: any) => acc + (parseFloat(String(pa.monto || 0)) || 0), 0) * 100) / 100
-        : montoReportadoNum);
+      ? Math.round(det.pagos_agregados.filter((pa: any) => !String(pa.metodo || pa.tipo || '').toLowerCase().includes('saldo')).reduce((acc: number, pa: any) => acc + (parseFloat(String(pa.monto || 0)) || 0), 0) * 100) / 100
+      : montoReportadoNum);
 
   // Deuda neta que debe ser pagada mediante bancos (restando nota de crédito y retención)
   const totalBancosRequerido = Math.max(0, Math.round((totalAPagarCalc - saldoFavorUsado) * 100) / 100);
@@ -1314,9 +1315,9 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           const idVarsSnap = getIdentidadVariantsExact(pago.identidad);
           const orConditionsSnap = propCodesSnap.size > 0
             ? [
-                ...Array.from(propCodesSnap).map(c => `inmueble.eq.${c}`),
-                ...Array.from(propCodesSnap).map(c => `padre_id.eq.${c}`)
-              ]
+              ...Array.from(propCodesSnap).map(c => `inmueble.eq.${c}`),
+              ...Array.from(propCodesSnap).map(c => `padre_id.eq.${c}`)
+            ]
             : idVarsSnap.map(v => `identidad.eq.${v}`);
           if (orConditionsSnap.length > 0) {
             const { data: inmsFoto } = await supabase.from('inmuebles').select('id, inmueble, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs, saldo_favor_bs').or(orConditionsSnap.join(','));
@@ -1324,7 +1325,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               updatedDet.deuda_previa = inmsFoto;
             }
           }
-        } catch(e) {}
+        } catch (e) { }
       }
 
       const refFinal = (referenciaOrigen || '').trim() || pago.referencia;
@@ -1467,7 +1468,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
       try {
         const { clearAllIndexedDB } = await import('@/lib/indexedDbCache');
         await clearAllIndexedDB();
-      } catch (_) {}
+      } catch (_) { }
 
       // Si conciliarTodoElGrupo está activo y hay pagos vinculados, actualizar también los demás pagos del grupo SOLO AL APROBAR
       // Al rechazar un pago individual de un grupo/reparto, NO rechazar colateralmente los demás pagos válidos
@@ -1532,10 +1533,10 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
         if (recibos.length > 0) {
           await supabase.from('facturas').update({ estado: 'Pendiente' }).in('referencia', recibos);
           if (det.cuotas && det.cuotas.length > 0) {
-             await supabase.from('convenios_cuotas').update({ estado: 'Pendiente' }).in('id', det.cuotas.map((c: any) => typeof c === 'object' ? c.id : c));
+            await supabase.from('convenios_cuotas').update({ estado: 'Pendiente' }).in('id', det.cuotas.map((c: any) => typeof c === 'object' ? c.id : c));
           }
           if (det.servicios && det.servicios.length > 0) {
-             await supabase.from('servicios_especiales').update({ estado: 'Pendiente' }).in('referencia', det.servicios.map((s: any) => typeof s === 'string' ? s : s.referencia));
+            await supabase.from('servicios_especiales').update({ estado: 'Pendiente' }).in('referencia', det.servicios.map((s: any) => typeof s === 'string' ? s : s.referencia));
           }
         }
 
@@ -1617,8 +1618,10 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             }
           }
         } else {
-          await fetch('/api/admin/servicios-especiales', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ referencias: allSrvRefs, estado: 'Pagado' }) });
+          await fetch('/api/admin/servicios-especiales', {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ referencias: allSrvRefs, estado: 'Pagado' })
+          });
         }
       }
 
@@ -1661,7 +1664,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             await supabase.from('facturas').update({ estado: 'Pagado' }).in('referencia', recibos);
           }
         }
-        
+
         // ── LIMPIAR O REDUCIR DEUDA DEL INMUEBLE (RECIB-HIST-*, dummy-hist-*, MULTA-*, RECIB-DEUDA o Facturas) ──
         const histRefsConcil = recibos.filter((r: string) => r.startsWith('RECIB-HIST-') || r.startsWith('dummy-hist-'));
         const multaRefsConcil = recibos.filter((r: string) => r.startsWith('MULTA-') || r.startsWith('multa-'));
@@ -1670,8 +1673,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
         const abonoPrevioPago = parseFloat(String(det.abono_previo_descontado || 0)) || 0;
         const otrosPagosGrupoMonto = pagosVinculados.length > 1
           ? pagosVinculados
-              .filter((p: any) => p.id !== pago.id && (p.estado === 'Aprobado' || conciliarTodoElGrupo))
-              .reduce((acc: number, p: any) => acc + (parseFloat(String(p.monto || '0')) || 0), 0)
+            .filter((p: any) => p.id !== pago.id && (p.estado === 'Aprobado' || conciliarTodoElGrupo))
+            .reduce((acc: number, p: any) => acc + (parseFloat(String(p.monto || '0')) || 0), 0)
           : 0;
         // Recolectar códigos de inmuebles de referencias, detalles y del propio pago
         const propertyCodesFromRefs = new Set<string>();
@@ -1770,7 +1773,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
           if (inmList2 && inmList2.length > 0) {
             let dineroConcil = montoConciliadoNum;
-            
+
             const inmsToProcess = inmList2.filter(inm => {
               const inmCod = String(inm.inmueble || inm.codigo || '').toUpperCase();
               const histRefsThisInm = histRefsConcil.filter((r: string) => r.toUpperCase().includes(`-${inmCod}-`));
@@ -2010,13 +2013,13 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           const targetInmNC = esModoCondoGlobal
             ? condoCodRef
             : String(
-                lineasCondoArr[0]?.inmueble ||
-                det.codigo_inmueble ||
-                det.cod_inmueble ||
-                Array.from(propertyCodesFromRefs)[0] ||
-                contribInfo?.inmueble ||
-                ''
-              ).trim().toUpperCase();
+              lineasCondoArr[0]?.inmueble ||
+              det.codigo_inmueble ||
+              det.cod_inmueble ||
+              Array.from(propertyCodesFromRefs)[0] ||
+              contribInfo?.inmueble ||
+              ''
+            ).trim().toUpperCase();
 
           const ambitoConcil = esModoCondoGlobal
             ? 'CONDOMINIO'
@@ -2062,13 +2065,13 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             }]);
           }
         }
-        
+
         // ── FACTURACIÓN DIGITAL THE FACTORY HKA (EN COLA PARA REVISIÓN / EMISIÓN MANUAL) ──
         try {
           const { data: curPago } = await supabase.from('pagos_reportados').select('detalles').eq('id', pago.id).single();
           let curDetDb = curPago?.detalles || {};
           if (typeof curDetDb === 'string') {
-            try { curDetDb = JSON.parse(curDetDb); } catch(e) { curDetDb = {}; }
+            try { curDetDb = JSON.parse(curDetDb); } catch (e) { curDetDb = {}; }
           }
           // Fusionar primero la base de datos y encima updatedDet para garantizar que fecha_transaccion, fecha_banco y banco_destino NUNCA se pierdan
           let curDet: any = {
@@ -2096,7 +2099,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           const esCondo = curDet.modulo === 'condominios' || det.modulo === 'condominios' || curDet.es_condominio || det.es_condominio;
           const esModoCondoFac = curDet.modo === 'CONDOMINIO' || det.modo === 'CONDOMINIO' || ['completo', 'abono_locales', 'total', 'abono'].includes(String(curDet.modalidad_cobro || det.modalidad_cobro || curDet.condominio_modo || det.condominio_modo || '').toLowerCase());
           const esPagoUnidadFac = !esModoCondoFac && (
-            curDet.modo === 'CONTRIBUYENTE' || 
+            curDet.modo === 'CONTRIBUYENTE' ||
             det.modo === 'CONTRIBUYENTE' ||
             String(curDet.condominio_modo || det.condominio_modo || '').toLowerCase() === 'local' ||
             String(curDet.condominio?.modalidad || det.condominio?.modalidad || '').toUpperCase() === 'INDIVIDUAL' ||
@@ -2152,13 +2155,13 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           if (!tieneMultiFormasPago && (!esCondo || !Array.isArray(curDet.formasPago) || curDet.formasPago.length === 0)) {
             curDet.formasPago = [{
               descripcion: pago.tipo || 'Transferencia',
-              fecha:       fechaFacturaFinal ? new Date(`${fechaFacturaFinal}T12:00:00-04:00`).toISOString() : new Date().toISOString(),
-              forma:       '03',   // 03 = Transferencia bancaria
-              monto:       montoConciliadoNum
+              fecha: fechaFacturaFinal ? new Date(`${fechaFacturaFinal}T12:00:00-04:00`).toISOString() : new Date().toISOString(),
+              forma: '03',   // 03 = Transferencia bancaria
+              monto: montoConciliadoNum
             }];
           }
           await actualizarPago(pago.id, { detalles: curDet });
-        } catch(e) {
+        } catch (e) {
           console.error('Error guardando datos para factura digital conciliada:', e);
         }
 
@@ -2188,7 +2191,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   // Campos reales en la tabla inmuebles: contribuyente (min), cod_cont, direccion, clasificacion, etc.
   const esCondoModal = det.modulo === 'condominios' || (pago as any).modulo === 'condominios' || !!det.es_condominio || !!det.condominio;
   const condoCodModal = det.condominio?.codigo || det.codigo_condominio;
-  const unidadCodModal = det.condominio?.lineas?.[0]?.inmueble 
+  const unidadCodModal = det.condominio?.lineas?.[0]?.inmueble
     || det.deuda_previa?.[0]?.inmueble
     || (det.inmueble && det.inmueble !== condoCodModal ? det.inmueble : null)
     || (det.cod_inmueble && det.cod_inmueble !== condoCodModal ? det.cod_inmueble : null)
@@ -2237,7 +2240,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   const totalInmuebles = contribInfo?._totalInmuebles || 1;
   const estadoCont = contribInfo?.estado || 'Activo';
 
-  const estatusColor: Record<string,string> = {
+  const estatusColor: Record<string, string> = {
     Aprobado: 'bg-green-100 border-green-400',
     Rechazado: 'bg-red-100 border-red-400',
     'Con Diferencia': 'bg-amber-100 border-amber-400',
@@ -2282,11 +2285,10 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                     return (
                       <div
                         key={pv.id || pidx}
-                        className={`flex items-center justify-between text-xs p-2 rounded-lg border transition-all ${
-                          isCurrent
+                        className={`flex items-center justify-between text-xs p-2 rounded-lg border transition-all ${isCurrent
                             ? 'bg-indigo-100/90 border-indigo-300 font-bold shadow-xs'
                             : 'bg-white border-indigo-100 hover:bg-indigo-50/50'
-                        }`}
+                          }`}
                       >
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-200 text-indigo-900 font-mono font-bold">
@@ -2302,13 +2304,12 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                         </div>
                         <div className="flex items-center gap-3">
                           <span
-                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                              pv.estado === 'Aprobado'
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${pv.estado === 'Aprobado'
                                 ? 'bg-green-100 text-green-700'
                                 : pv.estado === 'Rechazado'
-                                ? 'bg-red-100 text-red-700'
-                                : 'bg-amber-100 text-amber-700'
-                            }`}
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-700'
+                              }`}
                           >
                             {pv.estado || 'Por Verificar'}
                           </span>
@@ -2339,7 +2340,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
               <div className="flex items-center justify-between mb-3">
                 <p className="text-xs font-bold text-blue-700 uppercase tracking-wide flex items-center gap-2">
-                  <Building2 size={14}/> Información del Contribuyente
+                  <Building2 size={14} /> Información del Contribuyente
                   {loadingContrib && <span className="text-[10px] text-blue-400 font-normal animate-pulse">(cargando...)</span>}
                 </p>
                 <div className="flex gap-2 text-[10px]">
@@ -2350,35 +2351,35 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className={lc}>RIF / Cédula</label>
-                  <input value={identidad} readOnly className={icRO}/>
+                  <input value={identidad} readOnly className={icRO} />
                 </div>
                 <div>
                   <label className={lc}>Nombre / Razón Social</label>
-                  <input value={nombreContrib} readOnly className={icRO}/>
+                  <input value={nombreContrib} readOnly className={icRO} />
                 </div>
                 <div>
                   <label className={lc}>Código Inmueble</label>
-                  <input value={codInmueble} readOnly className={icRO}/>
+                  <input value={codInmueble} readOnly className={icRO} />
                 </div>
                 <div className="col-span-2">
                   <label className={lc}>Actividad / Inmueble</label>
-                  <input value={actividadPrincipal} readOnly className={icRO}/>
+                  <input value={actividadPrincipal} readOnly className={icRO} />
                 </div>
                 <div>
                   <label className={lc}>Estado</label>
-                  <input value={estadoCont} readOnly className={`${icRO} ${estadoCont === 'Activo' ? 'text-green-700' : 'text-red-700'} font-bold`}/>
+                  <input value={estadoCont} readOnly className={`${icRO} ${estadoCont === 'Activo' ? 'text-green-700' : 'text-red-700'} font-bold`} />
                 </div>
                 <div className="col-span-2">
                   <label className={lc}>Dirección</label>
-                  <input value={direccion} readOnly className={icRO}/>
+                  <input value={direccion} readOnly className={icRO} />
                 </div>
                 <div>
                   <label className={lc}>Teléfono</label>
-                  <input value={telefono} readOnly className={icRO}/>
+                  <input value={telefono} readOnly className={icRO} />
                 </div>
                 <div className="col-span-2">
                   <label className={lc}>Correo Electrónico</label>
-                  <input value={correo} readOnly className={icRO}/>
+                  <input value={correo} readOnly className={icRO} />
                 </div>
               </div>
               {/* Resumen financiero */}
@@ -2402,30 +2403,30 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             {/* DATOS DEL PAGO */}
             <div className="grid grid-cols-4 gap-4">
               <div><label className={lc}>Forma de Pago</label>
-                <select value={tipoPagoEdit} onChange={e=>setTipoPagoEdit(e.target.value)} className={ic}>
+                <select value={tipoPagoEdit} onChange={e => setTipoPagoEdit(e.target.value)} className={ic}>
                   {Array.from(new Set([pago.tipo || 'Transferencia', 'Transferencia', 'Transferencia (Web)', 'Debito', 'Pago Móvil', 'Saldo a Favor', 'Nota de Crédito'])).filter(Boolean).map(tp => (
                     <option key={tp} value={tp}>{tp}</option>
                   ))}
                 </select>
               </div>
               <div><label className={lc}>Cajero / Operador</label>
-                <input value={cajeroOperador} onChange={e=>setCajeroOperador(e.target.value)} placeholder="Ej: O-carlieth" className={ic}/>
+                <input value={cajeroOperador} onChange={e => setCajeroOperador(e.target.value)} placeholder="Ej: O-carlieth" className={ic} />
               </div>
               <div><label className={lc}>Banco Emisor</label>
-                <select value={bancoEmisor} onChange={e=>setBancoEmisor(e.target.value)} className={ic}>
+                <select value={bancoEmisor} onChange={e => setBancoEmisor(e.target.value)} className={ic}>
                   <option value="">-- Seleccionar --</option>
-                  {bancosVenezuela.map(b=><option key={b}>{b}</option>)}
+                  {bancosVenezuela.map(b => <option key={b}>{b}</option>)}
                 </select>
               </div>
               <div><label className={lc}>Referencia Origen</label>
-                <input value={referenciaOrigen} onChange={e=>setReferenciaOrigen(e.target.value)} className={ic}/>
+                <input value={referenciaOrigen} onChange={e => setReferenciaOrigen(e.target.value)} className={ic} />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4">
               <div><label className={lc}>Banco Receptor</label>
-                <select value={bancoReceptor} onChange={e=>setBancoReceptor(e.target.value)} className={ic}>
+                <select value={bancoReceptor} onChange={e => setBancoReceptor(e.target.value)} className={ic}>
                   <option value="">-- Seleccionar Banco Receptor --</option>
-                  {BANCOS_DESTINO.filter(b=>b!=='Todos').map(b=><option key={b} value={b}>{b}</option>)}
+                  {BANCOS_DESTINO.filter(b => b !== 'Todos').map(b => <option key={b} value={b}>{b}</option>)}
                 </select>
               </div>
               <div><label className={lc}>Fecha Transacción</label>
@@ -2469,7 +2470,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-bold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
-                      <Eye size={14} className="text-blue-600"/> Comprobante(s) Adjunto(s) ({compArchivos.length})
+                      <Eye size={14} className="text-blue-600" /> Comprobante(s) Adjunto(s) ({compArchivos.length})
                     </span>
                     {compArchivos.length > 0 && (
                       <button
@@ -2501,7 +2502,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                               onClick={() => setShowComp(true)}
                               className="px-2 py-0.5 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded text-[11px] font-bold flex items-center gap-1 border border-blue-200 cursor-pointer"
                             >
-                              <Eye size={12}/> Ver
+                              <Eye size={12} /> Ver
                             </button>
                             <a
                               href={arch.url}
@@ -2524,7 +2525,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             <div className="grid grid-cols-4 gap-4">
               <div>
                 <label className={lc}>Monto Reportado</label>
-                <input value={fmt(montoReportadoNum)} readOnly className={icRO + ' font-bold text-slate-800'}/>
+                <input value={fmt(montoReportadoNum)} readOnly className={icRO + ' font-bold text-slate-800'} />
               </div>
               <div>
                 <label className={lc}>
@@ -2553,7 +2554,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                   onChange={e => handleEstatusChange(e.target.value)}
                   className={`${ic} font-semibold ${estatus === 'Aprobado' ? 'text-green-700 bg-green-50 border-green-400' : estatus === 'Rechazado' ? 'text-red-700 bg-red-50 border-red-400' : 'text-amber-700 bg-amber-50 border-amber-400'}`}
                 >
-                  {ESTATUS_CONCILIAR.map(s=><option key={s}>{s}</option>)}
+                  {ESTATUS_CONCILIAR.map(s => <option key={s}>{s}</option>)}
                 </select>
                 {estatus === 'Con Diferencia' && (
                   <p className="text-[10px] text-amber-600 mt-1 font-medium">
@@ -2589,21 +2590,21 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               <div>
                 <label className={lc}>Correo Responsable</label>
                 <div className="flex gap-1">
-                  <input value={correoResponsable} onChange={e=>setCorreoResponsable(e.target.value)} className={ic}/>
-                  <span className="text-blue-500 px-1 flex items-center"><Mail size={16}/></span>
+                  <input value={correoResponsable} onChange={e => setCorreoResponsable(e.target.value)} className={ic} />
+                  <span className="text-blue-500 px-1 flex items-center"><Mail size={16} /></span>
                 </div>
               </div>
               <div>
                 <label className={lc}>Teléfono Responsable</label>
-                <input value={telefonoResponsable} onChange={e=>setTelefonoResponsable(e.target.value)} className={ic}/>
+                <input value={telefonoResponsable} onChange={e => setTelefonoResponsable(e.target.value)} className={ic} />
               </div>
             </div>
 
             <div>
               <label className={lc}>Observaciones</label>
-              <textarea value={observaciones} onChange={e=>setObservaciones(e.target.value)} rows={2}
+              <textarea value={observaciones} onChange={e => setObservaciones(e.target.value)} rows={2}
                 placeholder="Observaciones de la conciliación"
-                className="w-full border border-slate-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"/>
+                className="w-full border border-slate-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none" />
             </div>
 
             {/* RESUMEN */}
@@ -2733,25 +2734,25 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
           <div className="flex justify-between items-center px-6 pb-5">
             <div className="flex gap-2">
-              <button onClick={()=>setShowComp(true)} className="px-4 py-2 border border-red-500 text-red-600 hover:bg-red-50 rounded font-semibold text-sm">Ver Comprobante</button>
-              <button onClick={()=>setShowEdo(true)} className="px-4 py-2 border border-red-500 text-red-600 hover:bg-red-50 rounded font-semibold text-sm">Ver Estado de Cuenta</button>
+              <button onClick={() => setShowComp(true)} className="px-4 py-2 border border-red-500 text-red-600 hover:bg-red-50 rounded font-semibold text-sm">Ver Comprobante</button>
+              <button onClick={() => setShowEdo(true)} className="px-4 py-2 border border-red-500 text-red-600 hover:bg-red-50 rounded font-semibold text-sm">Ver Estado de Cuenta</button>
             </div>
             <div className="flex gap-2">
-              <button onClick={onClose} className="px-4 py-2 border border-slate-400 text-slate-600 hover:bg-slate-50 rounded font-semibold text-sm flex items-center gap-1"><X size={14}/> Cerrar</button>
-              <button 
-                onClick={handleConciliar} 
-                disabled={isProcessing || (estatus === 'Aprobado' && esMontoInsuficiente)} 
+              <button onClick={onClose} className="px-4 py-2 border border-slate-400 text-slate-600 hover:bg-slate-50 rounded font-semibold text-sm flex items-center gap-1"><X size={14} /> Cerrar</button>
+              <button
+                onClick={handleConciliar}
+                disabled={isProcessing || (estatus === 'Aprobado' && esMontoInsuficiente)}
                 className="px-5 py-2 bg-green-600 text-white hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed rounded font-bold text-sm flex items-center gap-2"
                 title={estatus === 'Aprobado' && esMontoInsuficiente ? 'No puede conciliar porque el monto es insuficiente' : ''}
               >
-                {isProcessing ? <RefreshCw size={14} className="animate-spin"/> : <CheckCheck size={14}/>} {pago.estado === 'Aprobado' ? 'Guardar Cambios / Referencia' : 'Conciliar'}
+                {isProcessing ? <RefreshCw size={14} className="animate-spin" /> : <CheckCheck size={14} />} {pago.estado === 'Aprobado' ? 'Guardar Cambios / Referencia' : 'Conciliar'}
               </button>
             </div>
           </div>
         </div>
       </div>
-      {showComp && <ModalComprobante pago={pago} onClose={()=>setShowComp(false)}/>}
-      {showEdo && <ModalEstadoCuenta pago={pago} onClose={()=>setShowEdo(false)}/>}
+      {showComp && <ModalComprobante pago={pago} onClose={() => setShowComp(false)} />}
+      {showEdo && <ModalEstadoCuenta pago={pago} onClose={() => setShowEdo(false)} />}
     </>
   );
 }
@@ -2800,7 +2801,7 @@ export default function ConciliacionPage() {
   const [montoInput, setMontoInput] = useState('');
   const reqIdRef = useRef(0);
   const [pagoSel, setPagoSel] = useState<Pago | null>(null);
-  const [mode, setMode] = useState<'conciliar'|'comprobante'|'edoCuenta'|null>(null);
+  const [mode, setMode] = useState<'conciliar' | 'comprobante' | 'edoCuenta' | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -2836,7 +2837,7 @@ export default function ConciliacionPage() {
             if (dbInms && dbInms.length > 0) {
               extraMatchingIds = dbInms.map((i: any) => i.identidad).filter(Boolean);
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       }
 
@@ -2844,7 +2845,7 @@ export default function ConciliacionPage() {
         let q = supabase.from('pagos_reportados').select('*').neq('tipo', 'Retencion de IVA').order('created_at', { ascending: false }).limit(500);
         // Si hay búsqueda por término o se busca 'Por Verificar', no limitar por fecha
         if (!tieneTermino && !soloVerificacion && filtros.desde) q = q.gte('created_at', filtros.desde + 'T04:00:00.000Z');
-        if (!tieneTermino && !soloVerificacion && filtros.hasta) { const d = new Date(filtros.hasta + 'T04:00:00Z'); d.setDate(d.getDate()+1); q = q.lte('created_at', d.toISOString()); }
+        if (!tieneTermino && !soloVerificacion && filtros.hasta) { const d = new Date(filtros.hasta + 'T04:00:00Z'); d.setDate(d.getDate() + 1); q = q.lte('created_at', d.toISOString()); }
         if (!tieneTermino && filtros.estatus !== 'Todos') q = q.eq('estado', filtros.estatus);
         if (filtros.formaPago !== 'Todos') {
           if (filtros.formaPago === 'Punto de Venta') {
@@ -2864,14 +2865,14 @@ export default function ConciliacionPage() {
         if (tieneTermino) {
           const term = filtros.referencia.trim();
           const rifsMatching = Array.from(condos.values())
-            .filter((c: any) => (c.nombre || '').toLowerCase().includes(term.toLowerCase()) || 
-                                (c.codigo || '').toLowerCase().includes(term.toLowerCase()) || 
-                                (c.identidad || '').toLowerCase().includes(term.toLowerCase()))
+            .filter((c: any) => (c.nombre || '').toLowerCase().includes(term.toLowerCase()) ||
+              (c.codigo || '').toLowerCase().includes(term.toLowerCase()) ||
+              (c.identidad || '').toLowerCase().includes(term.toLowerCase()))
             .map((c: any) => c.identidad)
             .filter(Boolean);
           const inmsMatching = (inmuebles || [])
-            .filter((i: any) => (i.inmueble || '').toLowerCase().includes(term.toLowerCase()) || 
-                                (i.cod_cont || '').toLowerCase().includes(term.toLowerCase()))
+            .filter((i: any) => (i.inmueble || '').toLowerCase().includes(term.toLowerCase()) ||
+              (i.cod_cont || '').toLowerCase().includes(term.toLowerCase()))
             .map((i: any) => i.identidad)
             .filter(Boolean);
           const allMatchingIds = Array.from(new Set([...rifsMatching, ...inmsMatching, ...extraMatchingIds]));
@@ -3026,7 +3027,7 @@ export default function ConciliacionPage() {
       }
       if (currentReqId !== reqIdRef.current) return;
       setPagos(result);
-    } catch(e) {
+    } catch (e) {
       if (currentReqId !== reqIdRef.current) return;
       console.error(e);
     }
@@ -3035,7 +3036,7 @@ export default function ConciliacionPage() {
 
   useEffect(() => { fetchPagos(); }, [fetchPagos]);
 
-  const abrir = (pago: Pago, m: 'conciliar'|'comprobante'|'edoCuenta') => { setPagoSel(pago); setMode(m); };
+  const abrir = (pago: Pago, m: 'conciliar' | 'comprobante' | 'edoCuenta') => { setPagoSel(pago); setMode(m); };
   const cerrar = () => { setPagoSel(null); setMode(null); };
   const onSuccess = async (updatedPago?: Partial<Pago>) => {
     const idRefresh = pagoSel?.identidad;
@@ -3045,7 +3046,7 @@ export default function ConciliacionPage() {
     }
     cerrar();
     if (idRefresh && refreshUserData) {
-      await refreshUserData(idRefresh).catch(() => {});
+      await refreshUserData(idRefresh).catch(() => { });
     }
     fetchPagos();
   };
@@ -3068,21 +3069,21 @@ export default function ConciliacionPage() {
     const docInfo = 'id pago => ' + pago.id + ' Documento Nro. => ' + (numDocReal || '---') + cajeroInfo + ' Responsable => ' + (det.responsable || '---') + ' Analista => ' + (det.analista || '---');
     const esPendiente = pago.estado === 'Por Verificar' || pago.estado === 'Pendiente';
     const esAprobado = pago.estado === 'Aprobado';
-    const m = parseFloat(String(pago.monto||'0').replace(/[^0-9.]/g,''));
+    const m = parseFloat(String(pago.monto || '0').replace(/[^0-9.]/g, ''));
     if (condo) { totalCondo += m || 0; cantCondo++; }
     const mismoGrupoQueAnterior = condo?.grupo && idx > 0 && infoCondominioPago(pagos[idx - 1], condos)?.grupo?.id === condo.grupo.id;
     const pagsBancariosReales = Array.isArray(det.pagos_agregados)
       ? det.pagos_agregados.filter((pa: any) => {
-          const m = String(pa?.metodo || pa?.tipo || pa?.descripcion || pa?.referencia || '').toLowerCase();
-          return !m.includes('saldo a favor') && !m.includes('saldo favor') && !m.includes('nota de credito') && !m.includes('desc. saldo');
-        })
+        const m = String(pa?.metodo || pa?.tipo || pa?.descripcion || pa?.referencia || '').toLowerCase();
+        return !m.includes('saldo a favor') && !m.includes('saldo favor') && !m.includes('nota de credito') && !m.includes('desc. saldo');
+      })
       : [];
     const esMultiTransfReal = Boolean(
       /transfer/i.test(String(pago.tipo || '')) &&
       ((pago.grupo_pago || (!det.vinculado_a_referencia && (det.pago_principal_id || det.es_pago_adicional))) || pagsBancariosReales.length > 1)
     );
     filas.push(
-      <tr key={'doc'+idx} className={`${condo ? 'bg-emerald-50' : 'bg-slate-100'} border-t ${mismoGrupoQueAnterior ? 'border-dashed border-sky-300' : 'border-slate-200'}`}>
+      <tr key={'doc' + idx} className={`${condo ? 'bg-emerald-50' : 'bg-slate-100'} border-t ${mismoGrupoQueAnterior ? 'border-dashed border-sky-300' : 'border-slate-200'}`}>
         <td colSpan={10} className="px-3 py-1 text-xs text-slate-600 font-mono truncate">
           {condo && (
             <span className="inline-flex items-center gap-1.5 mr-2 font-sans align-middle flex-wrap">
@@ -3144,21 +3145,21 @@ export default function ConciliacionPage() {
               className="inline-flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 font-sans text-[10px] font-bold align-middle transition-colors cursor-pointer"
               title="Ver Factura Digital Electrónica (SENIAT)"
             >
-              <FileText size={11} className="text-emerald-700"/>
+              <FileText size={11} className="text-emerald-700" />
               <span>Factura {det.factura_digital.numero_control || det.factura_digital.numero_documento || ''}</span>
             </a>
           )}
           {docInfo}
         </td>
       </tr>,
-      <tr key={'d'+idx} className="hover:bg-blue-50/30 transition-colors border-b border-slate-100">
+      <tr key={'d' + idx} className="hover:bg-blue-50/30 transition-colors border-b border-slate-100">
         <td className="px-3 py-2 text-xs font-mono text-slate-700">
           {(() => {
             const esCondo = Boolean(condo || det.modulo === 'condominios' || det.es_condominio || det.condominio);
             const condoNom = det.condominio?.nombre || condo?.nombre;
             const condoCod = det.condominio?.codigo || condo?.codigo;
             const condoRif = det.condominio?.identidad || (condo as any)?.identidad;
-            const unidadCod = det.condominio?.lineas?.[0]?.inmueble 
+            const unidadCod = det.condominio?.lineas?.[0]?.inmueble
               || det.deuda_previa?.[0]?.inmueble
               || (det.inmueble && det.inmueble !== condoCod ? det.inmueble : null)
               || (det.cod_inmueble && det.cod_inmueble !== condoCod ? det.cod_inmueble : null)
@@ -3207,7 +3208,7 @@ export default function ConciliacionPage() {
           {(() => {
             const esCondo = Boolean(condo || det.modulo === 'condominios' || det.es_condominio || det.condominio);
             const condoCod = det.condominio?.codigo || condo?.codigo;
-            const unidadCod = det.condominio?.lineas?.[0]?.inmueble 
+            const unidadCod = det.condominio?.lineas?.[0]?.inmueble
               || (det.inmueble && det.inmueble !== condoCod ? det.inmueble : null)
               || (det.cod_inmueble && det.cod_inmueble !== condoCod ? det.cod_inmueble : null)
               || (det.codigo_inmueble && det.codigo_inmueble !== condoCod ? det.codigo_inmueble : null)
@@ -3332,7 +3333,7 @@ export default function ConciliacionPage() {
         </td>
         <td className="px-3 py-2 text-xs text-slate-600">{pago.banco || det.banco || '---'}</td>
         <td className="px-3 py-2 text-xs text-slate-600">{pago.banco_destino || det.banco_destino || det.banco_receptor || '---'}</td>
-        <td className={'px-3 py-2 text-xs '+estatusCls(pago.estado||'')}>{pago.estado || '---'}</td>
+        <td className={'px-3 py-2 text-xs ' + estatusCls(pago.estado || '')}>{pago.estado || '---'}</td>
         <td className="px-3 py-2 text-sm font-bold text-right text-slate-800">
           {(() => {
             const compArchivos = extraerArchivosComprobante(pago);
@@ -3348,7 +3349,7 @@ export default function ConciliacionPage() {
                     title={`Ver Factura Digital ${det.factura_digital.numero_control || det.factura_digital.numero_documento || ''}`}
                     className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded text-xs font-bold transition-colors cursor-pointer"
                   >
-                    <FileText size={13}/>
+                    <FileText size={13} />
                     <span>Factura</span>
                   </a>
                 )}
@@ -3359,18 +3360,18 @@ export default function ConciliacionPage() {
                     title={`Ver comprobante (${compArchivos.length} archivo${compArchivos.length > 1 ? 's' : ''})`}
                     className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-300 px-2 py-0.5 rounded text-xs font-bold transition-colors cursor-pointer"
                   >
-                    <Eye size={13}/>
+                    <Eye size={13} />
                     <span>Ver</span>
                   </button>
                 )}
                 {esPendiente && (
                   <button onClick={() => abrir(pago, 'conciliar')} title="Conciliar pago" className="text-slate-500 hover:text-blue-700 transition-colors cursor-pointer">
-                    <Landmark size={18}/>
+                    <Landmark size={18} />
                   </button>
                 )}
                 {esAprobado && (
                   <button onClick={() => abrir(pago, 'conciliar')} title="Editar" className="text-green-600 hover:text-green-800 transition-colors cursor-pointer">
-                    <Pencil size={16}/>
+                    <Pencil size={16} />
                   </button>
                 )}
               </div>
@@ -3384,35 +3385,31 @@ export default function ConciliacionPage() {
   return (
     <div className="space-y-4 max-w-[1600px] mx-auto p-4">
       <div className="flex items-center gap-3 border-b border-slate-200 pb-3">
-        <CheckCheck className="w-7 h-7 text-slate-700"/>
+        <CheckCheck className="w-7 h-7 text-slate-700" />
         <h1 className="text-2xl font-bold text-slate-800 uppercase tracking-wide">Conciliacion</h1>
       </div>
 
       {/* TABS */}
       <div className="flex flex-wrap gap-1 border-b border-slate-200 mb-4">
         <button onClick={() => setActiveTab('pagos')}
-          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${
-            activeTab === 'pagos' ? 'border-cyan-500 text-cyan-700' : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}>
-          <span className="flex items-center gap-2"><Landmark size={15}/> Pagos Reportados</span>
+          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${activeTab === 'pagos' ? 'border-cyan-500 text-cyan-700' : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}>
+          <span className="flex items-center gap-2"><Landmark size={15} /> Pagos Reportados</span>
         </button>
         <button onClick={() => setActiveTab('puntos_venta')}
-          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${
-            activeTab === 'puntos_venta' ? 'border-blue-600 text-blue-700 bg-blue-50/40' : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}>
-          <span className="flex items-center gap-2"><CreditCard size={15}/> Cierre de Puntos de Venta</span>
+          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${activeTab === 'puntos_venta' ? 'border-blue-600 text-blue-700 bg-blue-50/40' : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}>
+          <span className="flex items-center gap-2"><CreditCard size={15} /> Cierre de Puntos de Venta</span>
         </button>
         <button onClick={() => setActiveTab('consolidado_diario')}
-          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${
-            activeTab === 'consolidado_diario' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/40' : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}>
-          <span className="flex items-center gap-2"><BarChart3 size={15}/> Consolidado Diario (Monto Diario Recaudado)</span>
+          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${activeTab === 'consolidado_diario' ? 'border-emerald-600 text-emerald-700 bg-emerald-50/40' : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}>
+          <span className="flex items-center gap-2"><BarChart3 size={15} /> Consolidado Diario (Monto Diario Recaudado)</span>
         </button>
         <button onClick={() => setActiveTab('retenciones')}
-          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${
-            activeTab === 'retenciones' ? 'border-purple-500 text-purple-700' : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}>
-          <span className="flex items-center gap-2"><Receipt size={15}/> Retenciones IVA</span>
+          className={`px-5 py-2.5 text-sm font-bold transition-all border-b-2 -mb-px cursor-pointer ${activeTab === 'retenciones' ? 'border-purple-500 text-purple-700' : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}>
+          <span className="flex items-center gap-2"><Receipt size={15} /> Retenciones IVA</span>
         </button>
       </div>
 
@@ -3423,22 +3420,22 @@ export default function ConciliacionPage() {
         <div className="space-y-4">
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
             <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200 bg-slate-50 rounded-t-xl">
-              <span className="font-bold text-slate-700 text-sm uppercase tracking-wide flex items-center gap-2"><Filter size={15}/> Seleccione los Filtros</span>
+              <span className="font-bold text-slate-700 text-sm uppercase tracking-wide flex items-center gap-2"><Filter size={15} /> Seleccione los Filtros</span>
               <button onClick={() => { setFiltros(f => ({ ...f, referencia: busquedaInput, monto: montoInput })); fetchPagos(); }} disabled={loading} className="flex items-center gap-2 bg-cyan-500 hover:bg-cyan-600 text-white px-4 py-2 rounded-lg font-semibold text-sm transition-colors disabled:opacity-50">
-                <Filter size={14}/> {loading ? 'Cargando...' : 'Aplicar Filtros'}
+                <Filter size={14} /> {loading ? 'Cargando...' : 'Aplicar Filtros'}
               </button>
             </div>
             <div className="p-4 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 items-end">
               <div className="lg:col-span-2">
                 <label className="block text-xs font-semibold text-slate-500 mb-1">Rango de Fechas</label>
                 <div className="flex gap-1">
-                  <input type="date" value={filtros.desde} onChange={e=>setFiltros(f=>({...f,desde:e.target.value}))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400"/>
-                  <input type="date" value={filtros.hasta} onChange={e=>setFiltros(f=>({...f,hasta:e.target.value}))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400"/>
+                  <input type="date" value={filtros.desde} onChange={e => setFiltros(f => ({ ...f, desde: e.target.value }))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400" />
+                  <input type="date" value={filtros.hasta} onChange={e => setFiltros(f => ({ ...f, hasta: e.target.value }))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400" />
                 </div>
               </div>
-              <div><label className="block text-xs font-semibold text-slate-500 mb-1">Estatus</label><select value={filtros.estatus} onChange={e=>setFiltros(f=>({...f,estatus:e.target.value}))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400">{ESTATUS_LIST.map(s=><option key={s}>{s}</option>)}</select></div>
-              <div><label className="block text-xs font-semibold text-slate-500 mb-1">Banco Destino</label><select value={filtros.bancoDestino} onChange={e=>setFiltros(f=>({...f,bancoDestino:e.target.value}))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400">{BANCOS_DESTINO.map(b=><option key={b}>{b}</option>)}</select></div>
-              <div><label className="block text-xs font-semibold text-slate-500 mb-1">Forma de pago</label><select value={filtros.formaPago} onChange={e=>setFiltros(f=>({...f,formaPago:e.target.value}))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400">{FORMAS_PAGO.map(fp=><option key={fp}>{fp}</option>)}</select></div>
+              <div><label className="block text-xs font-semibold text-slate-500 mb-1">Estatus</label><select value={filtros.estatus} onChange={e => setFiltros(f => ({ ...f, estatus: e.target.value }))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400">{ESTATUS_LIST.map(s => <option key={s}>{s}</option>)}</select></div>
+              <div><label className="block text-xs font-semibold text-slate-500 mb-1">Banco Destino</label><select value={filtros.bancoDestino} onChange={e => setFiltros(f => ({ ...f, bancoDestino: e.target.value }))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400">{BANCOS_DESTINO.map(b => <option key={b}>{b}</option>)}</select></div>
+              <div><label className="block text-xs font-semibold text-slate-500 mb-1">Forma de pago</label><select value={filtros.formaPago} onChange={e => setFiltros(f => ({ ...f, formaPago: e.target.value }))} className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cyan-400">{FORMAS_PAGO.map(fp => <option key={fp}>{fp}</option>)}</select></div>
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-1">Código / Ref / RIF / Nombre</label>
                 <div className="relative">
@@ -3493,20 +3490,20 @@ export default function ConciliacionPage() {
                   )}
                 </div>
               </div>
-              <div><label className="block text-xs font-semibold text-emerald-700 mb-1">Módulo</label><select id="filtro-modulo-conciliacion" value={filtros.modulo} onChange={e=>setFiltros(f=>({...f,modulo:e.target.value as FiltroModulo}))} className="w-full border border-emerald-300 bg-emerald-50/40 rounded px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-emerald-400">{FILTROS_MODULO.map(x=><option key={x}>{x}</option>)}</select></div>
+              <div><label className="block text-xs font-semibold text-emerald-700 mb-1">Módulo</label><select id="filtro-modulo-conciliacion" value={filtros.modulo} onChange={e => setFiltros(f => ({ ...f, modulo: e.target.value as FiltroModulo }))} className="w-full border border-emerald-300 bg-emerald-50/40 rounded px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-emerald-400">{FILTROS_MODULO.map(x => <option key={x}>{x}</option>)}</select></div>
             </div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             {loading ? (
-              <div className="flex items-center justify-center py-16 text-slate-400"><RefreshCw size={24} className="animate-spin mr-3"/> Cargando pagos...</div>
+              <div className="flex items-center justify-center py-16 text-slate-400"><RefreshCw size={24} className="animate-spin mr-3" /> Cargando pagos...</div>
             ) : pagos.length === 0 ? (
-              <div className="text-center py-16 text-slate-400"><Building2 size={40} className="mx-auto mb-3 opacity-30"/><p>No se encontraron pagos. Aplique filtros y haga clic en &quot;Aplicar Filtros&quot;.</p></div>
+              <div className="text-center py-16 text-slate-400"><Building2 size={40} className="mx-auto mb-3 opacity-30" /><p>No se encontraron pagos. Aplique filtros y haga clic en &quot;Aplicar Filtros&quot;.</p></div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left">
                   <thead className="bg-slate-100 border-b border-slate-300">
                     <tr>
-                      {['Contribuyente','Inmueble','Referencia','Reportado','Transaccion','Tipo','Banco Orig','Banco Dest','Estatus'].map(h => (
+                      {['Contribuyente', 'Inmueble', 'Referencia', 'Reportado', 'Transaccion', 'Tipo', 'Banco Orig', 'Banco Dest', 'Estatus'].map(h => (
                         <th key={h} className="px-3 py-2 text-[11px] font-bold text-slate-600 uppercase tracking-wide">{h}</th>
                       ))}
                       <th className="px-3 py-2 text-[11px] font-bold text-slate-600 uppercase tracking-wide text-right">Monto</th>
@@ -3523,9 +3520,9 @@ export default function ConciliacionPage() {
               </div>
             )}
           </div>
-          {pagoSel && mode === 'conciliar' && <ModalConciliacion pago={pagoSel} onClose={cerrar} onSuccess={onSuccess}/>}
-          {pagoSel && mode === 'comprobante' && <ModalComprobante pago={pagoSel} onClose={cerrar}/>}
-          {pagoSel && mode === 'edoCuenta' && <ModalEstadoCuenta pago={pagoSel} onClose={cerrar}/>}
+          {pagoSel && mode === 'conciliar' && <ModalConciliacion pago={pagoSel} onClose={cerrar} onSuccess={onSuccess} />}
+          {pagoSel && mode === 'comprobante' && <ModalComprobante pago={pagoSel} onClose={cerrar} />}
+          {pagoSel && mode === 'edoCuenta' && <ModalEstadoCuenta pago={pagoSel} onClose={cerrar} />}
         </div>
       )}
     </div>

@@ -3624,6 +3624,29 @@ export default function CajaPage() {
             }).join(' | ')
           : undefined;
 
+        const calcularPeriodosPagadosDeRecibos = (refsList: string[]): string | undefined => {
+          const MESES_CAP = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+          const yms = new Set<string>();
+          for (const ref of refsList) {
+            if (/^MULTA-/i.test(ref)) continue;
+            const fObj = recibos.find((r: any) => r.referencia === ref);
+            if (fObj?.emision) {
+              const p = String(fObj.emision).slice(0, 7);
+              if (/^\d{4}-\d{2}$/.test(p)) yms.add(p);
+            }
+          }
+          const sorted = Array.from(yms).sort();
+          if (sorted.length === 0) return undefined;
+          const fmt = (ym: string) => {
+            const [y, m] = ym.split('-');
+            return `${MESES_CAP[(parseInt(m, 10) || 1) - 1] || m} ${y}`;
+          };
+          if (sorted.length === 1) return fmt(sorted[0]);
+          if (sorted.length === 2) return `${fmt(sorted[0])} y ${fmt(sorted[1])}`;
+          return `${fmt(sorted[0])} a ${fmt(sorted[sorted.length - 1])} (${sorted.length} meses)`;
+        };
+        const periodosRecibosStr = calcularPeriodosPagadosDeRecibos(digitalRecibos);
+
         const fullDetalles: any = {
           contribuyente: contribuyenteFinalPago,
           contribuyente_nombre: contribuyenteFinalPago,
@@ -3636,7 +3659,8 @@ export default function CajaPage() {
           recibos: digitalRecibos,
           montos: digitalMontos,
           cuotas: cuotasEnriquecidas,
-          ...(periodosConvenioStr ? { periodos_pagados: periodosConvenioStr } : {}),
+          ...((periodosConvenioStr || periodosRecibosStr) ? { periodos_pagados: periodosConvenioStr || periodosRecibosStr } : {}),
+          deuda_previa_at: new Date().toISOString(),
           ...(conceptoConvenioStr ? { concepto: conceptoConvenioStr } : {}),
           servicios: selectedServicios,
           tala_poda: selectedTalaPoda,
@@ -4536,6 +4560,28 @@ export default function CajaPage() {
             }).join(' | ')
           : undefined;
 
+        const periodosRecibosStrT = (() => {
+          const MESES_CAP = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+          const yms = new Set<string>();
+          for (const ref of selectedRecibos) {
+            if (/^MULTA-/i.test(ref)) continue;
+            const fObj = recibos.find((r: any) => r.referencia === ref);
+            if (fObj?.emision) {
+              const p = String(fObj.emision).slice(0, 7);
+              if (/^\d{4}-\d{2}$/.test(p)) yms.add(p);
+            }
+          }
+          const sorted = Array.from(yms).sort();
+          if (sorted.length === 0) return undefined;
+          const fmt = (ym: string) => {
+            const [y, m] = ym.split('-');
+            return `${MESES_CAP[(parseInt(m, 10) || 1) - 1] || m} ${y}`;
+          };
+          if (sorted.length === 1) return fmt(sorted[0]);
+          if (sorted.length === 2) return `${fmt(sorted[0])} y ${fmt(sorted[1])}`;
+          return `${fmt(sorted[0])} a ${fmt(sorted[sorted.length - 1])} (${sorted.length} meses)`;
+        })();
+
         const detallesTransferenciaObj: any = {
           contribuyente: contribuyenteFinalT,
           contribuyente_nombre: contribuyenteFinalT,
@@ -4543,7 +4589,8 @@ export default function CajaPage() {
           cod_inmueble: codInmuebleT,
           recibos: selectedRecibos, 
           cuotas: cuotasEnriquecidasT,
-          ...(periodosConvenioStrT ? { periodos_pagados: periodosConvenioStrT } : {}),
+          ...((periodosConvenioStrT || periodosRecibosStrT) ? { periodos_pagados: periodosConvenioStrT || periodosRecibosStrT } : {}),
+          deuda_previa_at: new Date().toISOString(),
           ...(conceptoConvenioStrT ? { concepto: conceptoConvenioStrT } : {}),
           servicios: selectedServicios,
           tala_poda: selectedTalaPoda,
