@@ -2360,6 +2360,31 @@ function ContribuyentesPageContent() {
             allFoundInmuebles = siblings;
           }
         }
+
+        // También traer actividades hijas vinculadas por padre_id a cualquier inmueble/matriz encontrado
+        // (incluso si las hijas tienen un RIF distinto al titular del N/A, ej. propietario natural + empresa inquilina)
+        const foundCodesForChildren = Array.from(new Set(
+          (allFoundInmuebles || []).map((i: any) => String(i.inmueble || '').trim()).filter(Boolean)
+        ));
+        if (foundCodesForChildren.length > 0 && foundCodesForChildren.length <= 100) {
+          const { data: extraChildren } = await supabase
+            .from('inmuebles')
+            .select('*')
+            .in('padre_id', foundCodesForChildren)
+            .not('estado', 'ilike', 'eliminado%')
+            .not('estado', 'ilike', 'inactivo%')
+            .not('estado', 'ilike', 'desactivado%')
+            .not('estado', 'ilike', 'baja%');
+          if (extraChildren && extraChildren.length > 0) {
+            const seenIds = new Set(allFoundInmuebles.map((i: any) => i.id));
+            extraChildren.forEach((c: any) => {
+              if (!seenIds.has(c.id)) {
+                allFoundInmuebles.push(c);
+                seenIds.add(c.id);
+              }
+            });
+          }
+        }
       }
       
       allFoundInmuebles = sanitizeNAParentLinks(allFoundInmuebles || []);
