@@ -429,7 +429,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
 
   const getFilteredPagos = () => {
     const hasSearch = !!searchTerm.trim();
-    return pagos.filter(p => {
+    const filtrados = pagos.filter(p => {
       // Excluir pagos anulados, rechazados o aún pendientes por conciliar ("Por Verificar" / "Pendiente")
       if (
         p.estado === 'Anulado' ||
@@ -524,6 +524,69 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
 
       return true;
     });
+
+    // Agrupar en UNA sola fila de Cuadre de Caja los pagos que provienen de un mismo comprobante físico/voucher
+    // dividido automáticamente por código de inmueble (detalles.grupo_pago = { id, parte, partes, monto_total }).
+    // Así Conciliación y Facturación conservan sus filas por inmueble, pero Cuadre de Caja muestra 1 solo voucher con el monto total.
+    const groupedOut: any[] = [];
+    const splitGroups = new Map<string, { idx: number; items: any[] }>();
+    for (const p of filtrados) {
+      const det = parseDet(p);
+      const gp = det?.grupo_pago;
+      const gpId = gp && typeof gp === 'object' && gp.id ? String(gp.id).trim() : '';
+      const gpPartes = gp && typeof gp === 'object' ? Number(gp.partes || 0) : 0;
+      if (gpId && gpPartes > 1) {
+        const key = `${gpId}|${String(p.tipo || '').toUpperCase().trim()}`;
+        const existing = splitGroups.get(key);
+        if (existing) {
+          existing.items.push(p);
+        } else {
+          const pos = groupedOut.length;
+          groupedOut.push(p);
+          splitGroups.set(key, { idx: pos, items: [p] });
+        }
+      } else {
+        groupedOut.push(p);
+      }
+    }
+
+    splitGroups.forEach(({ idx, items }) => {
+      if (items.length <= 1) return;
+      // Ordenar para tomar la parte 1 (la referencia base sin sufijo -2/-3) como fila principal
+      const sorted = [...items].sort((a, b) => {
+        const pa = Number(parseDet(a)?.grupo_pago?.parte || 99);
+        const pb = Number(parseDet(b)?.grupo_pago?.parte || 99);
+        return pa - pb;
+      });
+      const base = sorted[0];
+      const baseDet = parseDet(base);
+      const sumMonto = Math.round(sorted.reduce((s, x) => s + (parseFloat(x.monto) || 0), 0) * 100) / 100;
+      const sumTransf = Math.round(sorted.reduce((s, x) => s + obtenerMontoTransfCuadre(x), 0) * 100) / 100;
+      const refBase = String(base.referencia || '').replace(/-\d+$/, '').trim() || base.referencia;
+      const recibosCombinados = Array.from(new Set(
+        sorted.flatMap((x) => {
+          const d = parseDet(x);
+          return Array.isArray(d?.recibos) ? d.recibos : [];
+        })
+      ));
+      const newDet = {
+        ...baseDet,
+        referencia: refBase,
+        recibos: recibosCombinados.length > 0 ? recibosCombinados : baseDet.recibos,
+        ...(isTransfPago(base) ? { monto_conciliado: sumTransf } : {}),
+        _es_comprobante_agrupado: true,
+        _partes_agrupadas: sorted.length,
+        _partes_ids: sorted.map((x) => x.id),
+      };
+      groupedOut[idx] = {
+        ...base,
+        referencia: refBase,
+        monto: sumMonto,
+        detalles: newDet,
+      };
+    });
+
+    return groupedOut;
   };
 
   const pagosFiltrados = useMemo(() => {
