@@ -82,7 +82,8 @@ function fechaCaracas(iso: string): string {
   return new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);
 }
 
-export async function cargarDatosRecibo(pagoId: string): Promise<DatosRecibo> {
+export async function cargarDatosRecibo(pagoId: string, _visited: Set<string> = new Set()): Promise<DatosRecibo> {
+  _visited.add(pagoId);
   const { data: pago, error } = await supabase.from('pagos_reportados').select('*').eq('id', pagoId).maybeSingle();
   if (error) throw error;
   if (!pago) throw new Error('Pago no encontrado');
@@ -90,10 +91,16 @@ export async function cargarDatosRecibo(pagoId: string): Promise<DatosRecibo> {
     throw new Error(`El pago no está conciliado (estado actual: "${pago.estado || 'Pendiente'}"). No se puede emitir ni enviar recibo hasta que sea aprobado en Conciliación Bancaria.`);
   }
   const det = parseDetalles(pago.detalles);
-  if (det.abono_completado && det.completado_con_pago_id && det.completado_con_pago_id !== pagoId) {
+  if (
+    det.es_abono &&
+    det.abono_completado &&
+    det.completado_con_pago_id &&
+    det.completado_con_pago_id !== pagoId &&
+    !_visited.has(String(det.completado_con_pago_id))
+  ) {
     const { data: pagoComp } = await supabase.from('pagos_reportados').select('id, estado').eq('id', det.completado_con_pago_id).maybeSingle();
     if (pagoComp && pagoComp.estado === 'Aprobado') {
-      return cargarDatosRecibo(pagoComp.id);
+      return cargarDatosRecibo(pagoComp.id, _visited);
     }
   }
   const recibos: string[] = det.recibos || [];
