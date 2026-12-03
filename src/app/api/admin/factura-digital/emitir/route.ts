@@ -2636,7 +2636,20 @@ export async function POST(request: Request) {
 
     // Si existe excedente real (p. ej. tras aplicar Retención 75% IVA o al re-emitir una factura que había sido anulada)
     // y no existe aún la Nota de Crédito activa en `documentos`, acreditarla y registrarla automáticamente.
+    // IMPORTANTE: Si el pago fue cancelado únicamente con Saldo a Favor / Nota de Crédito, NUNCA debe generar
+    // una nueva Nota de Crédito automática por excedente (evita devolver el saldo que se acaba de consumir).
     try {
+      const refCleanNC = String(refPago || pagoRow?.referencia || '').replace(/\s*\(\+.*$/, '').trim();
+      const tipoPagoNC = String(pagoRow?.tipo || detPago?.tipo || detPago?.metodo || '').trim();
+      const pagosAgRealesNC = Array.isArray(nuevosDetalles.pagos_agregados)
+        ? nuevosDetalles.pagos_agregados.filter((pa: any) => pa && !/saldo\s*a\s*favor|nota\s*de\s*cr[eé]dito/i.test(String(pa.metodo || pa.tipo || pa.descripcion || '')))
+        : [];
+      const esPagoSoloSaldoFavor =
+        (
+          /saldo\s*a\s*favor|nota\s*de\s*cr[eé]dito/i.test(tipoPagoNC) ||
+          /^(NC|SF)-/i.test(refCleanNC)
+        ) && pagosAgRealesNC.length === 0;
+
       const porcRetFinal = resolverPorcRetencion(nuevosDetalles, totalIVA);
       const retCalcFinal = conRetencion ? r2(totalIVA * (porcRetFinal / 100)) : 0;
       const retGuardadaFinal = parseFloat(String(nuevosDetalles.monto_retencion_iva || detPago?.monto_retencion_iva || detPago?.retencion_iva || 0)) || 0;
@@ -2644,18 +2657,28 @@ export async function POST(request: Request) {
         ? (retGuardadaFinal > 0 ? retGuardadaFinal : retCalcFinal)
         : 0;
       const netoExigidoFactura = Math.max(0, r2(totalAPagar - retEfectiva - saldoFavorUsado));
+      // Si el pago es exclusivamente con Saldo a Favor (o totalEfectivoPagado solo duplica saldoFavorUsado), el efectivo real aportado es 0
+      const efectivoRealAportado = esPagoSoloSaldoFavor
+        ? 0
+        : (saldoFavorUsado > 0 && Math.abs(totalEfectivoPagado - saldoFavorUsado) <= 5.00 && pagosAgRealesNC.length === 0
+            ? 0
+            : totalEfectivoPagado);
       const pagoCubreExactoConRetGuardada =
         conRetencion &&
         retGuardadaFinal > 0 &&
-        Math.abs((totalEfectivoPagado + retGuardadaFinal + saldoFavorUsado) - totalAPagar) <= 5.00;
-      const excedentePorFactura = (!pagoCubreExactoConRetGuardada && totalEfectivoPagado > netoExigidoFactura + 5.00)
-        ? r2(totalEfectivoPagado - netoExigidoFactura)
+        Math.abs((efectivoRealAportado + retGuardadaFinal + saldoFavorUsado) - totalAPagar) <= 5.00;
+      const excedentePorFactura = (!esPagoSoloSaldoFavor && !pagoCubreExactoConRetGuardada && efectivoRealAportado > netoExigidoFactura + 5.00)
+        ? r2(efectivoRealAportado - netoExigidoFactura)
         : 0;
-      const saldoFavorEfectivo = pagoCubreExactoConRetGuardada
+      const saldoFavorEfectivo = (esPagoSoloSaldoFavor || pagoCubreExactoConRetGuardada)
         ? 0
         : Math.max(saldoFavorGenerado >= 5.00 ? saldoFavorGenerado : 0, excedentePorFactura);
 
-      if (saldoFavorEfectivo < 5.00 && saldoFavorGenerado > 0 && saldoFavorGenerado < 5.00) {
+      if (esPagoSoloSaldoFavor) {
+        nuevosDetalles.saldo_favor = 0;
+        nuevosDetalles.saldo_favor_generado = 0;
+        nuevosDetalles.saldo_favor_acreditado = false;
+      } else if (saldoFavorEfectivo < 5.00 && saldoFavorGenerado > 0 && saldoFavorGenerado < 5.00) {
         nuevosDetalles.saldo_favor = 0;
         nuevosDetalles.saldo_favor_generado = 0;
       }
