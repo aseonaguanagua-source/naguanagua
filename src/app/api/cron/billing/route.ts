@@ -105,7 +105,7 @@ export async function GET(request: Request) {
         .from('inmuebles')
         .select('id, inmueble, padre_id, mmv_mes, meses_deuda, deuda_mmv, multa_bs, actividad_principal, tipo, clasificacion, estado, es_condominio, condominio_padre_id, notas')
         .gt('mmv_mes', 0)
-        .eq('estado', 'Activo')
+        .in('estado', ['Activo', 'Por Verificar'])
         .order('id', { ascending: true })
         .limit(STEP);
       if (lastId !== null) q = q.gt('id', lastId);
