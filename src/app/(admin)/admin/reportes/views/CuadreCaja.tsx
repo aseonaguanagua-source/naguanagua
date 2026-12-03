@@ -462,13 +462,14 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
       const canonizarCajeroFiltro = (val: string): string => {
         const s = String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
         if (!s) return '';
+        // Evaluar H-marianny ANTES que A-arianny porque "marianny" contiene la subcadena "arianny"
+        if (s.startsWith('h-') || s.includes('marianny')) return 'h-marianny';
         if (s.startsWith('a-') || s.includes('arianny')) return 'a-arianny';
         if (s.startsWith('b-') || s.includes('maira')) return 'b-maira';
         if (s.startsWith('c-') || s.includes('daniela')) return 'c-daniela';
         if (s.startsWith('d-') || s.includes('otto')) return 'd-otto';
         if (s.startsWith('e-') || s.includes('luis')) return 'e-luis';
         if (s.startsWith('f-') || s.includes('omar')) return 'f-omar';
-        if (s.startsWith('h-') || s.includes('marianny')) return 'h-marianny';
         if (s.startsWith('j-') || s.includes('nany')) return 'j-nany';
         if (s.startsWith('k-') || s.includes('johana')) return 'k-johana';
         if (s.startsWith('m-') || s.includes('valentina')) return 'm-valentina';
@@ -486,24 +487,26 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
         const pCajLower = pCajero.toLowerCase();
         const myCanon = canonizarCajeroFiltro(myName);
         const pCanon = canonizarCajeroFiltro(pCajLower);
-        const matches = (myCanon && pCanon && myCanon === pCanon) ||
-                        pCajLower === myName ||
-                        pCajLower.endsWith(`-${myName}`) ||
-                        pCajLower.includes(myName) ||
-                        myName.includes(pCajLower) ||
-                        (cajero && (pCanon === canonizarCajeroFiltro(cajero) || pCajLower === cajero.toLowerCase()));
+        const matches = (myCanon && pCanon)
+          ? (myCanon === pCanon || (!!cajero && pCanon === canonizarCajeroFiltro(cajero)))
+          : (
+              pCajLower === myName ||
+              pCajLower.endsWith(`-${myName}`) ||
+              (cajero && pCajLower === cajero.toLowerCase())
+            );
         if (!matches) return false;
       } else if (cajero) {
         const cLower = cajero.toLowerCase().trim();
         const pCajLower = pCajero.toLowerCase().trim();
         const cCanon = canonizarCajeroFiltro(cLower);
         const pCanon = canonizarCajeroFiltro(pCajLower);
-        const matches = (cCanon && pCanon && cCanon === pCanon) ||
-                        pCajLower === cLower ||
-                        pCajLower.endsWith(`-${cLower}`) ||
-                        cLower.endsWith(`-${pCajLower}`) ||
-                        pCajLower.includes(cLower) ||
-                        cLower.includes(pCajLower);
+        const matches = (cCanon && pCanon)
+          ? cCanon === pCanon
+          : (
+              pCajLower === cLower ||
+              pCajLower.endsWith(`-${cLower}`) ||
+              cLower.endsWith(`-${pCajLower}`)
+            );
         if (!matches) return false;
       }
       if (forma !== 'Todas') {
