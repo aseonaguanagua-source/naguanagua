@@ -61,9 +61,8 @@ function calcRowDeudaCanonical(r: any, rate: number): number {
   const multa2 = r2(bMes * tasaMora * mesesConMora);
   const ret2 = (!esRes && r.agente_retencion === true) ? r2(iva2 * 0.75) : 0;
   const congelada = parseFloat(String(r.deuda_congelada_bs || r.DeudaCongelada || 0)) || 0;
-  const saldoFavor = parseFloat(String(r.saldo_favor_bs || 0)) || 0;
 
-  return r2(Math.max(0, base2 + iva2 + multa2 + congelada - ret2 - saldoFavor));
+  return r2(Math.max(0, base2 + iva2 + multa2 + congelada - ret2));
 }
 
 function ContribuyentesPageContent() {

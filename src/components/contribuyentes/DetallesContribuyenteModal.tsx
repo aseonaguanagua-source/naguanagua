@@ -1183,10 +1183,12 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
     const retencion75 = totalIvaRetencionable > 0 ? Math.round(totalIvaRetencionable * 0.75 * 100) / 100 : 0;
     const totalSinSaldoFavor = Math.max(0, Math.round((subtotal - retencion75) * 100) / 100);
     const descuentoSaldoFavor = Math.min(totalSinSaldoFavor, saldoFavorEfectivo);
-    const totalPagar = Math.max(0, Math.round((totalSinSaldoFavor - descuentoSaldoFavor) * 100) / 100);
+    // El monto adeudado NO debe restar automáticamente las Notas de Crédito / Saldo a Favor
+    // (el saldo a favor se muestra aparte y solo se descuenta en Caja al aplicar el pago).
+    const totalPagar = totalSinSaldoFavor;
     const totalConvenio = unifiedInmuebles.reduce((a, g) => a + (parseFloat(g.inm?.deuda_congelada_bs || '0') || 0), 0);
 
-    return { totalBase, totalIva, totalMultas, totalConvenio, subtotal, retencion75, descuentoSaldoFavor, totalPagar, mesesMax };
+    return { totalBase, totalIva, totalMultas, totalConvenio, subtotal, retencion75, descuentoSaldoFavor, totalSinSaldoFavor, totalPagar, mesesMax };
   }, [unifiedInmuebles, tasaEfectiva, saldoFavorEfectivo]);
 
   // Recibos pendientes mostrados en la pestaña Estado de Cuenta (combina facturasDb reales o recibos sintéticos RECIB-HIST- del catastro)
