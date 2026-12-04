@@ -74,6 +74,9 @@ const fechaDocRecibo = (p: any, det?: any): string => {
     const fe = fechaISO(p.fechaEmision);
     if (fe) return fe;
   }
+  if (d?.fecha_transaccion && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_transaccion).trim())) {
+    return String(d.fecha_transaccion).trim().slice(0, 10);
+  }
   return fechaISO(p?.created_at);
 };
 
@@ -131,7 +134,11 @@ export async function obtenerRecibosPagosUnificados(
                 i.estado !== 'Rechazado' &&
                 (i.procesado || i.estado === 'Aprobado')
             )
-            .sort((a: any, b: any) => String(a.created_at).localeCompare(String(b.created_at)))
+            .sort((a: any, b: any) => {
+              const fa = fechaDocRecibo(a);
+              const fb = fechaDocRecibo(b);
+              return fa !== fb ? fa.localeCompare(fb) : String(a.created_at).localeCompare(String(b.created_at));
+            })
             .map((i: any) => ({
               ...i,
               _montoOficial: r2(Number(i.monto) || 0),
