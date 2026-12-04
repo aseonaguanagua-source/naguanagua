@@ -292,6 +292,10 @@ export async function GET(request: Request) {
           const fFd = toYmdCaracas(fd.fecha_emision) || toYmdCaracas(fd.raw_response?.resultado?.fechaEmision);
           if (fFd) return fFd;
         }
+        const rcFecha = Array.isArray(det?.recibo_caja) && det.recibo_caja[0]?.fechaEmision
+          ? toYmdCaracas(det.recibo_caja[0].fechaEmision)
+          : '';
+        if (rcFecha) return rcFecha;
         return toYmdCaracas(p.created_at);
       };
 
@@ -1528,7 +1532,7 @@ export async function GET(request: Request) {
           facturaUrl: fd?.url || fd?.raw_response?.resultado?.urlConsulta || retRow?.factura_url || null,
           numeroControl: fd?.numero_control || null,
           numeroDocumento: fd?.numero_documento || null,
-          fechaEmision: (det.fecha_emision_override ? `${String(det.fecha_emision_override).slice(0, 10)}T12:00:00-04:00` : null) || fd?.fecha_emision || null,
+          fechaEmision: (det.fecha_emision_override ? `${String(det.fecha_emision_override).slice(0, 10)}T12:00:00-04:00` : null) || fd?.fecha_emision || (Array.isArray(det.recibo_caja) && det.recibo_caja[0]?.fechaEmision ? `${String(det.recibo_caja[0].fechaEmision).slice(0, 10)}T12:00:00-04:00` : null) || null,
           fechaAsignacion: (det.fecha_emision_override ? `${String(det.fecha_emision_override).slice(0, 10)}T12:00:00-04:00` : null) || fd?.fecha_emision || null,
           fechaEmisionOverride: det.fecha_emision_override || null,
           fechaAsignacionOverride: det.fecha_emision_override || null,

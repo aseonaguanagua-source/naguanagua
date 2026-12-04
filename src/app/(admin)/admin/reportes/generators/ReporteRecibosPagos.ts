@@ -61,6 +61,21 @@ const fechaISO = (d: any) => {
   const x = new Date(d);
   return isNaN(x.getTime()) ? '' : new Date(x.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
 };
+const fechaDocRecibo = (p: any, det?: any): string => {
+  const d = det || parseDet(p);
+  if (d?.fecha_emision_override && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_emision_override).trim())) {
+    return String(d.fecha_emision_override).trim().slice(0, 10);
+  }
+  const rcFecha = Array.isArray(d?.recibo_caja) && d.recibo_caja[0]?.fechaEmision
+    ? String(d.recibo_caja[0].fechaEmision).trim()
+    : '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(rcFecha)) return rcFecha.slice(0, 10);
+  if (p?.fechaEmision) {
+    const fe = fechaISO(p.fechaEmision);
+    if (fe) return fe;
+  }
+  return fechaISO(p?.created_at);
+};
 
 const BORDE: Partial<ExcelJS.Borders> = {
   top: { style: 'thin' },
@@ -230,23 +245,17 @@ export async function obtenerRecibosPagosUnificados(
   if (itemsApi) {
     recibosList = itemsApi.filter((p) => {
       const det = parseDet(p);
+      const cod = resolverCodigo(p, det);
+      const inm = (cod !== '-' ? inmMap.get(cod) : null) || inmByIdentidad.get(cleanId(p.identidad)) || null;
+      if (inm && !isResidencialInm(inm)) return false;
       const clasif = clasificarPago(det.recibos || [], inmMap, det);
-      if (clasif.documento !== 'recibo') return false;
-      const tieneSrvConRecibo =
-        ((Array.isArray(det.servicios) && det.servicios.length > 0) || (Array.isArray(det.tala_poda) && det.tala_poda.length > 0)) &&
-        Boolean(det.recibo_digital?.enviado || det.recibo_digital?.numero);
-      if (!tieneSrvConRecibo) {
-        const cod = resolverCodigo(p, det);
-        const inm = (cod !== '-' ? inmMap.get(cod) : null) || inmByIdentidad.get(cleanId(p.identidad)) || null;
-        if (inm && !isResidencialInm(inm)) return false;
-      }
-      return true;
+      return clasif.documento === 'recibo';
     });
   } else {
     const candidatosRecibos = pagos
       .filter((p) => {
         if (fIni && fFin) {
-          const fDoc = fechaISO(p.created_at);
+          const fDoc = fechaDocRecibo(p);
           if (fDoc < fIni || fDoc > fFin) return false;
         }
         const estado = String(p.estado || '').toLowerCase();
@@ -264,17 +273,11 @@ export async function obtenerRecibosPagosUnificados(
         if (esHijoSecundario) return false;
         if (fd.emitida || fd.numero_documento || fd.numero_control || fd.anulada) return false;
 
+        const cod = resolverCodigo(p, det);
+        const inm = (cod !== '-' ? inmMap.get(cod) : null) || inmByIdentidad.get(cleanId(p.identidad)) || null;
+        if (inm && !isResidencialInm(inm)) return false;
         const clasif = clasificarPago(det.recibos || [], inmMap, det);
-        if (clasif.documento !== 'recibo') return false;
-        const tieneSrvConRecibo =
-          ((Array.isArray(det.servicios) && det.servicios.length > 0) || (Array.isArray(det.tala_poda) && det.tala_poda.length > 0)) &&
-          Boolean(rd.enviado || rd.numero);
-        if (!tieneSrvConRecibo) {
-          const cod = resolverCodigo(p, det);
-          const inm = (cod !== '-' ? inmMap.get(cod) : null) || inmByIdentidad.get(cleanId(p.identidad)) || null;
-          if (inm && !isResidencialInm(inm)) return false;
-        }
-        return true;
+        return clasif.documento === 'recibo';
       })
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
 
@@ -441,7 +444,7 @@ export async function obtenerRecibosPagosUnificados(
       id: String(p.id || ''),
       created_at: String(p.created_at || ''),
       codigoPrincipal: resolverCodigo(p, det),
-      fechaDoc: fechaISO(p.created_at),
+      fechaDoc: fechaDocRecibo(p, det),
       rifCi: String(p._identidadOficial || p.identidad || '-'),
       nombre: nombreDe(p._identidadOficial || p.identidad, det, p),
       nroRecibo: obtenerNroReciboWeb(p, det),
