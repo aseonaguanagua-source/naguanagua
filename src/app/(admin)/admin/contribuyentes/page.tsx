@@ -2684,63 +2684,141 @@ function ContribuyentesPageContent() {
     }
   };
 
+  const [desvincularModal, setDesvincularModal] = useState<{
+    index: number;
+    codigo: string;
+    desc: string;
+    rif: string;
+    nombre: string;
+    telefono: string;
+    correo: string;
+    direccion: string;
+    encontrado: boolean;
+    buscando: boolean;
+    guardando: boolean;
+  } | null>(null);
+
+  const buscarTitularDesvincular = async (rifInput: string) => {
+    const rifRaw = String(rifInput || '').trim().toUpperCase();
+    if (rifRaw.length < 4) return;
+    const clean = rifRaw.replace(/[^A-Z0-9]/g, '');
+    const withDash = /^[VJGEP]\d+$/i.test(clean) ? `${clean[0]}-${clean.slice(1)}` : rifRaw;
+    const vars = Array.from(new Set([rifRaw, clean, withDash].filter(Boolean)));
+    setDesvincularModal(prev => prev ? { ...prev, buscando: true } : prev);
+    try {
+      const [{ data: contRows }, { data: inmRows }] = await Promise.all([
+        supabase.from('contribuyentes').select('identidad, nombre, email, telefono, direccion').in('identidad', vars).limit(5),
+        supabase.from('inmuebles').select('identidad, contribuyente, correo_electronico, telefono, direccion').in('identidad', vars).limit(5),
+      ]);
+      const c = (contRows || []).find((r: any) => r.email || r.telefono || r.nombre) || (contRows || [])[0] || null;
+      const im = (inmRows || []).find((r: any) => r.correo_electronico || r.telefono || r.contribuyente) || (inmRows || [])[0] || null;
+      const encontrado = Boolean(c || im);
+      setDesvincularModal(prev => {
+        if (!prev) return prev;
+        if (!encontrado) {
+          return { ...prev, buscando: false, encontrado: false };
+        }
+        return {
+          ...prev,
+          buscando: false,
+          encontrado: true,
+          rif: String(c?.identidad || im?.identidad || rifRaw).trim().toUpperCase(),
+          nombre: String(c?.nombre || im?.contribuyente || prev.nombre || '').trim().toUpperCase(),
+          telefono: String(c?.telefono || im?.telefono || prev.telefono || '').trim(),
+          correo: String(c?.email || im?.correo_electronico || prev.correo || '').trim().toLowerCase(),
+          direccion: String(c?.direccion || im?.direccion || prev.direccion || '').trim(),
+        };
+      });
+    } catch (e) {
+      console.warn('Error buscando titular en desvincular:', e);
+      setDesvincularModal(prev => prev ? { ...prev, buscando: false } : prev);
+    }
+  };
+
   const handleDesvincularActividad = async (index: number) => {
     const local = formData?.locales?.[index];
     if (!local || !local.codigo) return;
     const desc = local.actividad || local.tipoResidencia || local.numeracion || local.codigo;
-    const nuevoRif = window.prompt(
-      `DESVINCULAR INMUEBLE / CAMBIAR RIF INDIVIDUAL: ${local.codigo} (${desc})\n\nEste inmueble pertenece a otro titular o razón social.\n\n1) Escriba la Cédula/RIF del titular o comercio para ${local.codigo} (ej: J-298542780, V-12345678):`,
-      local.identidad || formData.Identidad || ''
-    );
-    if (!nuevoRif || !nuevoRif.trim()) return;
-    const rifDestino = nuevoRif.trim().toUpperCase();
+    setDesvincularModal({
+      index,
+      codigo: local.codigo,
+      desc,
+      rif: '',
+      nombre: '',
+      telefono: '',
+      correo: '',
+      direccion: local.direccion || '',
+      encontrado: false,
+      buscando: false,
+      guardando: false,
+    });
+  };
 
+  const confirmarDesvincularActividad = async () => {
+    if (!desvincularModal) return;
+    const { index, codigo, rif, nombre, telefono, correo, direccion } = desvincularModal;
+    const local = formData?.locales?.[index];
+    if (!local || !local.codigo) return;
+
+    const rifDestino = rif.trim().toUpperCase();
+    const nombreDest = nombre.trim().toUpperCase();
+    const telDest = telefono.trim();
+    const correoDest = correo.trim().toLowerCase();
+
+    if (!rifDestino || rifDestino.length < 4) {
+      alert('Debe indicar una Cédula o RIF válido (ej: J-298542780 o V-12345678).');
+      return;
+    }
+    if (!nombreDest) {
+      alert('Debe indicar el Nombre o Razón Social del titular.');
+      return;
+    }
+
+    setDesvincularModal(prev => prev ? { ...prev, guardando: true } : prev);
     try {
-      // Buscar datos del contribuyente destino
-      const { data: contDest } = await supabase.from('contribuyentes').select('nombre, email, telefono, direccion').eq('identidad', rifDestino).maybeSingle();
-      const nombreSugerido = contDest?.nombre || local.contribuyente || formData.Contribuyente || '';
-      const nuevoNombreInput = window.prompt(
-        `2) Escriba el Nombre o Razón Social para el inmueble ${local.codigo} (${rifDestino}):`,
-        nombreSugerido
-      );
-      if (nuevoNombreInput === null) return;
-      const nombreDest = (nuevoNombreInput.trim() || nombreSugerido).toUpperCase();
+      const { data: contDest } = await supabase
+        .from('contribuyentes')
+        .select('nombre, email, telefono, direccion')
+        .eq('identidad', rifDestino)
+        .maybeSingle();
 
-      if (!window.confirm(`Se actualizará únicamente el inmueble ${local.codigo}:\n• RIF/Cédula: ${rifDestino}\n• Razón Social: ${nombreDest}\n\nLos demás inmuebles de ${formData.Identidad} NO serán afectados.\n¿Desea continuar?`)) {
-        return;
-      }
-      
-      // 1. Asegurar que el RIF/Cédula destino exista primero en la tabla contribuyentes (evita error de llave foránea inmuebles_identidad_fkey)
+      // 1. Asegurar que el RIF/Cédula destino exista en contribuyentes con sus datos actualizados
       const { error: errUpsertCont } = await supabase.from('contribuyentes').upsert([{
         identidad: rifDestino,
         nombre: nombreDest,
-        telefono: contDest?.telefono || local.telefono || formData.Telefono || null,
-        email: contDest?.email || local.correo_electronico || formData.Correo || null,
-        direccion: contDest?.direccion || local.direccion || formData.Direccion || null,
+        telefono: telDest || contDest?.telefono || null,
+        email: correoDest || contDest?.email || null,
+        direccion: direccion || contDest?.direccion || local.direccion || formData.Direccion || null,
       }], { onConflict: 'identidad' });
 
       if (errUpsertCont) throw errUpsertCont;
 
-      // 2. Actualizar el inmueble desvinculado y asegurar cant_inmuebles = 1
+      // 2. Actualizar únicamente el inmueble desvinculado (los demás inmuebles NO se tocan)
       const updPayload: any = {
         identidad: rifDestino,
         padre_id: null,
         contribuyente: nombreDest,
         cant_inmuebles: 1,
       };
-      if (contDest?.telefono) updPayload.telefono = contDest.telefono;
-      if (contDest?.email) updPayload.correo_electronico = contDest.email;
+      if (telDest || contDest?.telefono) updPayload.telefono = telDest || contDest?.telefono;
+      if (correoDest || contDest?.email) updPayload.correo_electronico = correoDest || contDest?.email;
 
       const { error } = await supabase
         .from('inmuebles')
         .update(updPayload)
-        .eq('inmueble', local.codigo);
+        .eq('inmueble', codigo);
 
       if (error) throw error;
 
+      // Sincronizar también en condominio_unidades si este código existe ahí
+      await supabase
+        .from('condominio_unidades')
+        .update({ identidad: rifDestino, propietario: nombreDest })
+        .eq('inmueble', codigo);
+
       if (rifDestino !== String(formData.Identidad || '').trim().toUpperCase()) {
         const newLocales = (formData.locales || []).filter((_: any, i: number) => i !== index);
-        const newCodes = (formData.__inmuebleCodes || []).filter((c: string) => c !== local.codigo);
+        const newCodes = (formData.__inmuebleCodes || []).filter((c: string) => c !== codigo);
 
         setFormData({
           ...formData,
@@ -2750,7 +2828,13 @@ function ContribuyentesPageContent() {
         });
       } else {
         const newLocales = [...(formData.locales || [])];
-        newLocales[index] = { ...newLocales[index], contribuyente: nombreDest, identidad: rifDestino };
+        newLocales[index] = {
+          ...newLocales[index],
+          contribuyente: nombreDest,
+          identidad: rifDestino,
+          telefono: telDest || newLocales[index].telefono,
+          correo_electronico: correoDest || newLocales[index].correo_electronico,
+        };
         setFormData({ ...formData, locales: newLocales });
       }
 
@@ -2758,10 +2842,12 @@ function ContribuyentesPageContent() {
       if (rifDestino !== formData.Identidad) {
         await refreshUserData(rifDestino).catch(() => {});
       }
-      alert(`Inmueble ${local.codigo} actualizado exitosamente → ${rifDestino} (${nombreDest}).`);
+      setDesvincularModal(null);
+      alert(`Inmueble ${codigo} desvinculado exitosamente → ${rifDestino} (${nombreDest}).`);
     } catch (err: any) {
       console.error(err);
       alert('Error al desvincular inmueble: ' + err.message);
+      setDesvincularModal(prev => prev ? { ...prev, guardando: false } : prev);
     }
   };
 
@@ -5654,6 +5740,132 @@ function ContribuyentesPageContent() {
                   {isProcessingStatus ? 'Procesando...' : `Confirmar`}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {desvincularModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[9999] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
+            <div className="bg-amber-50 border-b border-amber-200 px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="font-black text-amber-900 text-base">↗ Desvincular Inmueble</h3>
+                <p className="text-xs text-amber-800 mt-0.5 font-medium">
+                  {desvincularModal.codigo} · {desvincularModal.desc}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDesvincularModal(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold text-lg px-2 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  1) Cédula / RIF del nuevo titular *
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={desvincularModal.rif}
+                    onChange={(e) => {
+                      const v = e.target.value.toUpperCase();
+                      setDesvincularModal(prev => prev ? { ...prev, rif: v, encontrado: false } : prev);
+                    }}
+                    onBlur={() => buscarTitularDesvincular(desvincularModal.rif)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        buscarTitularDesvincular(desvincularModal.rif);
+                      }
+                    }}
+                    placeholder="Ej: J-507697428 o V-12345678"
+                    className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase focus:ring-2 focus:ring-amber-400 outline-none"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => buscarTitularDesvincular(desvincularModal.rif)}
+                    disabled={desvincularModal.buscando || desvincularModal.rif.trim().length < 4}
+                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    {desvincularModal.buscando ? 'Buscando...' : 'Buscar'}
+                  </button>
+                </div>
+                {desvincularModal.encontrado && (
+                  <p className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 mt-1.5">
+                    ✓ Ya está registrado en el sistema — datos cargados automáticamente
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  2) Nombre o Razón Social *
+                </label>
+                <input
+                  type="text"
+                  value={desvincularModal.nombre}
+                  onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, nombre: e.target.value.toUpperCase() } : prev)}
+                  placeholder="Ej: EMPRENDIMIENTO ABRIL SILVA"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase focus:ring-2 focus:ring-amber-400 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    3) Teléfono
+                  </label>
+                  <input
+                    type="text"
+                    value={desvincularModal.telefono}
+                    onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, telefono: e.target.value } : prev)}
+                    placeholder="Ej: 0414-1234567"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-400 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    4) Correo Electrónico
+                  </label>
+                  <input
+                    type="email"
+                    value={desvincularModal.correo}
+                    onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, correo: e.target.value } : prev)}
+                    placeholder="correo@ejemplo.com"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-400 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-[11px] text-slate-600">
+                Se actualizará <strong>únicamente</strong> el inmueble <strong>{desvincularModal.codigo}</strong>. Los demás inmuebles de <strong>{formData?.Identidad}</strong> no serán afectados.
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDesvincularModal(null)}
+                disabled={desvincularModal.guardando}
+                className="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-bold text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmarDesvincularActividad}
+                disabled={desvincularModal.guardando || !desvincularModal.rif.trim() || !desvincularModal.nombre.trim()}
+                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs disabled:opacity-50 cursor-pointer"
+              >
+                {desvincularModal.guardando ? 'Guardando...' : 'Confirmar Desvinculación'}
+              </button>
             </div>
           </div>
         </div>
