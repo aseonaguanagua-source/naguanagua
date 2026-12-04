@@ -132,19 +132,34 @@ export async function cargarDatosRecibo(pagoId: string, _visited: Set<string> = 
     };
   });
 
+  const esCondo = pago.modulo === 'condominios' || det.modulo === 'condominios' || det.isCondominio || det.es_condominio;
+  const esCondoGlobal = Boolean(esCondo && det.modo === 'CONDOMINIO');
+
+  let condoCorreo: string | null = null;
+  if (esCondo) {
+    const condoCod = det.condominio?.codigo || det.codigo_inmueble || det.cod_inmueble || null;
+    if (condoCod) {
+      const { data: cRow } = await supabase.from('condominios').select('correo').eq('codigo', condoCod).limit(1).maybeSingle();
+      if (cRow?.correo) condoCorreo = cRow.correo;
+    }
+    if (!condoCorreo && pago.identidad) {
+      const { data: cRow2 } = await supabase.from('condominios').select('correo').eq('identidad', pago.identidad).limit(1).maybeSingle();
+      if (cRow2?.correo) condoCorreo = cRow2.correo;
+    }
+  }
+
   const fallback = TheFactoryHKA.getFallbackEmail().toLowerCase();
   const backup = TheFactoryHKA.getBackupEmail().toLowerCase();
   const correoInm = codigos
     .map(c => normalizarCorreoRecibo(inmMap.get(c)?.correo_electronico, fallback, backup))
     .find(Boolean) || null;
   const correoCliente =
+    (esCondoGlobal ? normalizarCorreoRecibo(condoCorreo || det.condominio?.correo, fallback, backup) : null) ||
     normalizarCorreoRecibo(cont?.email, fallback, backup) ||
+    normalizarCorreoRecibo(condoCorreo, fallback, backup) ||
     normalizarCorreoRecibo(det.correo, fallback, backup) ||
     correoInm ||
     null;
-
-  const esCondo = pago.modulo === 'condominios' || det.modulo === 'condominios' || det.isCondominio || det.es_condominio;
-  const esCondoGlobal = Boolean(esCondo && det.modo === 'CONDOMINIO');
 
   const codsInm = [...codigos];
   if (det.codigo_inmueble) codsInm.push(String(det.codigo_inmueble).trim().toUpperCase());

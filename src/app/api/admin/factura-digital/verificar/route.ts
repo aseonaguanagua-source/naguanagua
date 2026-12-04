@@ -307,7 +307,12 @@ export async function POST(request: Request) {
       ).trim();
     }
 
-    const emailReal = (esPagoPorLocal ? (prop?.correo_electronico || contribuyenteDb?.email) : null) || contribuyenteDb?.email || prop?.correo_electronico || pagoData?.detalles?.correo || null;
+    const emailReal =
+      (esCondoGlobal ? (condoOficialRow?.correo || pagoData?.detalles?.condominio?.correo || contribuyenteDb?.email || pagoData?.detalles?.correo) : null) ||
+      contribuyenteDb?.email ||
+      pagoData?.detalles?.correo ||
+      prop?.correo_electronico ||
+      null;
     const fallbackEmail = TheFactoryHKA.getFallbackEmail();
     const backupEmail = TheFactoryHKA.getBackupEmail();
 

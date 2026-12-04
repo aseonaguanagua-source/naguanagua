@@ -1925,7 +1925,15 @@ export async function POST(request: Request) {
               const fallback = TheFactoryHKA.getFallbackEmail();
               // Con retención: TFHKA notifica solo al archivo interno (la factura se envía al aprobar la planilla)
               if (conRetencion) return [TheFactoryHKA.getBackupEmail()];
-              const cand = (correoDestino || (esCondoGlobal ? (condoDet?.correo || detPago?.condominio?.correo || contribData?.email) : null) || (esPagoPorLocal ? (matchedPropEspecifico?.correo_electronico || contribData?.email) : null) || contribData?.email || propRef?.correo_electronico || '').trim();
+              const cand = (
+                correoDestino ||
+                (esCondoGlobal ? (condoDet?.correo || detPago?.condominio?.correo || contribData?.email || detPago?.correo) : null) ||
+                contribData?.email ||
+                detPago?.correo ||
+                (esPagoPorLocal ? matchedPropEspecifico?.correo_electronico : null) ||
+                propRef?.correo_electronico ||
+                ''
+              ).trim();
               if (!cand) return [fallback];
               const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
               const list = cand
@@ -2479,7 +2487,15 @@ export async function POST(request: Request) {
 
     // Envío por correo: Cliente + Copia Interna de Respaldo Fiscal (Costo 0 en The Factory)
     const fallbackEmail = TheFactoryHKA.getFallbackEmail();
-    const rawCandEmail = (correoDestino || propRef?.correo_electronico || '').trim();
+    const rawCandEmail = (
+      correoDestino ||
+      (esCondoGlobal ? (condoDet?.correo || detPago?.condominio?.correo || contribData?.email || detPago?.correo) : null) ||
+      contribData?.email ||
+      detPago?.correo ||
+      (esPagoPorLocal ? matchedPropEspecifico?.correo_electronico : null) ||
+      propRef?.correo_electronico ||
+      ''
+    ).trim();
     const candEmail = rawCandEmail
       .split(/[,;\s|/]+/)
       .map((s: string) => s.trim().toLowerCase())
