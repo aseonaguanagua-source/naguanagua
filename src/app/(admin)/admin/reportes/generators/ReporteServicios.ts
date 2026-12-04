@@ -155,8 +155,16 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
         : undefined;
       const fFpMatch = matchFp?.fecha ? fechaVE(matchFp.fecha) : '';
 
+      const tipoPagoNorm = String(p.tipo || det?.tipo || '').trim();
+      const esPosPago = /^(d[eé]bito|cr[eé]dito|tmd|tvd)\b|punto|tarjeta/i.test(tipoPagoNorm);
+      const fOverride = fechaVE(det?.fecha_pago_override || det?.fecha_cuadre_override);
+
       let fTrans = '';
-      if (fPaMatch && (!fTx || (fTx === createdYmd && fPaMatch !== createdYmd))) fTrans = fPaMatch;
+      if (esPosPago) {
+        // Para pagos por Punto de Venta (Débito/Crédito/TMD/TVD), la transacción ocurre el mismo día que se pasa la tarjeta en Caja
+        // (no debe sobrescribirse con un fecha_banco antiguo heredado de la fecha de solicitud del servicio).
+        fTrans = fOverride || fTx || createdYmd || fPaMatch || fFpMatch || fBanco || fechaVE(det.fecha_ingreso_caja || p.created_at);
+      } else if (fPaMatch && (!fTx || (fTx === createdYmd && fPaMatch !== createdYmd))) fTrans = fPaMatch;
       else if (fFpMatch && (!fTx || (fTx === createdYmd && fFpMatch !== createdYmd))) fTrans = fFpMatch;
       else if (fBanco && fTx === createdYmd && fBanco !== createdYmd) fTrans = fBanco;
       else fTrans = fTx || fPaMatch || fFpMatch || fBanco || fechaVE(det.fecha_ingreso_caja || p.created_at);
