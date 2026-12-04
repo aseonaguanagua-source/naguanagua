@@ -327,6 +327,27 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
         if (chunk.length < step) break;
         from += step;
       }
+      // También incluir facturas emitidas dentro de [fIni, fFin] cuyo created_at sea anterior a la ventana +-7 días
+      try {
+        const extraOrLV = fIni === fFin
+          ? `detalles->>fecha_emision_override.eq.${fIni},detalles->factura_digital->>fecha_emision.ilike.${fIni}*`
+          : `and(detalles->>fecha_emision_override.gte.${fIni},detalles->>fecha_emision_override.lte.${fFin}),and(detalles->factura_digital->>fecha_emision.gte.${fIni},detalles->factura_digital->>fecha_emision.lte.${fFin}T23:59:59)`;
+        const { data: extraLV } = await supabase
+          .from('pagos_reportados')
+          .select('*')
+          .or(extraOrLV)
+          .limit(1000);
+        if (extraLV && extraLV.length > 0) {
+          const seenLV = new Set(fetched.map((r: any) => String(r.id)));
+          extraLV.forEach((r: any) => {
+            if (!seenLV.has(String(r.id))) {
+              fetched.push(r);
+              seenLV.add(String(r.id));
+            }
+          });
+        }
+      } catch {}
+
       if (fetched.length > 0) {
         basePagos = fetched;
       }

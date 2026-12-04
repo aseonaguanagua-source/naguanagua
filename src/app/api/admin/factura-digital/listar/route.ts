@@ -241,6 +241,31 @@ export async function GET(request: Request) {
         from += step;
       }
 
+      // También consultar directamente facturas emitidas cuya fecha_emision / fecha_emision_override cae en [rangoIniYmd, rangoFinYmd]
+      // sin importar cuán antiguo sea el created_at del pago (ej. pago del 13/11 facturado el 26/11).
+      try {
+        const extraOr = rangoIniYmd === rangoFinYmd
+          ? `detalles->>fecha_emision_override.eq.${rangoIniYmd},detalles->factura_digital->>fecha_emision.ilike.${rangoIniYmd}*`
+          : `and(detalles->>fecha_emision_override.gte.${rangoIniYmd},detalles->>fecha_emision_override.lte.${rangoFinYmd}),and(detalles->factura_digital->>fecha_emision.gte.${rangoIniYmd},detalles->factura_digital->>fecha_emision.lte.${rangoFinYmd}T23:59:59)`;
+        const { data: extraEmis } = await supabase
+          .from('pagos_reportados')
+          .select('*')
+          .not('estado', 'in', '(Reversado,Condonado)')
+          .or(extraOr)
+          .limit(1000);
+        if (extraEmis && extraEmis.length > 0) {
+          const seenRawIds = new Set(rawPagos.map((r: any) => String(r.id)));
+          extraEmis.forEach((r: any) => {
+            if (!seenRawIds.has(String(r.id))) {
+              rawPagos.push(r);
+              seenRawIds.add(String(r.id));
+            }
+          });
+        }
+      } catch (eExtra) {
+        console.warn('Aviso consultando facturas emitidas fuera de ventana created_at:', eExtra);
+      }
+
       // Filtrar por la Fecha de Emisión efectiva del documento dentro de [rangoIniYmd, rangoFinYmd]
       // (conservando pagos de Retención de IVA y abonos vinculados para su cruce posterior).
       const toYmdCaracas = (val: any): string => {
