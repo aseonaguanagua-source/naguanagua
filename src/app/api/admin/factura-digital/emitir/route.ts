@@ -1927,11 +1927,9 @@ export async function POST(request: Request) {
               if (conRetencion) return [TheFactoryHKA.getBackupEmail()];
               const cand = (
                 correoDestino ||
-                (esCondoGlobal ? (condoDet?.correo || detPago?.condominio?.correo || contribData?.email || detPago?.correo) : null) ||
-                contribData?.email ||
-                detPago?.correo ||
-                (esPagoPorLocal ? matchedPropEspecifico?.correo_electronico : null) ||
-                propRef?.correo_electronico ||
+                (esCondoGlobal
+                  ? (condoDet?.correo || propRef?.correo_electronico || detPago?.condominio?.correo || contribData?.email || detPago?.correo)
+                  : ((esPagoPorLocal ? matchedPropEspecifico?.correo_electronico : null) || propRef?.correo_electronico || contribData?.email || detPago?.correo)) ||
                 ''
               ).trim();
               if (!cand) return [fallback];
@@ -2489,11 +2487,9 @@ export async function POST(request: Request) {
     const fallbackEmail = TheFactoryHKA.getFallbackEmail();
     const rawCandEmail = (
       correoDestino ||
-      (esCondoGlobal ? (condoDet?.correo || detPago?.condominio?.correo || contribData?.email || detPago?.correo) : null) ||
-      contribData?.email ||
-      detPago?.correo ||
-      (esPagoPorLocal ? matchedPropEspecifico?.correo_electronico : null) ||
-      propRef?.correo_electronico ||
+      (esCondoGlobal
+        ? (condoDet?.correo || propRef?.correo_electronico || detPago?.condominio?.correo || contribData?.email || detPago?.correo)
+        : ((esPagoPorLocal ? matchedPropEspecifico?.correo_electronico : null) || propRef?.correo_electronico || contribData?.email || detPago?.correo)) ||
       ''
     ).trim();
     const candEmail = rawCandEmail

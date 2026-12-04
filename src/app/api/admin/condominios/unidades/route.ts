@@ -287,7 +287,21 @@ export async function PATCH(req: Request) {
       }
       if ('agente_retencion' in cambios) inmUpd.agente_retencion = esAgente;
       if (_tel !== undefined) inmUpd.telefono = _tel;
-      if (_cor !== undefined) inmUpd.correo_electronico = _cor;
+      if (_cor !== undefined) {
+        inmUpd.correo_electronico = _cor;
+        const idParaCorreo = String(upd.identidad || antes.identidad || '').trim().toUpperCase();
+        if (idParaCorreo && _cor && String(_cor).includes('@')) {
+          const cleanIdCor = idParaCorreo.replace(/-/g, '');
+          await sb.from('contribuyentes').upsert({
+            identidad: idParaCorreo,
+            nombre: upd.propietario || antes.propietario || (antes as any).condominios?.nombre || idParaCorreo,
+            email: _cor,
+          }, { onConflict: 'identidad' });
+          if (cleanIdCor && cleanIdCor !== idParaCorreo) {
+            await sb.from('contribuyentes').update({ email: _cor }).eq('identidad', cleanIdCor);
+          }
+        }
+      }
       if (_dir !== undefined) inmUpd.direccion = _dir;
       if ('desocupada_desde' in cambios || _actExt !== undefined) {
         let existingNotes: any = {};

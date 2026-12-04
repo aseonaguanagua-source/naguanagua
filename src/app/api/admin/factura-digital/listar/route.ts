@@ -1124,17 +1124,26 @@ export async function GET(request: Request) {
         }
         clasif.tieneMulta = false;
       }
-      const correoInm = clasif.inmuebles.map(c => inmMap.get(c)?.correo_electronico).find((e: any) => e && String(e).includes('@'));
+      const codsCorreo = Array.from(new Set([
+        ...(esPagoPorLocal ? [
+          det.condominio?.lineas?.[0]?.inmueble,
+          det.codigo_inmueble,
+          det.cod_inmueble,
+          det.inmueble,
+        ] : []),
+        ...clasif.inmuebles,
+        det.codigo_inmueble,
+        det.cod_inmueble,
+        det.inmueble,
+      ].map((c: any) => String(c || '').trim().toUpperCase()).filter((c: string) => c && !c.startsWith('CONDO-'))));
+      const correoInm = codsCorreo.map(c => inmMap.get(c)?.correo_electronico).find((e: any) => e && String(e).includes('@'));
       
-      // Si la factura va al CONDOMINIO centralizado, priorizar el correo oficial del condominio
+      // Priorizar siempre el correo vigente de la ficha (condominio si es global, o inmueble/contribuyente si es local/individual)
+      // antes que el snapshot histórico det.correo del pago.
       const rawEmailStr = (
-        (esModoCondominio && (condo?.correo || det.correo)) ||
-        cont?.email ||
-        condo?.correo ||
-        det.correo ||
-        fd?.correo_utilizado ||
-        correoInm ||
-        ''
+        esModoCondominio
+          ? (condo?.correo || correoInm || cont?.email || det.correo || fd?.correo_utilizado || '')
+          : (correoInm || cont?.email || det.correo || fd?.correo_utilizado || '')
       ).trim();
       const rawEmail = rawEmailStr
         .split(/[,;\s|/]+/)

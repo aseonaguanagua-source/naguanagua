@@ -153,13 +153,20 @@ export async function cargarDatosRecibo(pagoId: string, _visited: Set<string> = 
   const correoInm = codigos
     .map(c => normalizarCorreoRecibo(inmMap.get(c)?.correo_electronico, fallback, backup))
     .find(Boolean) || null;
-  const correoCliente =
-    (esCondoGlobal ? normalizarCorreoRecibo(condoCorreo || det.condominio?.correo, fallback, backup) : null) ||
-    normalizarCorreoRecibo(cont?.email, fallback, backup) ||
-    normalizarCorreoRecibo(condoCorreo, fallback, backup) ||
-    normalizarCorreoRecibo(det.correo, fallback, backup) ||
-    correoInm ||
-    null;
+  const correoCliente = esCondoGlobal
+    ? (
+        normalizarCorreoRecibo(condoCorreo || det.condominio?.correo, fallback, backup) ||
+        correoInm ||
+        normalizarCorreoRecibo(cont?.email, fallback, backup) ||
+        normalizarCorreoRecibo(det.correo, fallback, backup) ||
+        null
+      )
+    : (
+        correoInm ||
+        normalizarCorreoRecibo(cont?.email, fallback, backup) ||
+        normalizarCorreoRecibo(det.correo, fallback, backup) ||
+        null
+      );
 
   const codsInm = [...codigos];
   if (det.codigo_inmueble) codsInm.push(String(det.codigo_inmueble).trim().toUpperCase());

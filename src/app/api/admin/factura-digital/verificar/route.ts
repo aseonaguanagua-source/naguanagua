@@ -307,12 +307,9 @@ export async function POST(request: Request) {
       ).trim();
     }
 
-    const emailReal =
-      (esCondoGlobal ? (condoOficialRow?.correo || pagoData?.detalles?.condominio?.correo || contribuyenteDb?.email || pagoData?.detalles?.correo) : null) ||
-      contribuyenteDb?.email ||
-      pagoData?.detalles?.correo ||
-      prop?.correo_electronico ||
-      null;
+    const emailReal = esCondoGlobal
+      ? (condoOficialRow?.correo || prop?.correo_electronico || pagoData?.detalles?.condominio?.correo || contribuyenteDb?.email || pagoData?.detalles?.correo || null)
+      : (prop?.correo_electronico || contribuyenteDb?.email || pagoData?.detalles?.correo || null);
     const fallbackEmail = TheFactoryHKA.getFallbackEmail();
     const backupEmail = TheFactoryHKA.getBackupEmail();
 
