@@ -250,14 +250,9 @@ export async function obtenerRecibosPagosUnificados(
   let recibosList: any[] = [];
 
   if (itemsApi) {
-    recibosList = itemsApi.filter((p) => {
-      const det = parseDet(p);
-      const cod = resolverCodigo(p, det);
-      const inm = (cod !== '-' ? inmMap.get(cod) : null) || inmByIdentidad.get(cleanId(p.identidad)) || null;
-      if (inm && !isResidencialInm(inm)) return false;
-      const clasif = clasificarPago(det.recibos || [], inmMap, det);
-      return clasif.documento === 'recibo';
-    });
+    // La API /api/admin/factura-digital/listar?documento=recibo ya aplicó la clasificación oficial
+    // (misma fuente que Facturación Electrónica → Recibos por Correo); no re-filtrar aquí para garantizar coincidencia 1 a 1.
+    recibosList = itemsApi;
   } else {
     const candidatosRecibos = pagos
       .filter((p) => {

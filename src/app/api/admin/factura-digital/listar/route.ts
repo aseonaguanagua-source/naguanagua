@@ -241,12 +241,12 @@ export async function GET(request: Request) {
         from += step;
       }
 
-      // También consultar directamente facturas emitidas cuya fecha_emision / fecha_emision_override cae en [rangoIniYmd, rangoFinYmd]
-      // sin importar cuán antiguo sea el created_at del pago (ej. pago del 15/10 facturado el 04/11), paginado completo sin tope de 1000.
+      // También consultar directamente facturas y recibos cuya fecha de emisión (override, factura_digital, recibo_caja o fecha_transaccion)
+      // cae en [rangoIniYmd, rangoFinYmd] sin importar cuán antiguo o posterior sea el created_at del pago, paginado completo sin tope de 1000.
       try {
         const extraOr = rangoIniYmd === rangoFinYmd
-          ? `detalles->>fecha_emision_override.eq.${rangoIniYmd},detalles->factura_digital->>fecha_emision.ilike.${rangoIniYmd}*`
-          : `and(detalles->>fecha_emision_override.gte.${rangoIniYmd},detalles->>fecha_emision_override.lte.${rangoFinYmd}),and(detalles->factura_digital->>fecha_emision.gte.${rangoIniYmd},detalles->factura_digital->>fecha_emision.lte.${rangoFinYmd}T23:59:59)`;
+          ? `detalles->>fecha_emision_override.eq.${rangoIniYmd},detalles->factura_digital->>fecha_emision.ilike.${rangoIniYmd}*,detalles->>fecha_transaccion.ilike.${rangoIniYmd}*,detalles->recibo_caja->0->>fechaEmision.ilike.${rangoIniYmd}*`
+          : `and(detalles->>fecha_emision_override.gte.${rangoIniYmd},detalles->>fecha_emision_override.lte.${rangoFinYmd}),and(detalles->factura_digital->>fecha_emision.gte.${rangoIniYmd},detalles->factura_digital->>fecha_emision.lte.${rangoFinYmd}T23:59:59),and(detalles->>fecha_transaccion.gte.${rangoIniYmd},detalles->>fecha_transaccion.lte.${rangoFinYmd}T23:59:59),and(detalles->recibo_caja->0->>fechaEmision.gte.${rangoIniYmd},detalles->recibo_caja->0->>fechaEmision.lte.${rangoFinYmd}T23:59:59)`;
         const seenRawIds = new Set(rawPagos.map((r: any) => String(r.id)));
         let exFrom = 0;
         while (true) {
