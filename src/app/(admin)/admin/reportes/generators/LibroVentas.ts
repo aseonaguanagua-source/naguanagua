@@ -327,24 +327,30 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
         if (chunk.length < step) break;
         from += step;
       }
-      // También incluir facturas emitidas dentro de [fIni, fFin] cuyo created_at sea anterior a la ventana +-7 días
+      // También incluir facturas emitidas dentro de [fIni, fFin] cuyo created_at sea anterior a la ventana +-7 días (paginado completo sin tope de 1000)
       try {
         const extraOrLV = fIni === fFin
           ? `detalles->>fecha_emision_override.eq.${fIni},detalles->factura_digital->>fecha_emision.ilike.${fIni}*`
           : `and(detalles->>fecha_emision_override.gte.${fIni},detalles->>fecha_emision_override.lte.${fFin}),and(detalles->factura_digital->>fecha_emision.gte.${fIni},detalles->factura_digital->>fecha_emision.lte.${fFin}T23:59:59)`;
-        const { data: extraLV } = await supabase
-          .from('pagos_reportados')
-          .select('*')
-          .or(extraOrLV)
-          .limit(1000);
-        if (extraLV && extraLV.length > 0) {
-          const seenLV = new Set(fetched.map((r: any) => String(r.id)));
-          extraLV.forEach((r: any) => {
+        const seenLV = new Set(fetched.map((r: any) => String(r.id)));
+        let exFrom = 0;
+        while (true) {
+          const { data: extraChunk, error: exErr } = await supabase
+            .from('pagos_reportados')
+            .select('*')
+            .not('estado', 'in', '(Reversado,Condonado)')
+            .or(extraOrLV)
+            .order('id', { ascending: true })
+            .range(exFrom, exFrom + step - 1);
+          if (exErr || !extraChunk || extraChunk.length === 0) break;
+          extraChunk.forEach((r: any) => {
             if (!seenLV.has(String(r.id))) {
               fetched.push(r);
               seenLV.add(String(r.id));
             }
           });
+          if (extraChunk.length < step) break;
+          exFrom += step;
         }
       } catch {}
 

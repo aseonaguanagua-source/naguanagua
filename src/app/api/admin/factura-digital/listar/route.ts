@@ -242,25 +242,30 @@ export async function GET(request: Request) {
       }
 
       // También consultar directamente facturas emitidas cuya fecha_emision / fecha_emision_override cae en [rangoIniYmd, rangoFinYmd]
-      // sin importar cuán antiguo sea el created_at del pago (ej. pago del 13/11 facturado el 26/11).
+      // sin importar cuán antiguo sea el created_at del pago (ej. pago del 15/10 facturado el 04/11), paginado completo sin tope de 1000.
       try {
         const extraOr = rangoIniYmd === rangoFinYmd
           ? `detalles->>fecha_emision_override.eq.${rangoIniYmd},detalles->factura_digital->>fecha_emision.ilike.${rangoIniYmd}*`
           : `and(detalles->>fecha_emision_override.gte.${rangoIniYmd},detalles->>fecha_emision_override.lte.${rangoFinYmd}),and(detalles->factura_digital->>fecha_emision.gte.${rangoIniYmd},detalles->factura_digital->>fecha_emision.lte.${rangoFinYmd}T23:59:59)`;
-        const { data: extraEmis } = await supabase
-          .from('pagos_reportados')
-          .select('*')
-          .not('estado', 'in', '(Reversado,Condonado)')
-          .or(extraOr)
-          .limit(1000);
-        if (extraEmis && extraEmis.length > 0) {
-          const seenRawIds = new Set(rawPagos.map((r: any) => String(r.id)));
-          extraEmis.forEach((r: any) => {
+        const seenRawIds = new Set(rawPagos.map((r: any) => String(r.id)));
+        let exFrom = 0;
+        while (true) {
+          const { data: extraChunk, error: exErr } = await supabase
+            .from('pagos_reportados')
+            .select('*')
+            .not('estado', 'in', '(Reversado,Condonado)')
+            .or(extraOr)
+            .order('id', { ascending: true })
+            .range(exFrom, exFrom + step - 1);
+          if (exErr || !extraChunk || extraChunk.length === 0) break;
+          extraChunk.forEach((r: any) => {
             if (!seenRawIds.has(String(r.id))) {
               rawPagos.push(r);
               seenRawIds.add(String(r.id));
             }
           });
+          if (extraChunk.length < step) break;
+          exFrom += step;
         }
       } catch (eExtra) {
         console.warn('Aviso consultando facturas emitidas fuera de ventana created_at:', eExtra);
