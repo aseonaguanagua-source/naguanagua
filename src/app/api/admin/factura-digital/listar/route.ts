@@ -1688,7 +1688,19 @@ export async function GET(request: Request) {
 
         processedIds.add(item.id);
 
-        if (!omitirItemVacioPorPrevia) {
+        const toYmdItem = (val: any): string => {
+          if (!val) return '';
+          const s = String(val).trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+          const mDmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+          if (mDmy) return `${mDmy[3]}-${mDmy[2]}-${mDmy[1]}`;
+          const d = new Date(s);
+          return isNaN(d.getTime()) ? '' : new Date(d.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
+        };
+        const itemFechaYmd = toYmdItem(item.detalles?.fecha_emision_override) || toYmdItem(item.fechaEmision) || toYmdItem((item as any).fechaPago || (item as any).created_at);
+        const itemEnRango = !tieneRangoFecha || !itemFechaYmd || (itemFechaYmd >= rangoIniYmd && itemFechaYmd <= rangoFinYmd);
+
+        if (!omitirItemVacioPorPrevia && itemEnRango) {
           const docAct = String(item.numeroDocumento || '').trim();
           const ctrlAct = String(item.numeroControl || '').trim();
           const keyAct = `${docAct}::${ctrlAct}`;
@@ -1705,6 +1717,10 @@ export async function GET(request: Request) {
         // Si el pago contiene facturas digitales previas (emitidas y luego anuladas con o sin NC),
         // se agregan como ítems independientes para que aparezcan en la pestaña de Anuladas (NC)
         previas.forEach((prevFd: any, pIdx: number) => {
+          if (tieneRangoFecha) {
+            const prevFechaYmd = toYmdItem(prevFd.fecha_emision) || toYmdItem(prevFd.raw_response?.resultado?.fechaEmision) || itemFechaYmd;
+            if (prevFechaYmd && (prevFechaYmd < rangoIniYmd || prevFechaYmd > rangoFinYmd)) return;
+          }
           const docPrev = String(prevFd.numero_documento || prevFd.tfhka_seq || '').trim();
           const ctrlPrev = String(prevFd.numero_control || '').trim();
           const keyPrev = `${docPrev}::${ctrlPrev}`;
