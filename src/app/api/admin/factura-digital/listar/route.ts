@@ -151,6 +151,25 @@ export async function GET(request: Request) {
       .select('*')
       .order('created_at', { ascending: false });
 
+    const rangoIniYmd = (/^\d{4}-\d{2}-\d{2}$/.test(fechaInicioParam) && /^\d{4}-\d{2}-\d{2}$/.test(fechaFinParam))
+      ? fechaInicioParam
+      : (/^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : '');
+    const rangoFinYmd = (/^\d{4}-\d{2}-\d{2}$/.test(fechaInicioParam) && /^\d{4}-\d{2}-\d{2}$/.test(fechaFinParam))
+      ? fechaFinParam
+      : (/^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : '');
+
+    // Ampliar ventana de consulta +-7 días sobre created_at para capturar facturas emitidas en [rangoIniYmd, rangoFinYmd]
+    // aunque el cobro se haya registrado días antes/después (ej. pagos de fin de semana emitidos el lunes).
+    const calcularVentanaAmpliada = (iniYmd: string, finYmd: string) => {
+      const { desde } = rangoDiaCaracas(iniYmd);
+      const { hasta } = rangoDiaCaracas(finYmd);
+      const dIni = new Date(desde);
+      dIni.setUTCDate(dIni.getUTCDate() - 7);
+      const dFin = new Date(hasta);
+      dFin.setUTCDate(dFin.getUTCDate() + 7);
+      return { desdeBuf: dIni.toISOString(), hastaBuf: dFin.toISOString() };
+    };
+
     if (query) {
       // Al buscar por RIF, referencia o código, NO excluir Rechazado/Anulado para permitir ver el historial y facturas anuladas
       const qClean = query.replace(/[^a-z0-9]/gi, '');
@@ -188,13 +207,9 @@ export async function GET(request: Request) {
     } else if (filter === 'anuladas') {
       // Vista específica de facturas anuladas / notas de crédito (si tiene fecha o rango, filtra exactamente ese período; si no, trae todas las anuladas)
       pagosQuery = pagosQuery.not('estado', 'in', '(Reversado,Condonado)');
-      if (/^\d{4}-\d{2}-\d{2}$/.test(fechaInicioParam) && /^\d{4}-\d{2}-\d{2}$/.test(fechaFinParam)) {
-        const { desde } = rangoDiaCaracas(fechaInicioParam);
-        const { hasta } = rangoDiaCaracas(fechaFinParam);
-        pagosQuery = pagosQuery.gte('created_at', desde).lt('created_at', hasta);
-      } else if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
-        const { desde, hasta } = rangoDiaCaracas(fecha);
-        pagosQuery = pagosQuery.gte('created_at', desde).lt('created_at', hasta);
+      if (rangoIniYmd && rangoFinYmd) {
+        const { desdeBuf, hastaBuf } = calcularVentanaAmpliada(rangoIniYmd, rangoFinYmd);
+        pagosQuery = pagosQuery.gte('created_at', desdeBuf).lt('created_at', hastaBuf);
       } else {
         pagosQuery = pagosQuery
           .or('estado.eq.Anulado,estado.eq.Rechazado,detalles->>factura_digital.ilike.%anulad%,detalles->>factura_digital.ilike.%nota_credito%,detalles->>facturas_digitales_previas.not.is.null')
@@ -203,22 +218,15 @@ export async function GET(request: Request) {
     } else {
       // En vista regular sin búsqueda, excluir reversados o condonados automáticos
       pagosQuery = pagosQuery.not('estado', 'in', '(Reversado,Condonado)');
-      if (/^\d{4}-\d{2}-\d{2}$/.test(fechaInicioParam) && /^\d{4}-\d{2}-\d{2}$/.test(fechaFinParam)) {
-        const { desde } = rangoDiaCaracas(fechaInicioParam);
-        const { hasta } = rangoDiaCaracas(fechaFinParam);
-        pagosQuery = pagosQuery.gte('created_at', desde).lt('created_at', hasta);
-      } else if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
-        const { desde, hasta } = rangoDiaCaracas(fecha);
-        pagosQuery = pagosQuery.gte('created_at', desde).lt('created_at', hasta);
+      if (rangoIniYmd && rangoFinYmd) {
+        const { desdeBuf, hastaBuf } = calcularVentanaAmpliada(rangoIniYmd, rangoFinYmd);
+        pagosQuery = pagosQuery.gte('created_at', desdeBuf).lt('created_at', hastaBuf);
       } else {
         pagosQuery = pagosQuery.limit(500);
       }
     }
 
-    const tieneRangoFecha =
-      !query &&
-      ((/^\d{4}-\d{2}-\d{2}$/.test(fechaInicioParam) && /^\d{4}-\d{2}-\d{2}$/.test(fechaFinParam)) ||
-        /^\d{4}-\d{2}-\d{2}$/.test(fecha));
+    const tieneRangoFecha = !query && Boolean(rangoIniYmd && rangoFinYmd);
 
     let rawPagos: any[] = [];
     if (tieneRangoFecha) {
@@ -232,6 +240,46 @@ export async function GET(request: Request) {
         if (chunk.length < step) break;
         from += step;
       }
+
+      // Filtrar por la Fecha de Emisión efectiva del documento dentro de [rangoIniYmd, rangoFinYmd]
+      // (conservando pagos de Retención de IVA y abonos vinculados para su cruce posterior).
+      const toYmdCaracas = (val: any): string => {
+        if (!val) return '';
+        const s = String(val).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        const mDmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+        if (mDmy) return `${mDmy[3]}-${mDmy[2]}-${mDmy[1]}`;
+        const d = new Date(s);
+        return isNaN(d.getTime()) ? '' : new Date(d.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
+      };
+
+      const fechaEmisionEfectiva = (p: any, det: any): string => {
+        if (det?.fecha_emision_override && /^\d{4}-\d{2}-\d{2}/.test(String(det.fecha_emision_override).trim())) {
+          return String(det.fecha_emision_override).trim().slice(0, 10);
+        }
+        const fd = det?.factura_digital || {};
+        if (fd.emitida || fd.numero_documento || fd.numero_control || fd.anulada) {
+          const fFd = toYmdCaracas(fd.fecha_emision) || toYmdCaracas(fd.raw_response?.resultado?.fechaEmision);
+          if (fFd) return fFd;
+        }
+        return toYmdCaracas(p.created_at);
+      };
+
+      rawPagos = rawPagos.filter((p: any) => {
+        if (p.tipo === 'Retencion de IVA') return true;
+        const det = parseDetalles(p.detalles);
+        if (det?.abono_completado || det?.es_abono_integrado || det?.pago_principal_id) return true;
+        const fDoc = fechaEmisionEfectiva(p, det);
+        if (fDoc && fDoc >= rangoIniYmd && fDoc <= rangoFinYmd) return true;
+        // También conservar si alguna factura previa anulada tiene fecha de emisión dentro del rango
+        if (Array.isArray(det?.facturas_digitales_previas)) {
+          return det.facturas_digitales_previas.some((prev: any) => {
+            const fPrev = toYmdCaracas(prev?.fecha_emision) || toYmdCaracas(prev?.raw_response?.resultado?.fechaEmision);
+            return Boolean(fPrev && fPrev >= rangoIniYmd && fPrev <= rangoFinYmd);
+          });
+        }
+        return false;
+      });
     } else {
       const { data, error: pagosErr } = await pagosQuery;
       if (pagosErr) throw pagosErr;
