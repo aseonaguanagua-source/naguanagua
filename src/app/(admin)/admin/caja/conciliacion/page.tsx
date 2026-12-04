@@ -1228,7 +1228,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
       const updatedDet = {
         ...det,
-        analista: det.analista || current_analista,
+        analista: det.analista || det.cajero || det.caja || cajeroOperador.trim() || current_analista,
         correo: correoResponsable,
         telefono: telefonoResponsable,
         fecha_transaccion: fechaTransaccion,
@@ -1481,7 +1481,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           const opMontoNum = parseFloat(String(op.monto || 0)) || 0;
           const opUpdatedDet = {
             ...opDet,
-            analista: updatedDet.analista,
+            analista: opDet.analista || opDet.cajero || opDet.caja || updatedDet.analista,
             fecha_conciliado: new Date().toISOString(),
             ...(opTxFecha ? { fecha_transaccion: opTxFecha } : {}),
             ...(opBancoFecha ? { fecha_banco: opBancoFecha } : {}),
