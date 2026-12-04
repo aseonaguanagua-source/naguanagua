@@ -4768,6 +4768,132 @@ function ContribuyentesPageContent() {
             }}
           />
         )}
+
+        {desvincularModal && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[9999] flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
+              <div className="bg-amber-50 border-b border-amber-200 px-5 py-4 flex items-center justify-between">
+                <div>
+                  <h3 className="font-black text-amber-900 text-base">↗ Desvincular Inmueble</h3>
+                  <p className="text-xs text-amber-800 mt-0.5 font-medium">
+                    {desvincularModal.codigo} · {desvincularModal.desc}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDesvincularModal(null)}
+                  className="text-slate-400 hover:text-slate-700 font-bold text-lg px-2 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    1) Cédula / RIF del nuevo titular *
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={desvincularModal.rif}
+                      onChange={(e) => {
+                        const v = e.target.value.toUpperCase();
+                        setDesvincularModal(prev => prev ? { ...prev, rif: v, encontrado: false } : prev);
+                      }}
+                      onBlur={() => buscarTitularDesvincular(desvincularModal.rif)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          buscarTitularDesvincular(desvincularModal.rif);
+                        }
+                      }}
+                      placeholder="Ej: J-507697428 o V-12345678"
+                      className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase focus:ring-2 focus:ring-amber-400 outline-none"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => buscarTitularDesvincular(desvincularModal.rif)}
+                      disabled={desvincularModal.buscando || desvincularModal.rif.trim().length < 4}
+                      className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      {desvincularModal.buscando ? 'Buscando...' : 'Buscar'}
+                    </button>
+                  </div>
+                  {desvincularModal.encontrado && (
+                    <p className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 mt-1.5">
+                      ✓ Ya está registrado en el sistema — datos cargados automáticamente
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    2) Nombre o Razón Social *
+                  </label>
+                  <input
+                    type="text"
+                    value={desvincularModal.nombre}
+                    onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, nombre: e.target.value.toUpperCase() } : prev)}
+                    placeholder="Ej: EMPRENDIMIENTO ABRIL SILVA"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase focus:ring-2 focus:ring-amber-400 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      3) Teléfono
+                    </label>
+                    <input
+                      type="text"
+                      value={desvincularModal.telefono}
+                      onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, telefono: e.target.value } : prev)}
+                      placeholder="Ej: 0414-1234567"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-400 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      4) Correo Electrónico
+                    </label>
+                    <input
+                      type="email"
+                      value={desvincularModal.correo}
+                      onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, correo: e.target.value } : prev)}
+                      placeholder="correo@ejemplo.com"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-400 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-[11px] text-slate-600">
+                  Se actualizará <strong>únicamente</strong> el inmueble <strong>{desvincularModal.codigo}</strong>. Los demás inmuebles de <strong>{formData?.Identidad}</strong> no serán afectados.
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDesvincularModal(null)}
+                  disabled={desvincularModal.guardando}
+                  className="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-bold text-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmarDesvincularActividad}
+                  disabled={desvincularModal.guardando || !desvincularModal.rif.trim() || !desvincularModal.nombre.trim()}
+                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {desvincularModal.guardando ? 'Guardando...' : 'Confirmar Desvinculación'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -5740,132 +5866,6 @@ function ContribuyentesPageContent() {
                   {isProcessingStatus ? 'Procesando...' : `Confirmar`}
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {desvincularModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[9999] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="bg-amber-50 border-b border-amber-200 px-5 py-4 flex items-center justify-between">
-              <div>
-                <h3 className="font-black text-amber-900 text-base">↗ Desvincular Inmueble</h3>
-                <p className="text-xs text-amber-800 mt-0.5 font-medium">
-                  {desvincularModal.codigo} · {desvincularModal.desc}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDesvincularModal(null)}
-                className="text-slate-400 hover:text-slate-700 font-bold text-lg px-2 cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="p-5 space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  1) Cédula / RIF del nuevo titular *
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={desvincularModal.rif}
-                    onChange={(e) => {
-                      const v = e.target.value.toUpperCase();
-                      setDesvincularModal(prev => prev ? { ...prev, rif: v, encontrado: false } : prev);
-                    }}
-                    onBlur={() => buscarTitularDesvincular(desvincularModal.rif)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        buscarTitularDesvincular(desvincularModal.rif);
-                      }
-                    }}
-                    placeholder="Ej: J-507697428 o V-12345678"
-                    className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase focus:ring-2 focus:ring-amber-400 outline-none"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => buscarTitularDesvincular(desvincularModal.rif)}
-                    disabled={desvincularModal.buscando || desvincularModal.rif.trim().length < 4}
-                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                  >
-                    {desvincularModal.buscando ? 'Buscando...' : 'Buscar'}
-                  </button>
-                </div>
-                {desvincularModal.encontrado && (
-                  <p className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 mt-1.5">
-                    ✓ Ya está registrado en el sistema — datos cargados automáticamente
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  2) Nombre o Razón Social *
-                </label>
-                <input
-                  type="text"
-                  value={desvincularModal.nombre}
-                  onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, nombre: e.target.value.toUpperCase() } : prev)}
-                  placeholder="Ej: EMPRENDIMIENTO ABRIL SILVA"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm uppercase focus:ring-2 focus:ring-amber-400 outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    3) Teléfono
-                  </label>
-                  <input
-                    type="text"
-                    value={desvincularModal.telefono}
-                    onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, telefono: e.target.value } : prev)}
-                    placeholder="Ej: 0414-1234567"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-400 outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    4) Correo Electrónico
-                  </label>
-                  <input
-                    type="email"
-                    value={desvincularModal.correo}
-                    onChange={(e) => setDesvincularModal(prev => prev ? { ...prev, correo: e.target.value } : prev)}
-                    placeholder="correo@ejemplo.com"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-400 outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-[11px] text-slate-600">
-                Se actualizará <strong>únicamente</strong> el inmueble <strong>{desvincularModal.codigo}</strong>. Los demás inmuebles de <strong>{formData?.Identidad}</strong> no serán afectados.
-              </div>
-            </div>
-
-            <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDesvincularModal(null)}
-                disabled={desvincularModal.guardando}
-                className="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-bold text-xs cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={confirmarDesvincularActividad}
-                disabled={desvincularModal.guardando || !desvincularModal.rif.trim() || !desvincularModal.nombre.trim()}
-                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs disabled:opacity-50 cursor-pointer"
-              >
-                {desvincularModal.guardando ? 'Guardando...' : 'Confirmar Desvinculación'}
-              </button>
             </div>
           </div>
         </div>
