@@ -265,20 +265,47 @@ export async function GET(request: Request) {
         return toYmdCaracas(p.created_at);
       };
 
-      rawPagos = rawPagos.filter((p: any) => {
-        if (p.tipo === 'Retencion de IVA') return true;
+      // Paso 1: identificar los pagos principales cuya Fecha de Emisión cae estrictamente en [rangoIniYmd, rangoFinYmd]
+      const inRangeMainIds = new Set<string>();
+      const parsedDetMap = new Map<string, any>();
+      for (const p of rawPagos) {
         const det = parseDetalles(p.detalles);
-        if (det?.abono_completado || det?.es_abono_integrado || det?.pago_principal_id) return true;
+        parsedDetMap.set(String(p.id), det);
+        if (p.tipo === 'Retencion de IVA') continue;
+        const esHijoSec = Boolean(
+          (det?.pago_principal_id && String(det.pago_principal_id) !== String(p.id)) ||
+          det?.es_pago_adicional === true ||
+          det?.factura_digital?.es_pago_adicional === true ||
+          det?.factura_digital?.es_copia_integrada === true ||
+          (det?.es_abono && det?.abono_completado && det?.completado_con_pago_id && String(det.completado_con_pago_id) !== String(p.id))
+        );
+        if (esHijoSec) continue;
+
         const fDoc = fechaEmisionEfectiva(p, det);
-        if (fDoc && fDoc >= rangoIniYmd && fDoc <= rangoFinYmd) return true;
-        // También conservar si alguna factura previa anulada tiene fecha de emisión dentro del rango
-        if (Array.isArray(det?.facturas_digitales_previas)) {
-          return det.facturas_digitales_previas.some((prev: any) => {
-            const fPrev = toYmdCaracas(prev?.fecha_emision) || toYmdCaracas(prev?.raw_response?.resultado?.fechaEmision);
-            return Boolean(fPrev && fPrev >= rangoIniYmd && fPrev <= rangoFinYmd);
-          });
+        const enRangoActual = Boolean(fDoc && fDoc >= rangoIniYmd && fDoc <= rangoFinYmd);
+        const enRangoPrevia = Array.isArray(det?.facturas_digitales_previas) && det.facturas_digitales_previas.some((prev: any) => {
+          const fPrev = toYmdCaracas(prev?.fecha_emision) || toYmdCaracas(prev?.raw_response?.resultado?.fechaEmision);
+          return Boolean(fPrev && fPrev >= rangoIniYmd && fPrev <= rangoFinYmd);
+        });
+        if (enRangoActual || enRangoPrevia) {
+          inRangeMainIds.add(String(p.id));
         }
-        return false;
+      }
+
+      // Paso 2: conservar ÚNICAMENTE los pagos principales en rango + retenciones/abonos vinculados a esos pagos principales
+      rawPagos = rawPagos.filter((p: any) => {
+        const pidStr = String(p.id);
+        if (inRangeMainIds.has(pidStr)) return true;
+        const det = parsedDetMap.get(pidStr) || {};
+        if (p.tipo === 'Retencion de IVA') {
+          return Boolean(det?.pago_vinculado && inRangeMainIds.has(String(det.pago_vinculado)));
+        }
+        const parentRef =
+          (det?.pago_principal_id && String(det.pago_principal_id) !== pidStr ? String(det.pago_principal_id) : '') ||
+          (det?.completado_con_pago_id && String(det.completado_con_pago_id) !== pidStr ? String(det.completado_con_pago_id) : '') ||
+          (det?.pago_integrador_id && String(det.pago_integrador_id) !== pidStr ? String(det.pago_integrador_id) : '') ||
+          (det?.factura_digital?.pago_principal_id && String(det.factura_digital.pago_principal_id) !== pidStr ? String(det.factura_digital.pago_principal_id) : '');
+        return Boolean(parentRef && inRangeMainIds.has(parentRef));
       });
     } else {
       const { data, error: pagosErr } = await pagosQuery;
