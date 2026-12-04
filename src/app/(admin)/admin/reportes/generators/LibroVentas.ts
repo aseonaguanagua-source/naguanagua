@@ -303,8 +303,14 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
   let basePagos = pagosFiltrados;
   if (/^\d{4}-\d{2}-\d{2}$/.test(fIni) && /^\d{4}-\d{2}-\d{2}$/.test(fFin)) {
     try {
-      const desdeIso = new Date(`${fIni}T00:00:00.000-04:00`).toISOString();
-      const hastaIso = new Date(`${fFin}T23:59:59.999-04:00`).toISOString();
+      // Ampliar ventana de consulta +-7 días sobre created_at para capturar facturas cuya Fecha Doc. (fecha_emision)
+      // cae dentro de [fIni, fFin] aunque el pago se haya registrado días antes/después; luego se filtra estrictamente por fechaEmisionDoc.
+      const dIniBuf = new Date(`${fIni}T00:00:00.000-04:00`);
+      dIniBuf.setUTCDate(dIniBuf.getUTCDate() - 7);
+      const dFinBuf = new Date(`${fFin}T23:59:59.999-04:00`);
+      dFinBuf.setUTCDate(dFinBuf.getUTCDate() + 7);
+      const desdeIso = dIniBuf.toISOString();
+      const hastaIso = dFinBuf.toISOString();
       const fetched: any[] = [];
       let from = 0;
       const step = 1000;
@@ -483,10 +489,14 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
       (det.nota_credito_digital && !det.nota_credito_digital.manual)
     );
     if (docActual || ctrlActual || fd.emitida || ncFiscalActual || infoAudit?.numero_factura) {
-      const keyActual = `${docActual}::${ctrlActual}`;
-      if (!(docActual || ctrlActual) || !docsYaIncluidos.has(keyActual)) {
-        if (docActual || ctrlActual) docsYaIncluidos.add(keyActual);
-        ventas.push(p);
+      const fDocActual = fechaEmisionDoc(p, det);
+      const enRangoActual = !(fIni && fFin && fDocActual && (fDocActual < fIni || fDocActual > fFin));
+      if (enRangoActual) {
+        const keyActual = `${docActual}::${ctrlActual}`;
+        if (!(docActual || ctrlActual) || !docsYaIncluidos.has(keyActual)) {
+          if (docActual || ctrlActual) docsYaIncluidos.add(keyActual);
+          ventas.push(p);
+        }
       }
     }
 
@@ -496,12 +506,7 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
       const keyPrev = `${docPrev}::${ctrlPrev}`;
       if (docsYaIncluidos.has(keyPrev)) return;
 
-      const fPagoIso = fechaISO(p.created_at);
-      if (fIni && fFin && fPagoIso && (fPagoIso < fIni || fPagoIso > fFin)) {
-        return;
-      }
-      docsYaIncluidos.add(keyPrev);
-      ventas.push({
+      const prevRow = {
         ...p,
         id: `${p.id}_prev_${idxPrev}`,
         _pagoOriginalId: p.id,
@@ -516,11 +521,21 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
             nota_credito: prev?.nota_credito || det.nota_credito_digital || { numero_documento: 'ANULADA-REEMITIDA' },
           },
         },
-      });
+      };
+      const fDocPrev = fechaEmisionDoc(prevRow, prevRow.detalles);
+      if (fIni && fFin && fDocPrev && (fDocPrev < fIni || fDocPrev > fFin)) {
+        return;
+      }
+      docsYaIncluidos.add(keyPrev);
+      ventas.push(prevRow);
     });
   });
 
-  ventas.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  ventas.sort((a, b) => {
+    const fa = fechaEmisionDoc(a);
+    const fb = fechaEmisionDoc(b);
+    return fa !== fb ? fa.localeCompare(fb) : String(a.created_at).localeCompare(String(b.created_at));
+  });
 
   // Inmuebles de los pagos (para el desglose fiscal)
   const inmMap = await cargarInmMapPagos(ventas);
