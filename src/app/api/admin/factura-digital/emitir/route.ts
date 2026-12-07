@@ -352,9 +352,10 @@ export async function POST(request: Request) {
     if (typeof detPago === 'string') { try { detPago = JSON.parse(detPago); } catch { detPago = {}; } }
 
     const esVinculoAutomaticoSinGrupo = Boolean(detPago?.vinculado_a_referencia) && !pagoRow?.grupo_pago;
-    if (!esVinculoAutomaticoSinGrupo && (detPago?.es_pago_adicional === true || Boolean(detPago?.pago_principal_id))) {
+    const apuntaAOtroPrincipal = Boolean(detPago?.pago_principal_id && String(detPago.pago_principal_id) !== String(pagoId));
+    if (!esVinculoAutomaticoSinGrupo && (detPago?.es_pago_adicional === true || apuntaAOtroPrincipal)) {
       let principalRealmenteActivo = Boolean(pagoRow?.grupo_pago);
-      if (detPago?.pago_principal_id) {
+      if (apuntaAOtroPrincipal) {
         const { data: pRow } = await supabase
           .from('pagos_reportados')
           .select('id, estado')
