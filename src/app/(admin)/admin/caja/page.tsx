@@ -1325,10 +1325,27 @@ export default function CajaPage() {
             const codBuscadoUpper = isCodeFormat && (user.CodCont || user.cod_cont)
               ? String(user.CodCont || user.cod_cont).trim().toUpperCase().split(/\s+/)[0]
               : '';
-            const codigosPropiosUpper = new Set(
-              (activeInmFresh || []).map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean)
-            );
-            if (codBuscadoUpper) codigosPropiosUpper.add(codBuscadoUpper);
+            let codigosPropiosUpper: Set<string>;
+            if (codBuscadoUpper) {
+              // Al buscar por un código específico, restringir las Notas de Crédito a ese local y sus actividades hijas/padre unificadas
+              const searchedInm = (activeInmFresh || []).find(
+                (i: any) => String(i.inmueble || '').trim().toUpperCase() === codBuscadoUpper
+              );
+              const padreDeBuscado = searchedInm?.padre_id ? String(searchedInm.padre_id).trim().toUpperCase() : '';
+              codigosPropiosUpper = new Set<string>([codBuscadoUpper]);
+              if (padreDeBuscado) codigosPropiosUpper.add(padreDeBuscado);
+              for (const i of (activeInmFresh || [])) {
+                const cod = String(i.inmueble || '').trim().toUpperCase();
+                const pid = String(i.padre_id || '').trim().toUpperCase();
+                if (cod && (pid === codBuscadoUpper || (padreDeBuscado && pid === padreDeBuscado))) {
+                  codigosPropiosUpper.add(cod);
+                }
+              }
+            } else {
+              codigosPropiosUpper = new Set(
+                (activeInmFresh || []).map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean)
+              );
+            }
 
             saldoNotasVigentes = docsNC.reduce((acc: number, d: any) => {
               let det: any = {};
