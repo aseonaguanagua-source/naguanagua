@@ -399,15 +399,32 @@ export async function restaurarSaldoFavorAplicado(
   const sinGuion = id.replace(/-/g, '');
   const conGuion = /^[VEJPG]\d/.test(sinGuion) ? `${sinGuion[0]}-${sinGuion.slice(1)}` : id;
   const codTargetUpper = codigoInmueble ? String(codigoInmueble).trim().toUpperCase() : '';
-  const targetTokens = codTargetUpper ? codTargetUpper.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : [];
-  const docIdents = [...new Set([id, sinGuion, conGuion, ...targetTokens].filter(Boolean))];
+  const baseTargetTokens = codTargetUpper ? codTargetUpper.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : [];
+  const targetTokensSet = new Set<string>(baseTargetTokens);
 
   try {
+    // Expandir targetTokens con actividades hijas/padre unificadas del mismo local (ej. URB033350 <-> URB007521)
+    if (baseTargetTokens.length > 0) {
+      const { data: relInms } = await client
+        .from('inmuebles')
+        .select('inmueble, padre_id')
+        .or(`inmueble.in.(${baseTargetTokens.join(',')}),padre_id.in.(${baseTargetTokens.join(',')})`);
+      for (const r of relInms || []) {
+        const c = String(r.inmueble || '').trim().toUpperCase();
+        const p = String(r.padre_id || '').trim().toUpperCase();
+        if (c) targetTokensSet.add(c);
+        if (p) targetTokensSet.add(p);
+      }
+    }
+    const targetTokens = Array.from(targetTokensSet);
+    const docIdents = [...new Set([id, sinGuion, conGuion, ...targetTokens].filter(Boolean))];
+
     if (docIdents.length > 0) {
       const { data: docs } = await client
         .from('documentos')
         .select('id, estado, identidad, detalles')
         .eq('tipo', 'Nota de Credito')
+        .in('estado', ['Aplicada', 'Vigente'])
         .in('identidad', docIdents)
         .order('created_at', { ascending: false });
 
