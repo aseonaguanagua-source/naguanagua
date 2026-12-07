@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { parseMontoVE } from '@/lib/parseMontoVE';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -133,7 +134,7 @@ const parseMontoNum = (val: any): number => {
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
   }
   if (s.includes(',') && !s.includes('.')) {
-    const n = parseFloat(s.replace(',', '.'));
+    const n = parseMontoVE(s);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
   }
   const n = parseFloat(s.replace(/[^0-9.-]/g, ''));

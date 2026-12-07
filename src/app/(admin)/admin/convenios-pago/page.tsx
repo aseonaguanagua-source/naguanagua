@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect } from 'react';
+import { parseMontoVE } from '@/lib/parseMontoVE';
 import { DataTable } from '@/components/DataTable';
 import { Handshake, FileEdit, Plus, X, Search, Upload, Ban } from 'lucide-react';
 import { useAppContext } from '@/store/AppContext';
@@ -947,7 +948,7 @@ export default function ConveniosPagoPage() {
                                 const raw = e.target.value;
                                 setTasaInput(raw);
                                 setNotaTasaFecha('');
-                                const parsed = parseFloat(raw.replace(',', '.'));
+                                const parsed = parseMontoVE(raw);
                                 if (!isNaN(parsed) && parsed > 10) {
                                   aplicarNuevaTasaConvenio(parsed);
                                 }

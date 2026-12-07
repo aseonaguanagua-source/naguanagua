@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 
-export async function GET() {
-  // Script de fix deshabilitado en producción — solo usar vía Supabase Studio
-  return NextResponse.json({ error: 'Fix endpoint disabled. Use Supabase Studio for manual corrections.' }, { status: 403 });
-}
+const disabled = () =>
+  NextResponse.json({ error: 'Endpoint de parche temporal deshabilitado por seguridad.' }, { status: 410 });
+
+export const GET = disabled;
+export const POST = disabled;
+export const PATCH = disabled;
+export const DELETE = disabled;

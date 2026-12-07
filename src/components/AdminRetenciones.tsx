@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { parseMontoVE } from '@/lib/parseMontoVE';
 import { supabase } from '@/lib/supabase';
 import {
   FileText, CheckCircle2, XCircle, Clock, Eye, Send,
@@ -115,9 +116,9 @@ export default function AdminRetenciones() {
           numero_planilla: editForm.numero_planilla.trim(),
           periodo: editForm.periodo.trim(),
           fecha_planilla: editForm.fecha_planilla.trim(),
-          monto_base: parseFloat(String(editForm.monto_base).replace(',', '.')) || 0,
-          monto_iva: parseFloat(String(editForm.monto_iva).replace(',', '.')) || 0,
-          monto_retenido: parseFloat(String(editForm.monto_retenido).replace(',', '.')) || 0,
+          monto_base: parseMontoVE(editForm.monto_base) || 0,
+          monto_iva: parseMontoVE(editForm.monto_iva) || 0,
+          monto_retenido: parseMontoVE(editForm.monto_retenido) || 0,
           factura_control: selected.factura_control,
           codigo_retencion: selected.codigo_retencion,
           identidad: selected.identidad,

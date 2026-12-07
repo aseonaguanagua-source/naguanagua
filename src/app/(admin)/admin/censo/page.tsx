@@ -1,5 +1,6 @@
 'use client';
 import React, { useState } from 'react';
+import { parseMontoVE } from '@/lib/parseMontoVE';
 import { useAppContext } from '@/store/AppContext';
 import { Save, AlertCircle, CheckCircle, Calendar, MapPin, Calculator } from 'lucide-react';
 import Select from 'react-select';
@@ -773,7 +774,7 @@ export default function CensoPage() {
                   {bcvRate && (
                     <div className="flex justify-between items-center text-sm bg-indigo-100/50 p-2 rounded">
                       <span className="text-indigo-800 font-medium">Equivalente Estimado (Bs):</span>
-                      <span className="font-bold text-indigo-700">Bs. {(calculoDetalle.factor * parseFloat(bcvRate.replace(',', '.'))).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+                      <span className="font-bold text-indigo-700">Bs. {(calculoDetalle.factor * parseMontoVE(bcvRate)).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
                     </div>
                   )}
                   

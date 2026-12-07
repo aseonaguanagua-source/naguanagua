@@ -1,5 +1,6 @@
 'use client';
 import { getIdentidadVariantsExact, getIdentidadVariants } from '@/lib/formatters';
+import { parseMontoVE } from '@/lib/parseMontoVE';
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { DataTable } from '@/components/DataTable';
@@ -3366,7 +3367,7 @@ function ContribuyentesPageContent() {
 
       // Insert new recibo for the new balance if > 0
       if (deudaMMV > 0) {
-        const tasaOficial = bcvRate ? parseFloat(bcvRate.replace(',', '.')) : 1;
+        const tasaOficial = bcvRate ? parseMontoVE(bcvRate) : 1;
         const montoBs = (deudaMMV * tasaOficial).toFixed(2);
         
         const facturaData = {
@@ -5688,7 +5689,7 @@ function ContribuyentesPageContent() {
         recibosGlobal={recibos}
         conveniosGlobal={convenios}
         tcmmv={tcmmv || 1}
-        bcvRate={bcvRate ? parseFloat(bcvRate.replace(',', '.')) : (tcmmv || 1)}
+        bcvRate={bcvRate ? parseMontoVE(bcvRate) : (tcmmv || 1)}
         economicActivitiesBase={economicActivitiesBase}
         onImprimirEstadoDeCuenta={imprimirEstadoDeCuenta}
         onGenerarSolvencia={(row, targetInmueble) => generarSolvenciaIndividual(row, targetInmueble || 'general')}
