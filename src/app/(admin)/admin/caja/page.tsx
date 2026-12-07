@@ -1359,7 +1359,13 @@ export default function CajaPage() {
               if (isTrueCondoNote && !user.es_condominio && !matchesOwnCode) return acc;
               // Si la nota apunta a códigos de local específicos y ninguno coincide con los códigos del contribuyente consultado, no mezclarla
               if (docInmTokens.length > 0 && codigosPropiosUpper.size > 0 && !matchesOwnCode) return acc;
-              const m = parseFloat(String(det.monto_bs ?? det.monto ?? '0').replace(/,/g, '.')) || 0;
+              const rawM = det.monto_bs ?? det.monto ?? '0';
+              const strM = String(rawM).trim();
+              const m = typeof rawM === 'number'
+                ? (isFinite(rawM) ? rawM : 0)
+                : (strM.includes(',') && strM.includes('.')
+                    ? parseFloat(strM.lastIndexOf(',') > strM.lastIndexOf('.') ? strM.replace(/\./g, '').replace(',', '.') : strM.replace(/,/g, '')) || 0
+                    : parseFloat(strM.replace(',', '.')) || 0);
               return acc + (m > 0 ? m : 0);
             }, 0);
           }

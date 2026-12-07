@@ -238,7 +238,18 @@ export function montosPago(p: any, det: any, inmMap: Map<string, any>, retConoci
       rcTotal += tot;
     });
     if (rcTotal > 0) {
-      const retCalculada = retConocida > 0 ? retConocida : (rcIva > 0 ? r2(rcIva * 0.75) : 0);
+      const codsPago = codigosDePago(det, p);
+      const esAgenteRet =
+        det?.agente_retencion === true ||
+        Number(det?.monto_retencion_iva || det?.retencion_iva || 0) > 0 ||
+        codsPago.some((c: string) => inmMap.get(String(c).trim().toUpperCase())?.agente_retencion === true);
+      const retExplicita = Number(det?.monto_retencion_iva || det?.retencion_iva || 0) || 0;
+      const retCalculada =
+        retConocida > 0
+          ? retConocida
+          : retExplicita > 0
+            ? retExplicita
+            : (esAgenteRet && rcIva > 0 ? r2(rcIva * 0.75) : 0);
       return {
         base: r2(rcBase),
         iva: r2(rcIva),

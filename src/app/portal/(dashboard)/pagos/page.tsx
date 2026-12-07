@@ -1108,6 +1108,8 @@ export default function DondePagarPage() {
         : undefined;
 
       if (!matchedGroup) {
+        // Si la NC apunta a un código de inmueble específico que no está entre los locales visibles, NO asignarla a otro local distinto
+        if (targetCode) return;
         matchedGroup = nonCondoGroups[0];
       }
       if (!matchedGroup) return;

@@ -222,26 +222,28 @@ export async function POST(request: Request) {
           .eq('estado', 'Vigente')
           .in('identidad', docIdentsCheck);
 
+        const parseMontoVE = (v: any): number => {
+          if (typeof v === 'number') return isFinite(v) ? v : 0;
+          const s = String(v ?? '0').trim();
+          if (!s) return 0;
+          if (s.includes(',') && s.includes('.')) {
+            return parseFloat(s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')) || 0;
+          }
+          if (s.includes(',')) return parseFloat(s.replace(',', '.')) || 0;
+          return parseFloat(s) || 0;
+        };
         const seenIds = new Set<string>();
         const totalDocsDB = (docsVig || []).reduce((acc: number, d: any) => {
           if (!d?.id || seenIds.has(d.id)) return acc;
           seenIds.add(d.id);
           let det: any = {};
           try { det = typeof d.detalles === 'string' ? JSON.parse(d.detalles) : (d.detalles || {}); } catch {}
-          const m = parseFloat(String(det.monto_bs ?? det.monto ?? '0').replace(/,/g, '.')) || 0;
+          const m = parseMontoVE(det.monto_bs ?? det.monto ?? '0');
           return acc + (m > 0 ? m : 0);
         }, 0);
 
-        // Si no está todo en documentos, corroborar también en inmuebles.saldo_favor_bs
-        let totalDisponibleDB = totalDocsDB;
-        if (totalDisponibleDB + 0.05 < saldoFavorUsado) {
-          const { data: inmsSaldo } = await supabase
-            .from('inmuebles')
-            .select('saldo_favor_bs')
-            .in('identidad', docIdentsCheck);
-          const sumInmsSaldo = (inmsSaldo || []).reduce((acc: number, i: any) => acc + (parseFloat(String(i.saldo_favor_bs || 0)) || 0), 0);
-          totalDisponibleDB = Math.max(totalDisponibleDB, sumInmsSaldo, totalDocsDB + sumInmsSaldo);
-        }
+        // Únicamente las Notas de Crédito vigentes en `documentos` son la fuente autoritativa (nunca sumar inmuebles.saldo_favor_bs para evitar doble conteo 2x/4x)
+        const totalDisponibleDB = Math.round(totalDocsDB * 100) / 100;
 
         if (totalDisponibleDB + 0.05 < saldoFavorUsado) {
           return NextResponse.json(

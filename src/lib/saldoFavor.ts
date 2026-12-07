@@ -446,10 +446,20 @@ export async function restaurarSaldoFavorAplicado(
         // NUNCA restaurar una Nota de Crédito cuyo origen sea una Retención de IVA (solo se restauran notas de crédito reales por excedente/pago)
         if (String(det.modalidad_origen || '').toLowerCase() === 'retencion_iva') continue;
 
-        const montoOrig = parseFloat(String(det.monto_original ?? det.monto_bs ?? det.monto ?? '0').replace(/,/g, '.')) || 0;
+        const parseMontoVE = (v: any): number => {
+          if (typeof v === 'number') return isFinite(v) ? v : 0;
+          const s = String(v ?? '0').trim();
+          if (!s) return 0;
+          if (s.includes(',') && s.includes('.')) {
+            return parseFloat(s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')) || 0;
+          }
+          if (s.includes(',')) return parseFloat(s.replace(',', '.')) || 0;
+          return parseFloat(s) || 0;
+        };
+        const montoOrig = parseMontoVE(det.monto_original ?? det.monto_bs ?? det.monto ?? '0');
         const montoActual = doc.estado === 'Aplicada'
           ? 0
-          : (parseFloat(String(det.monto_bs ?? det.monto ?? '0').replace(/,/g, '.')) || 0);
+          : parseMontoVE(det.monto_bs ?? det.monto ?? '0');
         const capacidadRestaurar = Math.max(0, Math.round((montoOrig - montoActual) * 100) / 100);
 
         if (doc.estado === 'Aplicada' || capacidadRestaurar > 0.009) {
