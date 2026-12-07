@@ -171,34 +171,8 @@ export default function DondePagarPage() {
         (docsNC || []).forEach(pushUniqueDoc);
       }
 
-      // 3. Incluir también saldos a favor directos en catastro (inmuebles.saldo_favor_bs) si no están en documentos
-      (inmsList || []).forEach((inm: any) => {
-        const sBs = parseFloat(String(inm?.saldo_favor_bs || 0)) || 0;
-        if (sBs > 0.01) {
-          const inmCode = String(inm?.inmueble || '').trim().toUpperCase();
-          const yaExiste = deduped.some((d: any) => {
-            let det: any = {};
-            try { det = typeof d.detalles === 'string' ? JSON.parse(d.detalles) : (d.detalles || {}); } catch {}
-            const cod = String(det?.codigo_inmueble || det?.cod_inmueble || d?.identidad || '').trim().toUpperCase();
-            return cod === inmCode || Math.abs((parseFloat(det?.monto_bs || det?.monto || 0)) - sBs) < 0.01;
-          });
-          if (!yaExiste) {
-            deduped.push({
-              id: `inm_saldo_${inm.id || inmCode}`,
-              identidad: primaryIdent || cleanDoc,
-              tipo: 'Nota de Credito',
-              estado: 'Vigente',
-              detalles: {
-                monto: sBs,
-                monto_bs: sBs,
-                codigo_inmueble: inmCode,
-                motivo: `Saldo a favor registrado en catastro (${inmCode})`
-              }
-            });
-          }
-        }
-      });
-
+      // 3. Únicamente las Notas de Crédito con estado 'Vigente' en `documentos` son la fuente autoritativa.
+      // No sintetizar notas desde `inmuebles.saldo_favor_bs` para evitar saldos fantasma o multiplicados (2x/4x).
       setNotasCreditoVigentes(deduped);
     } catch (e) {
       console.warn('Error consultando notas de crédito vigentes en portal:', e);

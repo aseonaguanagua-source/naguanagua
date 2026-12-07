@@ -2033,12 +2033,18 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             ? (det.condominio?.nombre || det.contribuyente || pago.identidad)
             : (lineasCondoArr[0]?.propietario || det.contribuyente || contribInfo?.contribuyente || contribInfo?.Contribuyente || pago.identidad);
 
+          // Verificar cualquier Nota de Crédito previa (Vigente, Aplicada o Anulada) para esta referencia o pago_id,
+          // evitando que al re-guardar o editar un pago se cree una segunda Nota de Crédito duplicada.
+          const refKeyNC = String(refFinal || pago.referencia || '').trim();
+          const orFilterNC = [
+            `detalles.ilike.%${pago.id}%`,
+            ...(refKeyNC ? [`detalles.ilike.%${refKeyNC}%`] : []),
+          ].join(',');
           const { data: existingNC } = await supabase
             .from('documentos')
-            .select('id')
+            .select('id, estado')
             .eq('tipo', 'Nota de Credito')
-            .eq('estado', 'Vigente')
-            .ilike('detalles', `%${refFinal || pago.referencia || pago.id}%`)
+            .or(orFilterNC)
             .limit(1);
 
           if (!existingNC || existingNC.length === 0) {
