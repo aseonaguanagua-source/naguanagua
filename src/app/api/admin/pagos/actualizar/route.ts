@@ -270,9 +270,8 @@ export async function POST(req: Request) {
                     .replace(/\s*\[PERIODOS_EXCLUIDOS:[^\]]*\]/gi, '')
                     .trim() || null;
                 }
-                if (usoSaldoFavorEnPago || prev.saldo_favor_bs !== undefined) {
-                  updInm.saldo_favor_bs = parseFloat(String(prev.saldo_favor_bs || 0)) || 0;
-                }
+                // NO restaurar `saldo_favor_bs` desde el snapshot viejo de `deuda_previa` (puede estar desfasado);
+                // la restauración real de Notas de Crédito y `saldo_favor_bs` la ejecuta `restaurarSaldoFavorAplicado`.
                 if (prev.id) await sb.from('inmuebles').update(updInm).eq('id', prev.id);
                 else if (prev.inmueble) await sb.from('inmuebles').update(updInm).eq('inmueble', prev.inmueble);
                 if (prev.inmueble) codsInmRestaurados.add(String(prev.inmueble).toUpperCase());
@@ -564,8 +563,8 @@ export async function POST(req: Request) {
             const sinGRest = rawIdentRest.replace(/-/g, '');
             const conGRest = /^[VEJPG]\d/.test(sinGRest) ? `${sinGRest[0]}-${sinGRest.slice(1)}` : rawIdentRest;
             const identRest = conGRest || rawIdentRest;
-            const prevListaSnap = Array.isArray(detP?.deuda_previa) ? detP.deuda_previa : [];
-            const yaRestauroInmSaldo = habiaDescontadoDeuda && prevListaSnap.some((p: any) => p && p.saldo_favor_bs !== undefined);
+            // Siempre delegar la acreditación exacta a restaurarSaldoFavorAplicado (sin sobrescribir desde snapshot viejo)
+            const yaRestauroInmSaldo = false;
 
             const notasPorInm = detP?.notas_credito_por_inmueble && typeof detP.notas_credito_por_inmueble === 'object'
               ? detP.notas_credito_por_inmueble

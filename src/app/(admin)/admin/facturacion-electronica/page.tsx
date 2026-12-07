@@ -393,6 +393,17 @@ export default function FacturacionElectronicaPage() {
     return 'Transferencia';
   };
 
+  const parseMontoVE = (v: any): number => {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    const s = String(v ?? '0').trim();
+    if (!s) return 0;
+    if (s.includes(',') && s.includes('.')) {
+      return parseFloat(s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')) || 0;
+    }
+    if (s.includes(',')) return parseFloat(s.replace(',', '.')) || 0;
+    return parseFloat(s) || 0;
+  };
+
   const deduplicarFormasPagoUI = (lista: any[]): any[] => {
     if (!Array.isArray(lista)) return [];
     const seen = new Set<string>();
@@ -403,7 +414,7 @@ export default function FacturacionElectronicaPage() {
         .replace(/\s*\(\+[^)]*\)/g, '')
         .trim()
         .replace(/^0+/, '') || String(fp.referencia || '').trim();
-      const montoCents = Math.round((parseFloat(String(fp.monto ?? 0).replace(',', '.')) || 0) * 100);
+      const montoCents = Math.round((parseMontoVE(fp.monto ?? 0) || 0) * 100);
       const key = `${refClean.toUpperCase()}_${montoCents}`;
       if (refClean && seen.has(key)) continue;
       if (refClean) seen.add(key);
@@ -430,7 +441,7 @@ export default function FacturacionElectronicaPage() {
           banco: String(fp.banco || emitBanco || '').trim(),
           referencia: String(fp.referencia || '').trim(),
           fecha: String(fp.fecha || fp.fechaTransaccion || fDef).slice(0, 10) || fDef,
-          monto: (parseFloat(String(fp.monto ?? 0).replace(',', '.')) || 0).toFixed(2),
+          monto: (parseMontoVE(fp.monto ?? 0) || 0).toFixed(2),
         }))
       );
       return;
@@ -1224,7 +1235,7 @@ export default function FacturacionElectronicaPage() {
     const todosTienenMontoReal = Boolean(
       rawFps &&
       rawFps.length > 1 &&
-      rawFps.every((fp: any) => (parseFloat(String(fp?.monto ?? 0).replace(',', '.')) || 0) > 0)
+      rawFps.every((fp: any) => (parseMontoVE(fp?.monto ?? 0) || 0) > 0)
     );
 
     if (rawFps && todosTienenMontoReal) {
@@ -1234,7 +1245,7 @@ export default function FacturacionElectronicaPage() {
           banco: String(fp.banco || bancoDesc || '').trim(),
           referencia: String(fp.referencia || '').trim(),
           fecha: String(fp.fecha || fp.fechaTransaccion || fechaTxDefault).slice(0, 10) || fechaTxDefault,
-          monto: (parseFloat(String(fp.monto ?? 0).replace(',', '.')) || 0).toFixed(2),
+          monto: (parseMontoVE(fp.monto ?? 0) || 0).toFixed(2),
         }))
       );
     } else {
@@ -1378,7 +1389,7 @@ export default function FacturacionElectronicaPage() {
               .reduce((s: number, x: any) => s + (parseFloat(String(x?.monto || 0)) || 0), 0)
           : 0;
         const sumFpMultiEmit = emitFormasPagoMultiples.length > 1
-          ? emitFormasPagoMultiples.reduce((s, x) => s + (parseFloat(String(x.monto || '0').replace(',', '.')) || 0), 0)
+          ? emitFormasPagoMultiples.reduce((s, x) => s + (parseMontoVE(x.monto || '0') || 0), 0)
           : 0;
         const mRetEmit = emitEsRetencion
           ? (parseFloat(String(selectedPagoForEmit?.montoRetencion ?? selectedPagoForEmit?.detalles?.monto_retencion_iva ?? selectedPagoForEmit?.detalles?.retencion_iva ?? 0)) || Math.round(iva * 0.75 * 100) / 100)
@@ -1445,7 +1456,7 @@ export default function FacturacionElectronicaPage() {
                   banco: (fp.banco || '').trim(),
                   referencia: (fp.referencia || '').trim(),
                   fecha: fp.fecha ? `${fixYMD(fp.fecha)}T12:00:00-04:00` : (fPagoFinal ? `${fPagoFinal}T12:00:00-04:00` : new Date().toISOString()),
-                  monto: parseFloat(String(fp.monto || '0').replace(',', '.')) || 0,
+                  monto: parseMontoVE(fp.monto || '0') || 0,
                 }))
                 .filter(fp => fp.monto > 0)
             : [{
@@ -2940,7 +2951,7 @@ export default function FacturacionElectronicaPage() {
                       </div>
                     </>
                   ) : (() => {
-                    const sumaMulti = emitFormasPagoMultiples.reduce((acc, it) => acc + (parseFloat(String(it.monto || '0').replace(',', '.')) || 0), 0);
+                    const sumaMulti = emitFormasPagoMultiples.reduce((acc, it) => acc + (parseMontoVE(it.monto || '0') || 0), 0);
                     const baseActual = parseFloat(ajusteMontoServicio) || 0;
                     const multaActual = emitLlevaMulta ? (parseFloat(ajusteMontoMulta) || 0) : 0;
                     const ivaActual = parseFloat((baseActual * 0.16).toFixed(2));
@@ -2988,14 +2999,14 @@ export default function FacturacionElectronicaPage() {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        const otros = emitFormasPagoMultiples.reduce((s, item, i) => i === idx ? s : s + (parseFloat(String(item.monto || '0').replace(',', '.')) || 0), 0);
+                                        const otros = emitFormasPagoMultiples.reduce((s, item, i) => i === idx ? s : s + (parseMontoVE(item.monto || '0') || 0), 0);
                                         const resto = Math.max(0, Math.round((metaFactura - otros) * 100) / 100);
                                         setEmitFormasPagoMultiples(prev => prev.map((item, i) => i === idx ? { ...item, monto: resto.toFixed(2) } : item));
                                       }}
                                       className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded cursor-pointer"
                                       title="Asignar la diferencia restante a este pago para cuadrar el total de la factura"
                                     >
-                                      Cuadrar resto (Bs. {fmtBs(Math.max(0, metaFactura - emitFormasPagoMultiples.reduce((s, item, i) => i === idx ? s : s + (parseFloat(String(item.monto || '0').replace(',', '.')) || 0), 0)))})
+                                      Cuadrar resto (Bs. {fmtBs(Math.max(0, metaFactura - emitFormasPagoMultiples.reduce((s, item, i) => i === idx ? s : s + (parseMontoVE(item.monto || '0') || 0), 0)))})
                                     </button>
                                   )}
                                   {emitFormasPagoMultiples.length > 2 && (
@@ -3128,7 +3139,7 @@ export default function FacturacionElectronicaPage() {
                                   banco: (fp.banco || '').trim(),
                                   referencia: (fp.referencia || '').trim(),
                                   fecha: fp.fecha || emitFechaPago || hoyCaracas(),
-                                  monto: parseFloat(String(fp.monto || '0').replace(',', '.')) || 0,
+                                  monto: parseMontoVE(fp.monto || '0') || 0,
                                 }));
                                 const res = await fetch('/api/admin/factura-digital/editar-pago', {
                                   method: 'POST',
