@@ -502,6 +502,10 @@ export async function GET(request: Request) {
         );
         const esVinculoExplicito = esExplicitoPorRef || esExplicitoPorId || mismoGrupoPago || comparteMismoDocumentoFiscal;
 
+        // Si el candidato a abono ya está vinculado explícitamente a OTRA factura/pago principal distinto, nunca robarlo
+        const vinculoAjenoId = dA?.pago_principal_id || dA?.pago_integrador_id || dA?.completado_con_pago_id || dA?.factura_digital?.unificada_en_pago_id;
+        if (!esVinculoExplicito && vinculoAjenoId && String(vinculoAjenoId) !== String(pPrincipal.id)) return;
+
         if (yaEmitidoA && !esVinculoExplicito) return;
 
         const montoSoloA = parseFloat(String(pAbono.monto || 0)) || 0;
@@ -1369,7 +1373,15 @@ export async function GET(request: Request) {
         det.porcentaje_retencion_iva = porcRet;
       }
 
-      // Detección de Nota de Crédito (Saldo a Favor) aplicada en el pago
+      // Detección de Nota de Crédito (Saldo a Favor) aplicada en el pago (normalizando tildes: "Nota de Crédito" / "Nota de Credito")
+      const esMetodoSaldoONota = (v: any) =>
+        /saldo\s*a\s*favor|nota\s*de\s*credito/.test(
+          String(v || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+        );
+      const esPagoPuroSaldoONota = esMetodoSaldoONota(pago.tipo || det.tipo);
       const sfUsado = (() => {
         let sf = parseFloat(String(
           det.saldo_usado ?? 
@@ -1380,17 +1392,17 @@ export async function GET(request: Request) {
           det.monto_saldo_favor ?? 
           0
         )) || 0;
-        if (sf === 0 && (String(pago.tipo || det.tipo || '').toLowerCase().includes('saldo a favor') || String(pago.tipo || det.tipo || '').toLowerCase().includes('nota de credito'))) {
+        if (sf === 0 && esPagoPuroSaldoONota) {
           return parseFloat(String(pago.monto || det.montoTotal || 0)) || 0;
         }
         if (sf === 0 && Array.isArray(det.pagos_agregados)) {
           sf = det.pagos_agregados
-            .filter((pa: any) => String(pa?.metodo || pa?.tipo || '').toLowerCase().includes('saldo a favor') || String(pa?.metodo || pa?.tipo || '').toLowerCase().includes('nota de credito'))
+            .filter((pa: any) => esMetodoSaldoONota(pa?.metodo || pa?.tipo || pa?.descripcion))
             .reduce((sum: number, pa: any) => sum + (parseFloat(String(pa.monto || 0)) || 0), 0);
         }
         if (sf === 0 && Array.isArray(det.formasPago)) {
           sf = det.formasPago
-            .filter((fp: any) => String(fp?.descripcion || fp?.tipo || fp?.metodo || '').toLowerCase().includes('saldo a favor') || String(fp?.descripcion || fp?.tipo || fp?.metodo || '').toLowerCase().includes('nota de credito'))
+            .filter((fp: any) => esMetodoSaldoONota(fp?.descripcion || fp?.tipo || fp?.metodo))
             .reduce((sum: number, fp: any) => sum + (parseFloat(String(fp.monto || 0)) || 0), 0);
         }
         return Math.round(sf * 100) / 100;
@@ -1519,10 +1531,11 @@ export async function GET(request: Request) {
       }
       const sumFormasPagoBancarias = Array.isArray(det.formasPago) && det.formasPago.length > 1
         ? det.formasPago
-            .filter((fp: any) => !String(fp?.descripcion || fp?.tipo || fp?.metodo || '').toLowerCase().includes('saldo a favor') && !String(fp?.descripcion || fp?.tipo || fp?.metodo || '').toLowerCase().includes('nota de credito'))
+            .filter((fp: any) => !esMetodoSaldoONota(fp?.descripcion || fp?.tipo || fp?.metodo))
             .reduce((s: number, fp: any) => s + (parseFloat(String(fp?.monto || 0)) || 0), 0)
         : 0;
-      const sumaDirectaConAbonos = (parseFloat(pago.monto || '0') || 0) + (infoAbonos?.montoTotal || 0);
+      const montoBaseBancario = esPagoPuroSaldoONota ? 0 : (parseFloat(pago.monto || '0') || 0);
+      const sumaDirectaConAbonos = montoBaseBancario + (infoAbonos?.montoTotal || 0);
       const montoPagadoEfectivo = Math.round(Math.max(sumaDirectaConAbonos, sumFormasPagoBancarias) * 100) / 100;
       const refRawStr = String(pago.referencia || 'N/A');
       const refBaseClean = refRawStr.replace(/\s*\(\+[^)]*\)/g, '').trim() || 'N/A';

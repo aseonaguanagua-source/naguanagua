@@ -223,21 +223,94 @@ export function resolverCodigoPrincipalInm(cod: string, inmMap: Map<string, any>
  */
 export function montosPago(p: any, det: any, inmMap: Map<string, any>, retConocida: number) {
   const monto = Number(p.monto) || 0;
+  const fd = det?.factura_digital || null;
+  const fdRet = fd?.retencion || null;
+  const fdTotalOficial = Number(fd?.monto_total || fdRet?.total || 0) || 0;
+  const tieneFacturaFiscal = Boolean(fd?.emitida || fd?.numero_documento || fd?.numero_control);
 
-  // 1. Si el pago tiene desglose en recibo_caja (ej. pagos comerciales consolidados como CENTRO TERMAL)
+  // 1. Si tiene factura digital con datos oficiales de retención/desglose fiscal (fuente primaria SENIAT cuando recibo_caja es borrador/abono o tiene IVA en 0)
+  if (fdRet && Number(fdRet.base) > 0 && Number(fdRet.total) > 0) {
+    const b = Number(fdRet.base) || 0;
+    const iv = Number(fdRet.iva) || 0;
+    const tot = Number(fdRet.total) || (b + iv);
+    const exExplicito = Number(fdRet.exento) || 0;
+    const exCalc = exExplicito > 0 ? exExplicito : Math.max(0, r2(tot - b - iv));
+    const exFinal = exCalc > 0.05 ? exCalc : 0;
+    const ret = retConocida > 0 ? retConocida : (Number(fdRet.retenido) || 0);
+    return {
+      base: r2(b),
+      iva: r2(iv),
+      exento: r2(exFinal),
+      total: r2(tot),
+      ret: r2(ret),
+    };
+  }
+
+  // 2. Si el pago tiene desglose en recibo_caja (filtrando recibos residenciales mezclados y separando Multas Exentas de Base Gravada 16%)
   if (Array.isArray(det?.recibo_caja) && det.recibo_caja.length > 0) {
+    let rcList = det.recibo_caja;
+    if (tieneFacturaFiscal && rcList.length > 1) {
+      const soloCom = rcList.filter((rc: any) => {
+        const tc = String(rc?.tipoContribuyente || '').toLowerCase();
+        const codRc = String(rc?.codContribuyente || rc?.inmueble || '').trim().toUpperCase();
+        if (tc.includes('residencial') || codRc.startsWith('AURI')) return false;
+        const inmRc = codRc ? inmMap.get(codRc) : null;
+        if (inmRc && isResidencialInm(inmRc)) return false;
+        return true;
+      });
+      if (soloCom.length > 0) rcList = soloCom;
+    }
+
     let rcBase = 0, rcIva = 0, rcExento = 0, rcTotal = 0;
-    det.recibo_caja.forEach((rc: any) => {
-      const sub = Number(rc.subTotal) || 0;
+    let esRcAbonoIncompleto = false;
+    rcList.forEach((rc: any) => {
+      if (rc?.esAbono || Number(rc?.montoPendiente || 0) > 0.05) {
+        esRcAbonoIncompleto = true;
+      }
+      const subRaw = Number(rc.subTotal) || 0;
       const iv = Number(rc.iva) || 0;
-      const ex = Number(rc.exento) || 0;
-      const tot = Number(rc.total) || (sub + iv + ex);
+      const exRaw = Number(rc.exento) || 0;
+      const tot = Number(rc.total) || (subRaw + iv + exRaw);
+
+      let sub = subRaw;
+      let ex = exRaw;
+      if (iv > 0 && tot > 0) {
+        const baseImpGuardada = Number(rc.baseImponible) || 0;
+        const baseDesdeIva = r2(iv / 0.16);
+        const residuoExento = r2(tot - baseDesdeIva - iv);
+        if (baseImpGuardada > 0 && Math.abs(baseImpGuardada * 0.16 - iv) <= 0.50) {
+          // Si trae baseImponible explícita que cuadra al 16% con el IVA, el resto hasta (tot - iv) es Multa Exenta
+          sub = r2(baseImpGuardada);
+          ex = Math.max(0, r2(tot - sub - iv));
+        } else if (Math.abs(subRaw - tot) <= 0.05 && Math.abs(residuoExento) <= 0.50) {
+          // Caso donde subTotal guardó el total con IVA incluido y sin multa
+          sub = r2(tot - iv);
+          ex = 0;
+        } else if (subRaw + iv + exRaw > tot + 0.50 && exRaw > 0 && Math.abs((tot - iv - exRaw) * 0.16 - iv) <= 0.50) {
+          // Caso donde subTotal guardó (Base + Multa) y exento también guardó Multa
+          sub = r2(tot - iv - exRaw);
+          ex = r2(exRaw);
+        } else if (exRaw === 0 && residuoExento > 1.00 && subRaw > baseDesdeIva + 1.00) {
+          // Caso de las 104 facturas comerciales con Multa Exenta sumada dentro de subTotal con exento = 0
+          sub = baseDesdeIva;
+          ex = Math.max(0, residuoExento);
+        }
+      }
+
       rcBase += sub;
       rcIva += iv;
       rcExento += ex;
       rcTotal += tot;
     });
-    if (rcTotal > 0) {
+
+    // No usar recibo_caja si era solo el comprobante de un abono parcial menor al total real de la factura SENIAT,
+    // o si era un borrador "Pago en Verificación" con IVA = 0 sobre una factura comercial gravada
+    const rcObsoletoFrenteAFactura =
+      tieneFacturaFiscal &&
+      ((esRcAbonoIncompleto && fdTotalOficial > rcTotal + 0.50) ||
+        (rcIva === 0 && Number(det?.iva_monto || 0) > 0));
+
+    if (rcTotal > 0 && !rcObsoletoFrenteAFactura) {
       const codsPago = codigosDePago(det, p);
       const esAgenteRet =
         det?.agente_retencion === true ||
@@ -258,22 +331,6 @@ export function montosPago(p: any, det: any, inmMap: Map<string, any>, retConoci
         ret: r2(retCalculada),
       };
     }
-  }
-
-  // 2. Si tiene factura digital con datos de retencion asociados
-  const fdRet = det?.factura_digital?.retencion;
-  if (fdRet && Number(fdRet.base) > 0 && Number(fdRet.total) > 0) {
-    const b = Number(fdRet.base) || 0;
-    const iv = Number(fdRet.iva) || 0;
-    const tot = Number(fdRet.total) || (b + iv);
-    const ret = retConocida > 0 ? retConocida : (Number(fdRet.retenido) || 0);
-    return {
-      base: r2(b),
-      iva: r2(iv),
-      exento: 0,
-      total: r2(tot),
-      ret: r2(ret),
-    };
   }
 
   try {

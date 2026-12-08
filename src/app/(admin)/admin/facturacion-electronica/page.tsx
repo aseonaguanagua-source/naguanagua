@@ -782,9 +782,13 @@ export default function FacturacionElectronicaPage() {
       const mRet = parseFloat(String(pago?.montoRetencion ?? pago?.detalles?.monto_retencion_iva ?? pago?.detalles?.retencion_iva ?? 0)) || 0;
       const mSfUsado = parseFloat(String(pago?.saldoFavorUsado ?? pago?.detalles?.saldo_usado ?? pago?.detalles?.descuentoSaldoFavor ?? 0)) || 0;
       const mAbonoPrev = parseFloat(String(pago?.detalles?.abono_previo_descontado || 0)) || 0;
+      const esSaldoONotaTxt = (v: any) =>
+        /saldo\s*a\s*favor|nota\s*de\s*credito/.test(
+          String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        );
       const sumPa = Array.isArray(pago?.detalles?.pagos_agregados) && pago.detalles.pagos_agregados.length > 1
         ? pago.detalles.pagos_agregados
-            .filter((x: any) => !String(x?.metodo || x?.tipo || x?.descripcion || '').toLowerCase().includes('saldo a favor') && !String(x?.metodo || x?.tipo || x?.descripcion || '').toLowerCase().includes('nota de credito'))
+            .filter((x: any) => !esSaldoONotaTxt(x?.metodo || x?.tipo || x?.descripcion))
             .reduce((s: number, x: any) => s + (parseFloat(String(x?.monto || 0)) || 0), 0)
         : 0;
       const mFacturaObj = parseFloat(String(totalOverride || totalRef || pago?.monto || pago?.detalles?.monto_factura || pago?.detalles?.total_seleccionado || 0)) || 0;
@@ -792,10 +796,10 @@ export default function FacturacionElectronicaPage() {
       const retEst = esRetCheck && mRet <= 0 && mFacturaObj > 0
         ? Math.round((mFacturaObj - (mFacturaObj / 1.16)) * 0.75 * 100) / 100
         : mRet;
-      const mBancario = Math.max(mPagado, sumPa);
+      const mBancario = esSaldoONotaTxt(pago?.tipo) ? 0 : Math.max(mPagado, sumPa);
       const mCubierto = Math.round((mBancario + retEst + mSfUsado + (sumPa > mPagado ? 0 : mAbonoPrev)) * 100) / 100;
       const difFaltante = Math.round((mFacturaObj - mCubierto) * 100) / 100;
-      if (mFacturaObj > 0 && mBancario > 0 && difFaltante > 1.00) {
+      if (mFacturaObj > 0 && (mBancario > 0 || mSfUsado > 0) && difFaltante > 1.00) {
         const fmt = (n: number) => n.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         alert(
           `⚠️ BLOQUEADO: No se puede emitir factura fiscal porque este pago tiene una diferencia pendiente por cubrir de Bs. ${fmt(difFaltante)}.\n\n` +
@@ -1426,9 +1430,13 @@ export default function FacturacionElectronicaPage() {
       // Validación estricta: el total de la factura no puede superar lo efectivamente pagado + retención + saldo a favor + abonos
       if (!totalForzado && !editado) {
         const mPagadoEmit = parseFloat(String(selectedPagoForEmit?.montoPagado ?? selectedPagoForEmit?.detalles?.monto_conciliado ?? selectedPagoForEmit?.monto ?? 0)) || 0;
+        const esSaldoONotaEmit = (v: any) =>
+          /saldo\s*a\s*favor|nota\s*de\s*credito/.test(
+            String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+          );
         const sumPaEmit = Array.isArray(selectedPagoForEmit?.detalles?.pagos_agregados) && selectedPagoForEmit.detalles.pagos_agregados.length > 1
           ? selectedPagoForEmit.detalles.pagos_agregados
-              .filter((x: any) => !String(x?.metodo || x?.tipo || x?.descripcion || '').toLowerCase().includes('saldo a favor') && !String(x?.metodo || x?.tipo || x?.descripcion || '').toLowerCase().includes('nota de credito'))
+              .filter((x: any) => !esSaldoONotaEmit(x?.metodo || x?.tipo || x?.descripcion))
               .reduce((s: number, x: any) => s + (parseFloat(String(x?.monto || 0)) || 0), 0)
           : 0;
         const sumFpMultiEmit = emitFormasPagoMultiples.length > 1
@@ -1439,10 +1447,12 @@ export default function FacturacionElectronicaPage() {
           : 0;
         const mSfUsadoEmit = parseFloat(String(selectedPagoForEmit?.saldoFavorUsado ?? selectedPagoForEmit?.detalles?.saldo_usado ?? selectedPagoForEmit?.detalles?.descuentoSaldoFavor ?? 0)) || 0;
         const mAbonoPrevEmit = parseFloat(String(selectedPagoForEmit?.detalles?.abono_previo_descontado || 0)) || 0;
-        const mBancarioEmit = Math.max(mPagadoEmit, sumPaEmit, sumFpMultiEmit > 0 && sumPaEmit > 0 ? sumFpMultiEmit : 0);
+        const mBancarioEmit = esSaldoONotaEmit(selectedPagoForEmit?.tipo)
+          ? 0
+          : Math.max(mPagadoEmit, sumPaEmit, sumFpMultiEmit > 0 && sumPaEmit > 0 ? sumFpMultiEmit : 0);
         const mCubiertoEmit = Math.round((mBancarioEmit + mRetEmit + mSfUsadoEmit + (sumPaEmit > mPagadoEmit ? 0 : mAbonoPrevEmit)) * 100) / 100;
         const difFaltanteEmit = Math.round((total - mCubiertoEmit) * 100) / 100;
-        if (mBancarioEmit > 0 && difFaltanteEmit > 1.00) {
+        if ((mBancarioEmit > 0 || mSfUsadoEmit > 0) && difFaltanteEmit > 1.00) {
           alert(
             `⚠️ EMISIÓN BLOQUEADA: El Total de la Factura (Bs. ${fmtBs(total)}) supera el monto realmente pagado/cubierto (Bs. ${fmtBs(mCubiertoEmit)}).\n\n` +
             `Diferencia faltante por pagar: Bs. ${fmtBs(difFaltanteEmit)}.\n` +
@@ -2158,7 +2168,7 @@ export default function FacturacionElectronicaPage() {
                         {pago.montoPagado !== undefined && Math.abs(pago.montoPagado - pago.monto) > 0.05 && (!pago.detalles?.formasPago || pago.detalles.formasPago.length <= 1) && (
                           <div className="text-[10px] text-slate-500 font-semibold mt-0.5">
                             {(String(pago.tipo || '').toLowerCase().includes('saldo') || String(pago.tipo || '').toLowerCase().includes('nota') || pago.detalles?.es_nota_credito || pago.detalles?.es_saldo_a_favor)
-                              ? `Nota de Crédito: Bs ${fmtBs(pago.montoPagado)}`
+                              ? `Nota de Crédito: Bs ${fmtBs(pago.saldoFavorUsado || pago.montoPagado || pago.monto)}`
                               : /^(d[eé]bito|cr[eé]dito|tmd|tvd)\b|punto|tarjeta/i.test(String(pago.tipo || ''))
                               ? `Cobrado en POS (${pago.tipo}): Bs ${fmtBs(pago.montoPagado)}`
                               : `Transferido: Bs ${fmtBs(pago.montoPagado)}`}

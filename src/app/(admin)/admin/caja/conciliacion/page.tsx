@@ -1207,6 +1207,42 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
   })();
 
   const handleConciliar = async () => {
+    // Candado 1: Prohibir rechazar en Conciliación un pago que ya tenga una Factura Fiscal SENIAT activa sin Nota de Crédito
+    if (estatus === 'Rechazado') {
+      const fdCheck = det?.factura_digital;
+      const tieneFacturaVigente = Boolean(
+        fdCheck &&
+        (fdCheck.emitida || fdCheck.numero_documento || fdCheck.numero_control) &&
+        !fdCheck.anulada &&
+        !fdCheck.nota_credito &&
+        !det?.nota_credito_digital
+      );
+      if (tieneFacturaVigente) {
+        alert(
+          `⛔ OPERACIÓN BLOQUEADA POR SEGURIDAD FISCAL:\n\n` +
+          `Este pago ya posee la Factura Fiscal SENIAT Nº ${fdCheck.numero_documento || fdCheck.numero_control} activa.\n` +
+          `No se puede marcar como "Rechazado" un pago con factura fiscal vigente.`
+        );
+        return;
+      }
+      if (!observaciones || observaciones.trim().length < 4) {
+        alert('⛔ Para rechazar un pago es obligatorio escribir el motivo exacto del rechazo en Observaciones.');
+        return;
+      }
+    }
+
+    // Candado 2: Prevenir relleno erróneo con ceros a la derecha en la referencia bancaria (ej. 779 -> 77900000)
+    const refCandCheck = String((referenciaOrigen || '').trim() || pago.referencia || '').trim();
+    if (estatus === 'Aprobado' && /^\d{1,5}000+$/.test(refCandCheck) && refCandCheck !== String(pago.referencia || '').trim()) {
+      const okCeros = window.confirm(
+        `⚠️ VERIFICACIÓN DE REFERENCIA BANCARIA:\n\n` +
+        `La referencia "${refCandCheck}" termina en varios ceros seguidos.\n` +
+        `Recuerde que NUNCA se deben agregar ceros al final (a la derecha); si la referencia del banco es corta, debe dejarse tal cual o completarse con ceros adelante (a la izquierda).\n\n` +
+        `¿Confirma que el estado de cuenta bancario trae exactamente el número "${refCandCheck}"?`
+      );
+      if (!okCeros) return;
+    }
+
     // Validación estricta: No permitir conciliar como 'Aprobado' si falta monto por pagar
     if (estatus === 'Aprobado' && esMontoInsuficiente) {
       const faltaTexto = esMultiPago && (!conciliarTodoElGrupo || pagosVinculados.length <= 1)
@@ -1233,7 +1269,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
         telefono: telefonoResponsable,
         fecha_transaccion: fechaTransaccion,
         fecha_banco: fechaBanco,
-        monto_conciliado: montoConciliadoNum > 0 ? montoConciliadoNum.toFixed(2) : montoConciliado,
+        monto_conciliado: montoConciliadoNum > 0 ? montoConciliadoNum.toFixed(2) : '0.00',
         observaciones,
         enviar_correo: enviarCorreo,
         cod_inmueble: det.cod_inmueble || pago.cod_inmueble || contribInfo?.codigo,
@@ -2848,7 +2884,8 @@ export default function ConciliacionPage() {
       }
 
       const armar = () => {
-        let q = supabase.from('pagos_reportados').select('*').neq('tipo', 'Retencion de IVA').order('created_at', { ascending: false }).limit(500);
+        const maxRows = (!tieneTermino && (filtros.desde || filtros.hasta)) ? 5000 : 1500;
+        let q = supabase.from('pagos_reportados').select('*').neq('tipo', 'Retencion de IVA').order('created_at', { ascending: false }).limit(maxRows);
         // Si hay búsqueda por término o se busca 'Por Verificar', no limitar por fecha
         if (!tieneTermino && !soloVerificacion && filtros.desde) q = q.gte('created_at', filtros.desde + 'T04:00:00.000Z');
         if (!tieneTermino && !soloVerificacion && filtros.hasta) { const d = new Date(filtros.hasta + 'T04:00:00Z'); d.setDate(d.getDate() + 1); q = q.lte('created_at', d.toISOString()); }
@@ -2951,7 +2988,7 @@ export default function ConciliacionPage() {
         const res = await Promise.all(lotes);
         const porId = new Map<string, any>();
         res.forEach(r => (r.data || []).forEach((p: any) => porId.set(p.id, p)));
-        result = [...porId.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 500);
+        result = [...porId.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, (filtros.desde || filtros.hasta) ? 5000 : 1500);
       } else {
         let q = armar();
         if (filtros.modulo === 'Contribuyentes') q = q.neq('modulo', 'condominios');
@@ -3019,9 +3056,9 @@ export default function ConciliacionPage() {
           const tieneDecimales = sRaw.includes(',') || (sRaw.includes('.') && !/^\d{1,3}\.\d{3}$/.test(sRaw));
           result = result.filter((p: any) => {
             const det = parseDetalles(p.detalles);
-            const mP = parseFloat(String(p.monto || 0)) || 0;
-            const mC = parseFloat(String(det.monto_conciliado || 0)) || 0;
-            const mT = parseFloat(String(det.montoTotal || 0)) || 0;
+            const mP = parseFloat(String(p.monto || 0).replace(',', '.')) || 0;
+            const mC = parseFloat(String(det.monto_conciliado || 0).replace(',', '.')) || 0;
+            const mT = parseFloat(String(det.montoTotal || 0).replace(',', '.')) || 0;
             const subMontos = (Array.isArray(det.pagos_agregados) ? det.pagos_agregados : [])
               .map((pa: any) => parseFloat(String(pa?.monto || 0)) || 0);
             const fpMontos = (Array.isArray(det.formasPago) ? det.formasPago : [])

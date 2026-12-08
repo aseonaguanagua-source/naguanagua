@@ -111,19 +111,23 @@ export const generarCuadreCajaPDF = (
   doc.line(40, 105, pageWidth - 40, 105);
 
   const isSaldoPago = (p: any) => {
-    const t = String(p.tipo || '').toUpperCase().trim();
+    const normTxt = (v: any) =>
+      String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+    const t = normTxt(p.tipo);
     let det: any = {};
     try { det = (typeof p.detalles === 'string' ? JSON.parse(p.detalles) : p.detalles) || {}; } catch(e) {}
-    if (t && !t.includes('SALDO') && !t.includes('NOTA DE CREDITO') && !t.includes('NOTA DE CRÉDITO')) {
+    if (t.includes('SALDO') || t.includes('NOTA DE CREDITO')) {
+      return true;
+    }
+    if (t) {
       return false;
     }
     const paList = Array.isArray(det.pagos_agregados) ? det.pagos_agregados : [];
-    if (paList.some((x: any) => x?.metodo && !String(x.metodo).toUpperCase().includes('SALDO'))) {
+    if (paList.some((x: any) => x?.metodo && !normTxt(x.metodo).includes('SALDO') && !normTxt(x.metodo).includes('NOTA DE CREDITO'))) {
       return false;
     }
-    const detTipo = String(det.tipo || '').toUpperCase();
-    return t.includes('SALDO') || t.includes('NOTA DE CREDITO') || t.includes('NOTA DE CRÉDITO') ||
-           detTipo.includes('SALDO') || detTipo.includes('NOTA DE CREDITO') || detTipo.includes('NOTA DE CRÉDITO') ||
+    const detTipo = normTxt(det.tipo);
+    return detTipo.includes('SALDO') || detTipo.includes('NOTA DE CREDITO') ||
            Boolean(det.es_saldo_a_favor || det.es_nota_credito);
   };
 

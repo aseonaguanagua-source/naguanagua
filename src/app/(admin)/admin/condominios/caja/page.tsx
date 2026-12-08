@@ -677,10 +677,21 @@ function Caja() {
   const agregarPago = () => {
     let montoParsed = Math.round((parseLocalFloat(montoAct) || 0) * 100) / 100;
     if (!montoParsed || montoParsed <= 0) return alert('Monto inválido.');
+    let refNormalizadaCondo = referenciaAct.trim().replace(/\D/g, '');
     if (['Transferencia', 'Deposito', 'Punto de Venta'].includes(metodoAct)) {
       if (!bancoAct) return alert('Seleccione banco.');
-      const refClean = referenciaAct.trim().replace(/\D/g, '');
-      if (refClean.length !== 8) return alert('La referencia debe tener exactamente 8 dígitos numéricos.');
+      if (metodoAct === 'Punto de Venta') {
+        if (refNormalizadaCondo.length < 4 || refNormalizadaCondo.length > 12) return alert('La referencia de Punto de Venta debe tener entre 4 y 12 dígitos numéricos.');
+      } else {
+        if (refNormalizadaCondo.length < 4 || refNormalizadaCondo.length > 20) return alert('La referencia bancaria debe tener entre 4 y 20 dígitos numéricos reales del comprobante.');
+        if (/^\d{1,5}000+$/.test(refNormalizadaCondo)) {
+          const okCeros = window.confirm(`⚠️ La referencia "${refNormalizadaCondo}" termina en varios ceros seguidos. Recuerde NO agregar ceros al final. ¿Confirma que el banco muestra exactamente "${refNormalizadaCondo}"?`);
+          if (!okCeros) return;
+        }
+      }
+      if (refNormalizadaCondo.length < 8) {
+        refNormalizadaCondo = refNormalizadaCondo.padStart(8, '0');
+      }
       if (metodoAct === 'Transferencia' && !comprobanteAct) return alert('Es obligatorio adjuntar el comprobante para Transferencia.');
     }
     const hoy = hoyCaracas();
@@ -692,7 +703,7 @@ function Caja() {
       metodo: metodoAct, 
       banco: bancoAct, 
       bancoDestino: bancoDestinoAct, 
-      referencia: referenciaAct, 
+      referencia: refNormalizadaCondo || referenciaAct, 
       monto: montoParsed, 
       comprobante: comprobanteAct, 
       fecha: fechaTxEfectiva,
@@ -2717,7 +2728,7 @@ function Caja() {
                         <option value="">Seleccione banco</option>
                         {LISTA_BANCOS.map(b => <option key={b} value={b}>{b}</option>)}
                       </select>
-                      <input type="text" placeholder="Referencia (8 dígitos)" maxLength={8} value={referenciaAct} onChange={e => setReferenciaAct(e.target.value.replace(/\D/g, '').slice(0, 8))} className="w-full rounded-lg bg-slate-800 border border-white/20 px-2 py-1.5 text-xs outline-none font-mono text-white placeholder:text-white/40" />
+                      <input type="text" placeholder="Referencia completa del banco (hasta 20 dígitos)" maxLength={20} value={referenciaAct} onChange={e => setReferenciaAct(e.target.value.replace(/\D/g, '').slice(0, 20))} className="w-full rounded-lg bg-slate-800 border border-white/20 px-2 py-1.5 text-xs outline-none font-mono text-white placeholder:text-white/40" />
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <span className="text-[10px] font-semibold text-white/60 mb-0.5 block">F. Transacción (Banco)</span>

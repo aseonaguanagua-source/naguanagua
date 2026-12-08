@@ -128,7 +128,7 @@ export async function POST(request: Request) {
       correoDestino, enviarCorreo = true, dryRun = false, totalManual, motivoAjuste, usuario,
       esRetencion, referencia, modulo, fechaEmisionOverride, fechaPagoOverride, fecha, reemitir = false,
       direccionOverride, bancoOverride, formaPagoOverride, conceptoMultaOverride, llevaMulta,
-      liberarSinPlanilla = false
+      liberarSinPlanilla = false, permitirMesCerrado = false
     } = await request.json();
     const r2 = (n: number) => Math.round(n * 100) / 100;
     // Total editado a mano en la verificación/emisión (con IVA). Si viene, la factura totaliza ESE monto.
@@ -189,14 +189,18 @@ export async function POST(request: Request) {
     // Verificar que el monto pagado + abonos vinculados + saldo a favor + retención cubra el total de la factura (sin diferencias faltantes)
     {
       const montoPropioPago = parseFloat(String(pm?.monto || dm?.monto_abonado || 0)) || 0;
+      const esSaldoONotaPreCheck = (v: any) =>
+        /saldo\s*a\s*favor|nota\s*de\s*credito/.test(
+          String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        );
       const sumPaGuardados = Array.isArray(dm?.pagos_agregados) && dm.pagos_agregados.length > 1
         ? dm.pagos_agregados
-            .filter((pa: any) => !String(pa?.metodo || pa?.tipo || pa?.descripcion || '').toLowerCase().includes('saldo a favor') && !String(pa?.metodo || pa?.tipo || pa?.descripcion || '').toLowerCase().includes('nota de credito'))
+            .filter((pa: any) => !esSaldoONotaPreCheck(pa?.metodo || pa?.tipo || pa?.descripcion))
             .reduce((s: number, pa: any) => s + (parseFloat(String(pa?.monto || 0)) || 0), 0)
         : 0;
       const sumFpBancarias = Array.isArray(formasPago) && formasPago.length > 1
         ? formasPago
-            .filter((fp: any) => !String(fp?.descripcion || fp?.tipo || fp?.metodo || '').toLowerCase().includes('saldo a favor') && !String(fp?.descripcion || fp?.tipo || fp?.metodo || '').toLowerCase().includes('nota de credito'))
+            .filter((fp: any) => !esSaldoONotaPreCheck(fp?.descripcion || fp?.tipo || fp?.metodo))
             .reduce((s: number, fp: any) => s + (parseFloat(String(fp?.monto || 0)) || 0), 0)
         : 0;
       const abonoPrevioDescontado = parseFloat(String(dm?.abono_previo_descontado || 0)) || 0;
@@ -1864,11 +1868,12 @@ export async function POST(request: Request) {
     let fechaEmisionYMD = /^\d{4}-\d{2}-\d{2}$/.test(String(fechaEmisionFinal).trim())
       ? String(fechaEmisionFinal).trim()
       : new Date(fechaEmisionFinal).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
-    // TFHKA regla [1003]: La Fecha de Emisión no puede superar los 45 días respecto a la fecha de recepción.
-    // Si la fecha solicitada tiene más de 40 días de antigüedad, se emite con la fecha actual de Caracas (mientras la fecha de transacción del pago se conserva intacta en FormasPago).
+    // Candado de Cierre Mensual + TFHKA regla [1003]:
+    // Ninguna factura nueva emitida en el mes en curso puede grabarse con fecha de emisión de un mes anterior ya cerrado
+    // (la fecha real del pago bancario se conserva intacta en FormasPago y fecha_banco).
     const hoyYMDCaracas = fechaActual.toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
     const diffDiasEmision = (new Date(`${hoyYMDCaracas}T12:00:00Z`).getTime() - new Date(`${fechaEmisionYMD}T12:00:00Z`).getTime()) / (1000 * 60 * 60 * 24);
-    if (diffDiasEmision > 40) {
+    if (diffDiasEmision > 40 || (!Boolean(permitirMesCerrado) && fechaEmisionYMD.slice(0, 7) < hoyYMDCaracas.slice(0, 7))) {
       fechaEmisionYMD = hoyYMDCaracas;
     }
     const fechaEmisionISO = `${fechaEmisionYMD}T12:00:00-04:00`;
@@ -2379,11 +2384,13 @@ export async function POST(request: Request) {
         const sfDescontar = saldoFavorGeneradoRaw > 0.05 ? saldoFavorGeneradoRaw : 0;
         if (Array.isArray(detPago?.pagos_agregados) && detPago.pagos_agregados.length > 0) {
           const sumPagos = detPago.pagos_agregados.reduce((s: number, p: any) => s + (parseFloat(String(p?.monto || 0)) || 0), 0);
-          return Math.max(0, sumPagos + saldoFavorUsado - sfDescontar);
+          const totConSf = sumPagos + saldoFavorUsado;
+          return Math.max(0, totConSf >= (totalAPagar - montoRet + sfDescontar - 0.10) ? totConSf - sfDescontar : totConSf);
         }
         if (Array.isArray(detPago?.formasPago) && detPago.formasPago.length > 0) {
           const sumFormas = detPago.formasPago.reduce((s: number, p: any) => s + (parseFloat(String(p?.monto || 0)) || 0), 0);
-          return Math.max(0, sumFormas - sfDescontar);
+          // Caja ya guarda formasPago[0].monto neto del sobrante; solo restar sfDescontar si formasPago trae el monto bruto con sobrante
+          return Math.max(0, sumFormas >= (totalAPagar - montoRet + sfDescontar - 0.10) ? sumFormas - sfDescontar : sumFormas);
         }
         return Math.max(0, totalEfectivoPagado + saldoFavorUsado - sfDescontar);
       })();

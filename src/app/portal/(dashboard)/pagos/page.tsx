@@ -1238,11 +1238,12 @@ export default function DondePagarPage() {
       alert('Seleccione el Banco Emisor Origen de esta transferencia.');
       return;
     }
-    const refLimpia = String(formData.referencia || '').trim().replace(/\D/g, '');
-    if (refLimpia.length !== 8) {
-      alert('El número de referencia debe contener exactamente 8 dígitos numéricos.');
+    const refRawPortal = String(formData.referencia || '').trim().replace(/\D/g, '');
+    if (refRawPortal.length < 6 || refRawPortal.length > 20) {
+      alert('El número de referencia debe contener entre 6 y 20 dígitos numéricos reales del comprobante bancario.');
       return;
     }
+    const refLimpia = refRawPortal.length < 8 ? refRawPortal.padStart(8, '0') : refRawPortal;
     if (transferenciasAgregadas.some(t => t.referencia === refLimpia)) {
       alert(`La referencia ${refLimpia} ya fue agregada a la lista de transferencias.`);
       return;
@@ -1354,19 +1355,20 @@ export default function DondePagarPage() {
 
     let transferenciasParaEnviar: TransferenciaAgregadaItem[] = [...transferenciasAgregadas];
     if (metodoEfectivo === 'transferencia') {
-      const refLimpiaActual = String(formData.referencia || '').trim().replace(/\D/g, '');
+      const refRawActual = String(formData.referencia || '').trim().replace(/\D/g, '');
+      const refLimpiaActual = refRawActual.length >= 6 && refRawActual.length < 8 ? refRawActual.padStart(8, '0') : refRawActual;
       const montoActual = parseMontoInput(formData.monto);
       const tieneDatosFormularioActual = Boolean(
-        refLimpiaActual.length > 0 ||
+        refRawActual.length > 0 ||
         formData.comprobante ||
         transferenciasParaEnviar.length === 0
       );
 
       if (tieneDatosFormularioActual) {
         if (!formData.bancoOrigen) { alert('Seleccione el banco origen.'); return; }
-        if (!refLimpiaActual) { alert('Ingrese el número de referencia.'); return; }
-        if (refLimpiaActual.length !== 8) {
-          alert('El número de referencia debe contener exactamente 8 dígitos numéricos (mínimo 8 y máximo 8).');
+        if (!refRawActual) { alert('Ingrese el número de referencia.'); return; }
+        if (refRawActual.length < 6 || refRawActual.length > 20) {
+          alert('El número de referencia debe contener entre 6 y 20 dígitos numéricos reales del comprobante bancario.');
           return;
         }
         if (transferenciasParaEnviar.some(t => t.referencia === refLimpiaActual)) {
@@ -2551,32 +2553,32 @@ export default function DondePagarPage() {
                         <div>
                           <div className="flex items-center justify-between mb-1">
                             <label className="block text-[11px] font-bold text-slate-700 uppercase">
-                              Nro. de Referencia (8 dígitos) <span className="text-red-500">*</span>
+                              Nro. de Referencia Completa <span className="text-red-500">*</span>
                             </label>
-                            <span className={`text-[10px] font-mono font-semibold ${formData.referencia.length === 8 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                              {formData.referencia.length}/8
+                            <span className={`text-[10px] font-mono font-semibold ${formData.referencia.length >= 6 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                              {formData.referencia.length} díg.
                             </span>
                           </div>
                           <input 
                             type="text"
                             inputMode="numeric"
-                            maxLength={8}
-                            placeholder="Ej. 12345678"
+                            maxLength={20}
+                            placeholder="Ej. 63346561426"
                             value={formData.referencia}
-                            onChange={(e) => setFormData({...formData, referencia: e.target.value.replace(/\D/g, '').slice(0, 8)})}
+                            onChange={(e) => setFormData({...formData, referencia: e.target.value.replace(/\D/g, '').slice(0, 20)})}
                             className={`w-full border rounded-lg px-3 py-2 text-xs text-slate-800 outline-none font-mono ${
-                              formData.referencia.length > 0 && formData.referencia.length !== 8
+                              formData.referencia.length > 0 && formData.referencia.length < 6
                                 ? 'border-amber-400 focus:border-amber-500 bg-amber-50/30'
                                 : 'border-slate-300 focus:border-emerald-500'
                             }`}
                           />
-                          {formData.referencia.length > 0 && formData.referencia.length !== 8 ? (
+                          {formData.referencia.length > 0 && formData.referencia.length < 6 ? (
                             <p className="text-[10px] text-amber-600 mt-1 font-medium">
-                              Debe contener exactamente 8 dígitos numéricos (faltan {8 - formData.referencia.length})
+                              Ingrese al menos 6 dígitos reales del comprobante (faltan {6 - formData.referencia.length})
                             </p>
                           ) : (
                             <p className="text-[10px] text-slate-400 mt-1">
-                              Ingrese los 8 dígitos del comprobante bancario
+                              Ingrese el número de referencia completo tal como aparece en su banco
                             </p>
                           )}
                         </div>
@@ -2621,7 +2623,7 @@ export default function DondePagarPage() {
                   {/* Botón de Enviar */}
                   {(() => {
                     const tieneActualCompleta =
-                      formData.referencia.length === 8 &&
+                      formData.referencia.length >= 6 &&
                       Boolean(formData.comprobante) &&
                       Boolean(formData.bancoOrigen) &&
                       Boolean(formData.fecha) &&
@@ -2651,8 +2653,8 @@ export default function DondePagarPage() {
                             'Procesando reporte...'
                           ) : !cubreDeuda && (tieneActualCompleta || transferenciasAgregadas.length > 0) ? (
                             `Faltan Bs. ${formatBs(Math.max(0, r2(montoTotal - totalAcumulado)))} — Agregue otra transferencia`
-                          ) : (transferenciasAgregadas.length === 0 && formData.referencia.length !== 8) ? (
-                            'Ingrese la referencia de 8 dígitos para enviar'
+                          ) : (transferenciasAgregadas.length === 0 && formData.referencia.length < 6) ? (
+                            'Ingrese la referencia bancaria para enviar'
                           ) : (transferenciasAgregadas.length === 0 && !formData.comprobante) ? (
                             'Adjunte el comprobante para enviar'
                           ) : (
@@ -2669,12 +2671,12 @@ export default function DondePagarPage() {
                             * Ha cubierto Bs. {formatBs(totalAcumulado)} de Bs. {formatBs(montoTotal)}. Pulse el botón punteado de arriba para agregar otra transferencia.
                           </p>
                         )}
-                        {transferenciasAgregadas.length === 0 && formData.referencia.length !== 8 && (
+                        {transferenciasAgregadas.length === 0 && formData.referencia.length < 6 && (
                           <p className="text-[11px] text-amber-600 font-semibold text-center mt-1.5">
-                            * La referencia debe tener exactamente 8 dígitos numéricos ({formData.referencia.length}/8)
+                            * Ingrese el número de referencia completo del comprobante bancario (mínimo 6 dígitos)
                           </p>
                         )}
-                        {transferenciasAgregadas.length === 0 && formData.referencia.length === 8 && !formData.comprobante && (
+                        {transferenciasAgregadas.length === 0 && formData.referencia.length >= 6 && !formData.comprobante && (
                           <p className="text-[11px] text-amber-600 font-semibold text-center mt-1.5">
                             * Es obligatorio adjuntar el archivo o foto del comprobante de transferencia para enviar
                           </p>

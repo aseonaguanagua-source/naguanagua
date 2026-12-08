@@ -76,17 +76,23 @@ export function clasificarPago(recibos: string[], inmMap: Map<string, any>, det:
   // Caja de Condominios: se clasifica por los renglones guardados en el pago (cada local / actividad)
   const lineasCondo: any[] | null = det?.modulo === 'condominios' && Array.isArray(det?.condominio?.lineas) ? det.condominio.lineas : null;
   if (lineasCondo) {
-    const com = lineasCondo.filter(l => !l.residencial);
+    const com = lineasCondo.filter(l => {
+      if (!l.residencial) return true;
+      const codL = String(l?.inmueble || '').trim().toUpperCase();
+      const inmL = codL ? inmMap.get(codL) : null;
+      return Boolean(inmL && !isResidencialInm(inmL));
+    });
     const servicio = com.some(l => (Number(l.aseoBs) || 0) > 0);
-    const multa = !sinMultaFlag && com.some(l => (Number(l.multaBs) || 0) > 0);
+    const pagoExclusivoMultaCondo = com.length > 0 && !servicio && com.some(l => (Number(l.multaBs) || 0) > 0);
+    const multa = (!sinMultaFlag || pagoExclusivoMultaCondo) && com.some(l => (Number(l.multaBs) || 0) > 0);
     const comercial = servicio || multa;
     return {
       documento: comercial ? 'factura' : 'recibo',
       subtipo: servicio ? 'factura_comercial' : multa ? 'factura_multa_comercial' : 'recibo_residencial',
-      mixto: comercial && lineasCondo.some(l => l.residencial),
+      mixto: comercial && lineasCondo.some(l => l.residencial && !com.includes(l)),
       inmuebles: [...new Set(lineasCondo.map(l => l.inmueble).filter(Boolean))] as string[],
       mesesServicio: Math.max(0, ...lineasCondo.map(l => Number(l.meses) || 0)),
-      tieneMulta: !sinMultaFlag && lineasCondo.some(l => (Number(l.multaBs) || 0) > 0),
+      tieneMulta: (!sinMultaFlag || pagoExclusivoMultaCondo) && lineasCondo.some(l => (Number(l.multaBs) || 0) > 0),
     };
   }
   let servicioComercial = false;

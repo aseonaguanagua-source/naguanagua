@@ -2677,11 +2677,18 @@ export default function CajaPage() {
       return alert(`Estos inmuebles pertenecen al módulo de CONDOMINIOS y se cobran en "Caja de Condominios":\n${separadosEnCobro.slice(0, 15).join(', ')}${separadosEnCobro.length > 15 ? '…' : ''}\n\nQuite esos meses de la selección o cobre en Condominios → Caja de Condominios.`);
     }
     const isAbonoCondo = isCondominio && condominioModo === 'Abono';
-    if (!isAbonoCondo && totalBs <= 0) {
+    const tieneConceptosSeleccionados =
+      selectedRecibos.length > 0 ||
+      selectedCuotas.length > 0 ||
+      selectedServicios.length > 0 ||
+      selectedTalaPoda.length > 0 ||
+      Boolean(foundUser?.isServicioEspecialDirecto || foundUser?.Tipo === 'SERVICIO') ||
+      Boolean(isCondominio);
+    if (!isAbonoCondo && (!tieneConceptosSeleccionados || totalBs <= 0)) {
       if (isCondominio && condominioModo === 'Local') {
         return alert("Debe seleccionar al menos un local comercial para realizar el cobro.");
       }
-      return alert("Debe seleccionar al menos una deuda a pagar.");
+      return alert("⛔ OPERACIÓN DETENIDA: Debe seleccionar al menos un recibo, período o servicio pendiente antes de registrar el cobro.");
     }
     if (isAbonoCondo && (parseLocalFloat(montoAbonoCondo) <= 0 || isNaN(parseLocalFloat(montoAbonoCondo)))) {
       return alert("Debe ingresar un monto válido a abonar para el condominio.");
@@ -2721,25 +2728,53 @@ export default function CajaPage() {
 
     if (reqRef) {
       if (!banco) return alert("Debe seleccionar el banco emisor.");
-      if (referencia.length !== 8) return alert("La referencia debe tener exactamente 8 caracteres.");
+      const refSoloDig = referencia.trim().replace(/\D/g, '');
+      if (refSoloDig.length < 4 || refSoloDig.length > 20) {
+        return alert("La referencia bancaria debe tener entre 4 y 20 dígitos numéricos reales del comprobante (si tiene menos de 8 dígitos, el sistema la completará automáticamente con ceros a la izquierda).");
+      }
+      if (/^\d{1,5}000+$/.test(refSoloDig)) {
+        const okDerecha = window.confirm(
+          `⚠️ VERIFICACIÓN DE REFERENCIA BANCARIA:\n\n` +
+          `La referencia "${refSoloDig}" termina en varios ceros seguidos.\n` +
+          `NUNCA agregue ceros al final para completar 8 dígitos (escriba solo los números reales del banco y el sistema completará con ceros adelante automáticamente).\n\n` +
+          `¿Confirma que el comprobante del banco trae exactamente "${refSoloDig}"?`
+        );
+        if (!okDerecha) return;
+      }
+      let refFinalCaja = refSoloDig.length < 8 ? refSoloDig.padStart(8, '0') : refSoloDig;
       if (!fechaTransaccion) return alert("La fecha de transacción es obligatoria.");
       
-      // Verificar referencia duplicada (excluyendo pagos rechazados, anulados o reversados)
+      // Verificar referencia duplicada por referencia completa o por sus últimos 8 dígitos (excluyendo pagos rechazados, anulados o reversados)
+      const refUlt8 = refFinalCaja.slice(-8);
       const { data: dupCheck } = await supabase
         .from('pagos_reportados')
-        .select('id')
-        .eq('referencia', referencia)
+        .select('id, referencia, identidad, monto')
+        .or(`referencia.eq.${refFinalCaja},referencia.eq.${refUlt8},referencia.ilike.%${refUlt8}`)
         .not('estado', 'in', '(Rechazado,Anulado,Reversado)')
-        .limit(1);
-      if (dupCheck && dupCheck.length > 0) {
-        return alert(`⚠️ ADVERTENCIA: El número de referencia "${referencia}" ya fue registrado previamente en el sistema. Verifique antes de continuar.`);
+        .limit(10);
+      const coincidenciasReales = (dupCheck || []).filter((r: any) => {
+        const rBase = String(r.referencia || '').split('-')[0].replace(/\D/g, '');
+        return rBase === refFinalCaja || (rBase.length >= 8 && rBase.slice(-8) === refUlt8);
+      });
+      if (coincidenciasReales.length > 0) {
+        const usarCompartida = window.confirm(
+          `⚠️ REFERENCIA YA REGISTRADA:\n\n` +
+          `La referencia "${refFinalCaja}" (últimos 8 dígitos: ${refUlt8}) ya existe en el sistema (${coincidenciasReales.map((x: any) => `${x.identidad}: Bs. ${x.monto}`).slice(0, 3).join(' | ')}).\n\n` +
+          `• Si es un pago repetido por error, presione CANCELAR.\n` +
+          `• Si es una MISMA transferencia bancaria compartida entre varios locales/contribuyentes, presione ACEPTAR para registrarla oficialmente como sub-aplicación (${refFinalCaja}-${coincidenciasReales.length + 1}) sin alterar los dígitos reales del banco.`
+        );
+        if (!usarCompartida) return;
+        refFinalCaja = `${refFinalCaja}-${coincidenciasReales.length + 1}`;
+      }
+      if (refFinalCaja !== referencia) {
+        setReferencia(refFinalCaja);
       }
 
       // Si existe algún pago previo rechazado con esta referencia, asegurar liberación previa
       await supabase
         .from('pagos_reportados')
-        .update({ referencia: `RECH-${referencia}-${Date.now().toString().slice(-4)}` })
-        .eq('referencia', referencia)
+        .update({ referencia: `RECH-${refFinalCaja}-${Date.now().toString().slice(-4)}` })
+        .eq('referencia', refFinalCaja)
         .in('estado', ['Rechazado', 'Anulado', 'Reversado']);
 
       const transferido = Math.round(parseLocalFloat(montoTransferido) * 100) / 100;
@@ -3232,9 +3267,17 @@ export default function CajaPage() {
         }
 
         const refNum = grupos.length > 1 ? `${refNumBase}-${idx + 1}` : refNumBase;
-        const subTotalCalculado = esResInm ? totalGrupo : (esAbono ? parseFloat((totalGrupo / 1.16).toFixed(2)) : (sumaBase > 0 ? parseFloat((sumaBase + sumaMulta).toFixed(2)) : parseFloat((totalGrupo / 1.16).toFixed(2))));
-        const ivaCalculado = esResInm ? 0 : (esAbono ? parseFloat((totalGrupo - subTotalCalculado).toFixed(2)) : (sumaIva > 0 ? sumaIva : parseFloat((totalGrupo - subTotalCalculado).toFixed(2))));
-        const exentoCalculado = esResInm ? totalGrupo : (esAbono ? 0 : (sumaMulta > 0 ? sumaMulta : 0));
+        const exentoCalculado = esResInm ? totalGrupo : (esAbono ? 0 : (sumaMulta > 0 ? parseFloat(sumaMulta.toFixed(2)) : 0));
+        const subTotalCalculado = esResInm
+          ? totalGrupo
+          : (esAbono
+              ? parseFloat((totalGrupo / 1.16).toFixed(2))
+              : (sumaBase > 0 ? parseFloat(sumaBase.toFixed(2)) : parseFloat(((totalGrupo - exentoCalculado) / 1.16).toFixed(2))));
+        const ivaCalculado = esResInm
+          ? 0
+          : (esAbono
+              ? parseFloat((totalGrupo - subTotalCalculado).toFixed(2))
+              : (sumaIva > 0 ? parseFloat(sumaIva.toFixed(2)) : parseFloat((totalGrupo - exentoCalculado - subTotalCalculado).toFixed(2))));
 
         return {
           reciboNo: refNum,
@@ -3250,6 +3293,7 @@ export default function CajaPage() {
             precioUnit: totalGrupo || montoReal,
             total: totalGrupo || montoReal
           }],
+          baseImponible: esResInm ? 0 : subTotalCalculado,
           subTotal: subTotalCalculado,
           exento: exentoCalculado,
           iva: ivaCalculado,
@@ -7924,25 +7968,34 @@ export default function CajaPage() {
                     </select>
                   </label>
                   <label className="block">
-                    <span className="text-xs font-semibold text-slate-600 mb-1 block">Referencia de Transferencia (máx. 8 dígitos)</span>
+                    <span className="text-xs font-semibold text-slate-600 mb-1 block">Referencia de Transferencia Completa (admite hasta 20 dígitos)</span>
                     <input 
                       type="text" 
-                      placeholder="12345678"
+                      placeholder="Ingrese la referencia completa del banco (ej. 63346561426)"
                       value={referencia}
                       onChange={async (e) => {
-                        const val = e.target.value.replace(/\D/g, '').slice(0, 8);
+                        const val = e.target.value.replace(/[^0-9-]/g, '').slice(0, 22);
                         setReferencia(val);
                         setDupRefWarning('');
-                        if (val.length >= 4) {
-                          const { data } = await supabase.from('pagos_reportados').select('id').eq('referencia', val).not('estado', 'in', '(Rechazado,Anulado,Reversado)').limit(1);
-                          if (data && data.length > 0) setDupRefWarning(`âš ï¸ Esta referencia "${val}" ya fue registrada antes.`);
+                        const digitsOnly = val.split('-')[0].replace(/\D/g, '');
+                        if (digitsOnly.length >= 6) {
+                          const ult8 = digitsOnly.length >= 8 ? digitsOnly.slice(-8) : digitsOnly.padStart(8, '0');
+                          const { data } = await supabase
+                            .from('pagos_reportados')
+                            .select('id, referencia')
+                            .or(`referencia.eq.${digitsOnly},referencia.eq.${ult8},referencia.ilike.%${ult8}`)
+                            .not('estado', 'in', '(Rechazado,Anulado,Reversado)')
+                            .limit(1);
+                          if (data && data.length > 0) {
+                            setDupRefWarning(`⚠️ Esta referencia (${data[0].referencia}) ya fue registrada antes.`);
+                          }
                         }
                       }}
-                      maxLength={8}
-                      className={`w-full border rounded px-3 py-2 text-sm focus:ring-2 outline-none ${dupRefWarning ? 'border-red-400 focus:ring-red-400 bg-red-50' : 'border-slate-300 focus:ring-emerald-500'}`}
+                      maxLength={22}
+                      className={`w-full border rounded px-3 py-2 text-sm focus:ring-2 outline-none font-mono ${dupRefWarning ? 'border-red-400 focus:ring-red-400 bg-red-50' : 'border-slate-300 focus:ring-emerald-500'}`}
                     />
                     {dupRefWarning && <p className="text-[10px] text-red-600 font-bold mt-1">{dupRefWarning}</p>}
-                    <span className="text-[10px] text-slate-400">{referencia.length}/8 dígitos</span>
+                    <span className="text-[10px] text-slate-400">{referencia.length} dígitos · Si es menor a 8 dígitos se completa con ceros adelante (NO agregue ceros al final)</span>
                   </label>
                   <label className="block">
                     <div className="flex items-center justify-between mb-1">
