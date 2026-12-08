@@ -1204,8 +1204,8 @@ export default function FacturacionElectronicaPage() {
     );
     const hoyYMD = hoyCaracas();
     const yaEmitidaVigente = Boolean(pago.facturaEmitida && !pago.facturaAnulada);
-    // Para facturas nuevas por emitir, la fecha de emisión SIEMPRE debe arrancar en HOY (fecha fiscal actual),
-    // salvo que exista un override explícito; nunca arrastrar la fecha del pago/transferencia anterior.
+    // Para facturas nuevas por emitir, la fecha de emisión SIEMPRE arranca en HOY (fecha fiscal actual),
+    // ignorando cualquier fecha_emision_override o fecha de pago previa (el analista puede editarla manualmente si lo requiere).
     const fechaEmisionGuardada = yaEmitidaVigente
       ? (normYMD(
           pago.fechaEmisionOverride ||
@@ -1213,10 +1213,7 @@ export default function FacturacionElectronicaPage() {
           pago.fechaEmision ||
           pago.detalles?.factura_digital?.fecha_emision
         ) || hoyYMD)
-      : (normYMD(
-          pago.fechaEmisionOverride ||
-          pago.detalles?.fecha_emision_override
-        ) || hoyYMD);
+      : hoyYMD;
     setEmitFechaEmision(fechaEmisionGuardada);
     setEmitFechaAsignacion(hoyYMD);
     setEmitFechaPago(fechaPagoOrig || hoyYMD);
