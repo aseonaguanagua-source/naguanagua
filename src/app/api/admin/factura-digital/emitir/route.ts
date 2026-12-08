@@ -901,8 +901,25 @@ export async function POST(request: Request) {
     let rcSubTotal = 0, rcIva = 0, rcExento = 0, rcTotal = 0, periodoRecibo = '';
     if (detPago.recibo_caja) {
       try {
-        const rc = typeof detPago.recibo_caja === 'string' ? JSON.parse(detPago.recibo_caja) : detPago.recibo_caja;
-        if (Array.isArray(rc) && rc.length > 0) {
+        const rcRaw = typeof detPago.recibo_caja === 'string' ? JSON.parse(detPago.recibo_caja) : detPago.recibo_caja;
+        if (Array.isArray(rcRaw) && rcRaw.length > 0) {
+          const codsPropiosEmit = new Set<string>(
+            [
+              ...(Array.isArray(recibos) ? recibos.map((r: any) => extraerCodigoInmueble(String(r || ''))) : []),
+              detPago.codigo_inmueble,
+              detPago.cod_inmueble,
+              detPago.inmueble,
+            ].map((c: any) => String(c || '').trim().toUpperCase()).filter(Boolean)
+          );
+          let rc = rcRaw;
+          if (rc.length > 1 && codsPropiosEmit.size > 0) {
+            const matched = rc.filter((r: any) => codsPropiosEmit.has(String(r?.codContribuyente || r?.inmueble || '').trim().toUpperCase()));
+            if (matched.length > 0) rc = matched;
+          }
+          if (rc.length > 1) {
+            const soloCom = rc.filter((r: any) => !String(r?.tipoContribuyente || '').toLowerCase().includes('residencial'));
+            if (soloCom.length > 0) rc = soloCom;
+          }
           const sumRcTotal = r2(rc.reduce((acc: number, r: any) => acc + (parseFloat(String(r.total || 0)) || 0), 0));
           const esRcAbono = rc.some((r: any) => Boolean(r?.esAbono || (Number(r?.montoPendiente || 0) > 0.01)));
           const mFacFull = parseFloat(String(detPago.monto_factura || detPago.total_seleccionado || detPago.montoTotal || 0)) || 0;
@@ -1778,11 +1795,23 @@ export async function POST(request: Request) {
         if (candProp?.contribuyente) {
           razonSocialFinal = candProp.contribuyente;
         } else {
-          const { data: condoDb } = await supabase
-            .from('condominios')
-            .select('nombre')
-            .in('identidad', idVariants)
-            .limit(1);
+          let condoDb: any[] | null = null;
+          if (codInmEspecifico) {
+            const { data: byCod } = await supabase
+              .from('condominios')
+              .select('nombre')
+              .eq('codigo', String(codInmEspecifico).trim().toUpperCase())
+              .limit(1);
+            if (byCod && byCod.length > 0) condoDb = byCod;
+          }
+          if (!condoDb || condoDb.length === 0) {
+            const { data: byId } = await supabase
+              .from('condominios')
+              .select('nombre')
+              .in('identidad', idVariants)
+              .limit(1);
+            condoDb = byId;
+          }
           if (condoDb?.[0]?.nombre && !esPlaceholderNombre(condoDb[0].nombre)) {
             razonSocialFinal = condoDb[0].nombre;
           } else if (propRef?.contribuyente && !esPlaceholderNombre(propRef.contribuyente)) {

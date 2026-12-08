@@ -959,14 +959,59 @@ export async function GET(request: Request) {
 
     const fallbackEmail = process.env.TFHKA_FALLBACK_EMAIL?.trim() || 'facturacion.comercial@globalgreenca.com';
 
-    // Condominios (para reconocer pagos de condominios por su RIF o código y correo actualizado)
+    // Condominios (para reconocer pagos de condominios por su código primero y luego por RIF)
     const { data: condosRows } = await supabase.from('condominios').select('codigo,identidad,nombre,tipo,agente_retencion,correo,direccion,multa_meses,multa_exonerada_hasta').limit(5000);
     const condoPorRif = new Map<string, any>();
+    const condosPorRifList = new Map<string, any[]>();
     const condoPorCodigo = new Map<string, any>();
     (condosRows || []).forEach((c: any) => {
-      if (c.identidad) condoPorRif.set(normId(c.identidad), c);
+      if (c.identidad) {
+        const k = normId(c.identidad);
+        condoPorRif.set(k, c);
+        if (!condosPorRifList.has(k)) condosPorRifList.set(k, []);
+        condosPorRifList.get(k)!.push(c);
+      }
       if (c.codigo) condoPorCodigo.set(String(c.codigo).trim().toUpperCase(), c);
     });
+    const resolverCondoRow = (pago: any, det: any) => {
+      const c = det.condominio || {};
+      const candCodes: string[] = [];
+      const pushCode = (v: any) => {
+        const s = String(v || '').trim().toUpperCase();
+        if (!s) return;
+        candCodes.push(s);
+        const mCon = s.match(/^CONDO-([A-Z0-9]+)/i);
+        if (mCon) candCodes.push(mCon[1].toUpperCase());
+      };
+      pushCode(c.codigo);
+      pushCode(det.codigo_inmueble);
+      pushCode(det.cod_inmueble);
+      pushCode(det.inmueble);
+      if (Array.isArray(det.recibos)) {
+        for (const r of det.recibos) {
+          pushCode(r);
+          const ext = extraerCodigoInmueble(r);
+          if (ext) pushCode(ext);
+        }
+      }
+      for (const cod of candCodes) {
+        const hit = condoPorCodigo.get(cod);
+        if (hit) return hit;
+      }
+      const rifKeys = [normId(pago.identidad), c.identidad ? normId(c.identidad) : ''].filter(Boolean);
+      for (const rk of rifKeys) {
+        const lista = condosPorRifList.get(rk);
+        if (!lista || lista.length === 0) continue;
+        if (lista.length === 1) return lista[0];
+        const nomRef = String(c.nombre || det.contribuyente || '').trim().toUpperCase().replace(/\s+/g, ' ');
+        if (nomRef) {
+          const exactNom = lista.find((row: any) => String(row.nombre || '').trim().toUpperCase().replace(/\s+/g, ' ') === nomRef);
+          if (exactNom) return exactNom;
+        }
+        return lista[0];
+      }
+      return null;
+    };
     const detectarEsPagoPorLocal = (pago: any, det: any, condoRow: any) => {
       const c = det.condominio || {};
       const condoMod = String(c.modalidad || '').toUpperCase();
@@ -992,16 +1037,13 @@ export async function GET(request: Request) {
     };
     const infoCondo = (pago: any, det: any) => {
       const c = det.condominio || {};
-      const codCondoRaw = String(c.codigo || (det.cod_inmueble && String(det.cod_inmueble).startsWith('CONDO-') ? det.cod_inmueble : '') || '').trim().toUpperCase();
-      const porCod = codCondoRaw ? condoPorCodigo.get(codCondoRaw) : null;
-      const porRif = condoPorRif.get(normId(pago.identidad)) || (c.identidad ? condoPorRif.get(normId(c.identidad)) : null);
-      const condoRow = porCod || porRif;
+      const condoRow = resolverCondoRow(pago, det);
       const esModulo = pago.modulo === 'condominios' || det.modulo === 'condominios';
       if (!esModulo && det.isCondominio !== true && det.es_condominio !== true && !condoRow) return null;
       const tipo = c.tipo || condoRow?.tipo || null;
       const esLocal = detectarEsPagoPorLocal(pago, det, condoRow);
       return {
-        codigo: c.codigo || condoRow?.codigo || null,
+        codigo: condoRow?.codigo || c.codigo || null,
         nombre: condoRow?.nombre || c.nombre || det.contribuyente || 'Condominio',
         identidad: condoRow?.identidad || c.identidad || null,
         tipo,
@@ -1021,8 +1063,7 @@ export async function GET(request: Request) {
       const det = detallesPorPago.get(pago.id) || {};
       const condo = infoCondo(pago, det);
       const esCondo = Boolean(pago.modulo === 'condominios' || det.modulo === 'condominios' || det.isCondominio || det.es_condominio || condo);
-      const codCondoRaw = String(det.condominio?.codigo || condo?.codigo || '').trim().toUpperCase();
-      const condoRow = (codCondoRaw ? condoPorCodigo.get(codCondoRaw) : null) || condoPorRif.get(normId(pago.identidad)) || (det.condominio?.identidad ? condoPorRif.get(normId(det.condominio.identidad)) : null);
+      const condoRow = resolverCondoRow(pago, det);
       const esPagoPorLocal = esCondo && detectarEsPagoPorLocal(pago, det, condoRow);
       const esModoCondominio = Boolean(esCondo && !esPagoPorLocal);
 
@@ -1354,8 +1395,25 @@ export async function GET(request: Request) {
       let rcTotal = 0;
       if (det.recibo_caja) {
         try {
-          const rc = typeof det.recibo_caja === 'string' ? JSON.parse(det.recibo_caja) : det.recibo_caja;
-          if (Array.isArray(rc) && rc.length > 0) {
+          const rcRaw = typeof det.recibo_caja === 'string' ? JSON.parse(det.recibo_caja) : det.recibo_caja;
+          if (Array.isArray(rcRaw) && rcRaw.length > 0) {
+            const codsPropios = new Set<string>(
+              [
+                ...(Array.isArray(det.recibos) ? det.recibos.map((r: any) => extraerCodigoInmueble(String(r || ''))) : []),
+                det.codigo_inmueble,
+                det.cod_inmueble,
+                det.inmueble,
+              ].map((c: any) => String(c || '').trim().toUpperCase()).filter(Boolean)
+            );
+            let rc = rcRaw;
+            if (rc.length > 1 && codsPropios.size > 0) {
+              const matched = rc.filter((r: any) => codsPropios.has(String(r?.codContribuyente || r?.inmueble || '').trim().toUpperCase()));
+              if (matched.length > 0) rc = matched;
+            }
+            if (clasif.documento === 'factura' && rc.length > 1) {
+              const soloCom = rc.filter((r: any) => !String(r?.tipoContribuyente || '').toLowerCase().includes('residencial'));
+              if (soloCom.length > 0) rc = soloCom;
+            }
             const sumRc = rc.reduce((acc: number, r: any) => acc + (parseFloat(String(r.total || 0)) || 0), 0);
             const esRcAbono = rc.some((r: any) => Boolean(r?.esAbono || (Number(r?.montoPendiente || 0) > 0.01)));
             const mFacDet = parseFloat(String(det.monto_factura || det.total_seleccionado || det.montoTotal || 0)) || 0;
@@ -1535,7 +1593,7 @@ export async function GET(request: Request) {
           documento: docFinal,
           subtipo: clasif.subtipo,
           mixto: clasif.mixto,
-          inmuebles: clasif.inmuebles,
+          inmuebles: clasif.inmuebles.length > 0 ? clasif.inmuebles : (esModoCondominio && condo?.codigo ? [String(condo.codigo).trim().toUpperCase()] : []),
           mesesServicio: clasif.mesesServicio,
           tieneMulta: clasif.tieneMulta,
           // Factura fiscal
@@ -1583,7 +1641,8 @@ export async function GET(request: Request) {
               const s = limpiarDir(d);
               return s.length > 3 && s !== '0 0' && s !== '0' && s.toUpperCase() !== 'N/A';
             };
-            const dirCondoOficial = condo?.direccion || condoRow?.direccion || (codCondoRaw ? inmMap.get(codCondoRaw)?.direccion : null);
+            const codCondoDir = String(condo?.codigo || condoRow?.codigo || '').trim().toUpperCase();
+            const dirCondoOficial = condo?.direccion || condoRow?.direccion || (codCondoDir ? inmMap.get(codCondoDir)?.direccion : null);
             const dirCont = cont?.direccion;
             const inmPrim = esModoCondominio ? null : clasif.inmuebles.map(c => inmMap.get(c)).find((m: any) => isValidDir(m?.direccion));
             const dirInm = inmPrim?.direccion || null;

@@ -822,12 +822,42 @@ export default function FacturacionElectronicaPage() {
       sumRecibos = Object.values(montosMap).reduce((acc: number, val: any) => acc + (parseFloat(String(val)) || 0), 0);
     }
 
+    // Helper para filtrar recibo_caja a los recibos que realmente pertenecen a ESTE pago (evita sumar recibos residenciales de otra parte de un grupo_pago)
+    const filtrarRecibosCajaPago = (rcRaw: any[]): any[] => {
+      if (!Array.isArray(rcRaw) || rcRaw.length <= 1) return Array.isArray(rcRaw) ? rcRaw : [];
+      const codsPropios = new Set<string>(
+        [
+          ...(Array.isArray(pago.inmuebles) ? pago.inmuebles : []),
+          ...(Array.isArray(pago.detalles?.recibos)
+            ? pago.detalles.recibos.map((r: any) => {
+                const m = String(r || '').match(/(URB\d+|AURI\d+|RES\d+)/i);
+                return m ? m[1] : '';
+              })
+            : []),
+          pago.detalles?.codigo_inmueble,
+          pago.detalles?.cod_inmueble,
+          pago.detalles?.inmueble,
+        ].map((c: any) => String(c || '').trim().toUpperCase()).filter(Boolean)
+      );
+      let rc = rcRaw;
+      if (codsPropios.size > 0) {
+        const matched = rc.filter((r: any) => codsPropios.has(String(r?.codContribuyente || r?.inmueble || '').trim().toUpperCase()));
+        if (matched.length > 0) rc = matched;
+      }
+      if (pago.documento === 'factura' && rc.length > 1) {
+        const soloCom = rc.filter((r: any) => !String(r?.tipoContribuyente || '').toLowerCase().includes('residencial'));
+        if (soloCom.length > 0) rc = soloCom;
+      }
+      return rc;
+    };
+
     // Obtener total de recibo_caja si existe (ignorando recibos parciales de abono cuando el pago ya completó la factura total)
     let rcTotal = 0;
     let rcEsAbonoParcial = false;
     if (pago.detalles?.recibo_caja) {
       try {
-        const rcParsed = typeof pago.detalles.recibo_caja === 'string' ? JSON.parse(pago.detalles.recibo_caja) : pago.detalles.recibo_caja;
+        const rcParsedRaw = typeof pago.detalles.recibo_caja === 'string' ? JSON.parse(pago.detalles.recibo_caja) : pago.detalles.recibo_caja;
+        const rcParsed = filtrarRecibosCajaPago(rcParsedRaw);
         if (Array.isArray(rcParsed) && rcParsed.length > 0) {
           rcTotal = rcParsed.reduce((acc: number, r: any) => acc + (parseFloat(String(r.total || 0)) || 0), 0);
           rcEsAbonoParcial = rcParsed.some((r: any) => Boolean(r?.esAbono || (Number(r?.montoPendiente || 0) > 0.01)));
@@ -1003,7 +1033,8 @@ export default function FacturacionElectronicaPage() {
       exentoRecibo = 0;
     } else if (pago.detalles?.recibo_caja) {
       try {
-        const rc = typeof pago.detalles.recibo_caja === 'string' ? JSON.parse(pago.detalles.recibo_caja) : pago.detalles.recibo_caja;
+        const rcRaw = typeof pago.detalles.recibo_caja === 'string' ? JSON.parse(pago.detalles.recibo_caja) : pago.detalles.recibo_caja;
+        const rc = filtrarRecibosCajaPago(rcRaw);
         if (Array.isArray(rc) && rc.length > 0) {
           tieneReciboCaja = true;
           let sumaMultaConceptos = 0;
