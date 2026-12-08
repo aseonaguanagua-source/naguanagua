@@ -6,7 +6,7 @@ import { enviarFacturaConCopiaInterna } from '@/lib/facturaMailer';
 import { isFictitiousEmail, sanitizarDireccionFiscal } from '@/lib/formatters';
 import { pagoTieneRetencion, calcularRetencion, enviarDatosFacturaRetencion, portalRetencionesUrl } from '@/lib/retencionFlujo';
 import { extraerCodigoInmueble } from '@/lib/documentoPago';
-import { resolverConceptoPeriodoPago } from '@/lib/facturaPeriodoHelper';
+import { resolverConceptoPeriodoPago, resolverConceptoPeriodoMulta } from '@/lib/facturaPeriodoHelper';
 import { acreditarSaldoFavor } from '@/lib/saldoFavor';
 
 export const dynamic = 'force-dynamic';
@@ -1299,11 +1299,14 @@ export async function POST(request: Request) {
     // 3. AGREGAR LÍNEA DE MULTA SOLO SI EXISTE MULTA REAL (baseExenta > 0)
     if (baseExenta > 0) {
       totalExento = baseExenta;
+      const conceptoMultaAuto = resolverConceptoPeriodoMulta({ ...(pagoRow || {}), detalles: detPago });
       const descMulta = (conceptoMultaOverride && String(conceptoMultaOverride).trim())
         ? String(conceptoMultaOverride).trim()
         : ((baseGravada <= 0.001 && ((concepto && String(concepto).trim()) || (detPago?.concepto && String(detPago.concepto).trim())))
           ? ((concepto && String(concepto).trim()) || (detPago?.concepto && String(detPago.concepto).trim()))
-          : `Multa por Mora - Aseo Urbano${periodoGlobal ? ` - Período ${periodoGlobal}` : ''}`);
+          : (conceptoMultaAuto && conceptoMultaAuto !== 'Multa por Mora - Aseo Urbano'
+              ? conceptoMultaAuto
+              : `Multa por Mora - Aseo Urbano${periodoGlobal ? ` - Período ${periodoGlobal}` : ''}`));
 
       detallesItems.push({
         NumeroLinea:             String(numLinea++),

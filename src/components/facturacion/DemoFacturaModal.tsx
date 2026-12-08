@@ -4,7 +4,7 @@ import { X, Printer, Send, ShieldCheck, AlertTriangle, QrCode } from 'lucide-rea
 import { formatBs } from '@/lib/formatCurrency';
 import { supabase } from '@/lib/supabase';
 import { sanitizarDireccionFiscal } from '@/lib/formatters';
-import { resolverConceptoPeriodoPago } from '@/lib/facturaPeriodoHelper';
+import { resolverConceptoPeriodoPago, resolverConceptoPeriodoMulta } from '@/lib/facturaPeriodoHelper';
 import { extraerCodigoInmueble } from '@/lib/documentoPago';
 
 interface DemoFacturaProps {
@@ -649,7 +649,7 @@ export function DemoFacturaModal({ isOpen, onClose, pago, onProcederEmitir }: De
             referencia: pago.referencia || det.referencia,
             modulo: pago.modulo || det.modulo,
             concepto: det.concepto || pago.concepto,
-            conceptoMultaOverride: det.conceptoMultaOverride || pago.conceptoMultaOverride,
+            conceptoMultaOverride: det.conceptoMultaOverride || pago.conceptoMultaOverride || resolverConceptoPeriodoMulta({ ...pago, detalles: det }),
             montoServicio: det.montoServicio || pago.montoServicio,
             montoMulta: det.montoMulta !== undefined ? det.montoMulta : (pago.montoMulta !== undefined ? pago.montoMulta : det.multa_bs),
             llevaMulta: pago.llevaMulta !== undefined ? pago.llevaMulta : (det.llevaMulta !== undefined ? det.llevaMulta : (exento > 0)),
@@ -947,7 +947,7 @@ export function DemoFacturaModal({ isOpen, onClose, pago, onProcederEmitir }: De
                           Cantidad: '1',
                           Descripcion: conceptoGeneralFinal.toLowerCase().includes('multa')
                             ? conceptoGeneralFinal
-                            : `Multa por Mora - Aseo Urbano ${inmuebleCod}`.trim(),
+                            : resolverConceptoPeriodoMulta({ ...pago, detalles: det }),
                           PrecioUnitario: exentoFinal.toFixed(2),
                           CodigoImpuesto: 'E',
                           ValorTotalItem: exentoFinal.toFixed(2)
@@ -1008,7 +1008,7 @@ export function DemoFacturaModal({ isOpen, onClose, pago, onProcederEmitir }: De
                                 ? (det.concepto || pago?.concepto)
                                 : conceptoGeneralFinal.toLowerCase().includes('multa')
                                   ? conceptoGeneralFinal
-                                  : `Multa por Mora - Aseo Urbano ${inmuebleCod}`}
+                                  : resolverConceptoPeriodoMulta({ ...pago, detalles: det })}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-800">
                               {formatBs(exentoFinal)}
