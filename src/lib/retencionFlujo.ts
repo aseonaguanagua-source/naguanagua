@@ -66,14 +66,67 @@ export const pagoTieneRetencion = (det: any): boolean => {
 export async function correoContribuyente(identidad: string, det?: any): Promise<string | null> {
   const fallback = TheFactoryHKA.getFallbackEmail().toLowerCase();
   const backup = TheFactoryHKA.getBackupEmail().toLowerCase();
-  const { data: cont } = await supabase.from('contribuyentes').select('email').eq('identidad', identidad).limit(1).maybeSingle();
-  let cand = String(cont?.email || det?.correo || '').trim().toLowerCase();
-  if (!cand) {
-    const { data: inm } = await supabase.from('inmuebles').select('correo_electronico').eq('identidad', identidad).not('correo_electronico', 'is', null).limit(1).maybeSingle();
-    cand = String(inm?.correo_electronico || '').trim().toLowerCase();
+  const limpiarValido = (raw: any): string | null => {
+    const c = String(raw || '').trim().toLowerCase();
+    if (!c || !c.includes('@') || isFictitiousEmail(c) || c === fallback || c === backup) return null;
+    return c;
+  };
+
+  const rawId = String(identidad || '').trim().toUpperCase();
+  const sinGuion = rawId.replace(/-/g, '');
+  const conGuion = /^[VEJPG]\d/.test(sinGuion) ? `${sinGuion[0]}-${sinGuion.slice(1)}` : rawId;
+  const identVariants = Array.from(new Set([rawId, sinGuion, conGuion].filter(Boolean)));
+
+  // 1. Priorizar correo vivo de la ficha del inmueble específico del pago
+  const codInm = String(det?.codigo_inmueble || det?.cod_inmueble || '').trim().toUpperCase();
+  if (codInm) {
+    const { data: inmCod } = await supabase
+      .from('inmuebles')
+      .select('correo_electronico')
+      .ilike('inmueble', codInm)
+      .limit(1)
+      .maybeSingle();
+    const ok = limpiarValido(inmCod?.correo_electronico);
+    if (ok) return ok;
   }
-  if (!cand || !cand.includes('@') || isFictitiousEmail(cand) || cand === fallback || cand === backup) return null;
-  return cand;
+
+  // 2. Buscar en cualquier inmueble del contribuyente (con/sin guion), saltando correos ficticios
+  if (identVariants.length > 0) {
+    const { data: inms } = await supabase
+      .from('inmuebles')
+      .select('correo_electronico')
+      .in('identidad', identVariants)
+      .not('correo_electronico', 'is', null)
+      .limit(20);
+    for (const row of inms || []) {
+      const ok = limpiarValido((row as any)?.correo_electronico);
+      if (ok) return ok;
+    }
+
+    // 3. Buscar en contribuyentes (con/sin guion)
+    const { data: conts } = await supabase
+      .from('contribuyentes')
+      .select('email')
+      .in('identidad', identVariants)
+      .limit(5);
+    for (const row of conts || []) {
+      const ok = limpiarValido((row as any)?.email);
+      if (ok) return ok;
+    }
+
+    // 4. Buscar en condominios si aplica
+    const codCondo = String(det?.codigo_condominio || det?.condominio?.codigo || '').trim().toUpperCase();
+    const { data: condos } = codCondo
+      ? await supabase.from('condominios').select('correo').ilike('codigo', codCondo).limit(2)
+      : await supabase.from('condominios').select('correo').in('identidad', identVariants).limit(2);
+    for (const row of condos || []) {
+      const ok = limpiarValido((row as any)?.correo);
+      if (ok) return ok;
+    }
+  }
+
+  // 5. Fallback al correo guardado en detalles del pago
+  return limpiarValido(det?.correo) || limpiarValido(det?.factura_digital?.correo_utilizado) || null;
 }
 
 function marco(titulo: string, subtitulo: string, cuerpo: string): string {
