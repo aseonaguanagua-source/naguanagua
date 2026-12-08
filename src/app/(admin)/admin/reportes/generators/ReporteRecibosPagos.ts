@@ -66,18 +66,27 @@ const fechaDocRecibo = (p: any, det?: any): string => {
   if (d?.fecha_emision_override && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_emision_override).trim())) {
     return String(d.fecha_emision_override).trim().slice(0, 10);
   }
+  const fReg = fechaISO(d?.created_at_original || p?.created_at);
+  const fConc = d?.fecha_conciliado ? fechaISO(d.fecha_conciliado) : '';
+  const fProc = fConc || fReg;
   const rcFecha = Array.isArray(d?.recibo_caja) && d.recibo_caja[0]?.fechaEmision
     ? String(d.recibo_caja[0].fechaEmision).trim()
     : '';
-  if (/^\d{4}-\d{2}-\d{2}/.test(rcFecha)) return rcFecha.slice(0, 10);
-  if (p?.fechaEmision) {
-    const fe = fechaISO(p.fechaEmision);
-    if (fe) return fe;
+  let fRes = '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(rcFecha)) {
+    fRes = rcFecha.slice(0, 10);
+  } else if (p?.fechaEmision) {
+    fRes = fechaISO(p.fechaEmision);
+  } else if (d?.fecha_transaccion && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_transaccion).trim())) {
+    fRes = String(d.fecha_transaccion).trim().slice(0, 10);
+  } else {
+    fRes = fReg;
   }
-  if (d?.fecha_transaccion && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_transaccion).trim())) {
-    return String(d.fecha_transaccion).trim().slice(0, 10);
+  // Candado de cierre mensual (desde dic 2026 en adelante): recibos conciliados en diciembre+ no deben caer a noviembre
+  if (fRes && fProc >= '2026-12-01' && fRes.slice(0, 7) < fProc.slice(0, 7)) {
+    fRes = fProc;
   }
-  return fechaISO(p?.created_at);
+  return fRes;
 };
 
 const BORDE: Partial<ExcelJS.Borders> = {
