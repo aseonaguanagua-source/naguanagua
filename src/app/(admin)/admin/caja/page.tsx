@@ -2728,43 +2728,33 @@ export default function CajaPage() {
 
     if (reqRef) {
       if (!banco) return alert("Debe seleccionar el banco emisor.");
-      const refSoloDig = referencia.trim().replace(/\D/g, '');
-      if (refSoloDig.length < 4 || refSoloDig.length > 20) {
-        return alert("La referencia bancaria debe tener entre 4 y 20 dígitos numéricos reales del comprobante (si tiene menos de 8 dígitos, el sistema la completará automáticamente con ceros a la izquierda).");
+      const refBase8 = referencia.trim().split('-')[0].replace(/\D/g, '');
+      if (refBase8.length !== 8) {
+        return alert("La referencia debe tener exactamente 8 dígitos numéricos (mínimo 8 y máximo 8), correspondientes a los últimos 8 dígitos del estado de cuenta bancario.");
       }
-      if (/^\d{1,5}000+$/.test(refSoloDig)) {
-        const okDerecha = window.confirm(
-          `⚠️ VERIFICACIÓN DE REFERENCIA BANCARIA:\n\n` +
-          `La referencia "${refSoloDig}" termina en varios ceros seguidos.\n` +
-          `NUNCA agregue ceros al final para completar 8 dígitos (escriba solo los números reales del banco y el sistema completará con ceros adelante automáticamente).\n\n` +
-          `¿Confirma que el comprobante del banco trae exactamente "${refSoloDig}"?`
-        );
-        if (!okDerecha) return;
-      }
-      let refFinalCaja = refSoloDig.length < 8 ? refSoloDig.padStart(8, '0') : refSoloDig;
+      let refFinalCaja = refBase8;
       if (!fechaTransaccion) return alert("La fecha de transacción es obligatoria.");
       
-      // Verificar referencia duplicada por referencia completa o por sus últimos 8 dígitos (excluyendo pagos rechazados, anulados o reversados)
-      const refUlt8 = refFinalCaja.slice(-8);
+      // Verificar referencia duplicada por los 8 dígitos (excluyendo pagos rechazados, anulados o reversados)
       const { data: dupCheck } = await supabase
         .from('pagos_reportados')
         .select('id, referencia, identidad, monto')
-        .or(`referencia.eq.${refFinalCaja},referencia.eq.${refUlt8},referencia.ilike.%${refUlt8}`)
+        .or(`referencia.eq.${refBase8},referencia.ilike.${refBase8}-%`)
         .not('estado', 'in', '(Rechazado,Anulado,Reversado)')
         .limit(10);
       const coincidenciasReales = (dupCheck || []).filter((r: any) => {
         const rBase = String(r.referencia || '').split('-')[0].replace(/\D/g, '');
-        return rBase === refFinalCaja || (rBase.length >= 8 && rBase.slice(-8) === refUlt8);
+        return rBase === refBase8;
       });
       if (coincidenciasReales.length > 0) {
         const usarCompartida = window.confirm(
           `⚠️ REFERENCIA YA REGISTRADA:\n\n` +
-          `La referencia "${refFinalCaja}" (últimos 8 dígitos: ${refUlt8}) ya existe en el sistema (${coincidenciasReales.map((x: any) => `${x.identidad}: Bs. ${x.monto}`).slice(0, 3).join(' | ')}).\n\n` +
+          `Los 8 dígitos "${refBase8}" ya existen en el sistema (${coincidenciasReales.map((x: any) => `${x.identidad}: Bs. ${x.monto}`).slice(0, 3).join(' | ')}).\n\n` +
           `• Si es un pago repetido por error, presione CANCELAR.\n` +
-          `• Si es una MISMA transferencia bancaria compartida entre varios locales/contribuyentes, presione ACEPTAR para registrarla oficialmente como sub-aplicación (${refFinalCaja}-${coincidenciasReales.length + 1}) sin alterar los dígitos reales del banco.`
+          `• Si es una MISMA transferencia bancaria compartida entre varios locales/contribuyentes, presione ACEPTAR para vincularla conservando los mismos 8 dígitos reales del banco.`
         );
         if (!usarCompartida) return;
-        refFinalCaja = `${refFinalCaja}-${coincidenciasReales.length + 1}`;
+        refFinalCaja = `${refBase8}-${coincidenciasReales.length + 1}`;
       }
       if (refFinalCaja !== referencia) {
         setReferencia(refFinalCaja);
@@ -7905,9 +7895,15 @@ export default function CajaPage() {
                         <input 
                           type="text" 
                           value={referenciaDebito} 
+                          onPaste={e => {
+                            e.preventDefault();
+                            const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '');
+                            if (!pasted) return;
+                            setReferenciaDebito(pasted.length >= 8 ? pasted.slice(-8) : pasted.padStart(8, '0'));
+                          }}
                           onChange={e => {
-                            const val = e.target.value.replace(/\D/g, '').slice(0, 8);
-                            setReferenciaDebito(val);
+                            const d = e.target.value.replace(/\D/g, '');
+                            setReferenciaDebito(d.length > 8 ? d.slice(-8) : d);
                           }}
                           maxLength={8}
                           placeholder="Ej. 00012345" 
@@ -7968,34 +7964,63 @@ export default function CajaPage() {
                     </select>
                   </label>
                   <label className="block">
-                    <span className="text-xs font-semibold text-slate-600 mb-1 block">Referencia de Transferencia Completa (admite hasta 20 dígitos)</span>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-semibold text-slate-600 block">Referencia de Transferencia (exactamente 8 dígitos — últimos 8 del banco)</span>
+                      {referencia.replace(/\D/g, '').length > 0 && referencia.replace(/\D/g, '').length < 8 && (
+                        <button
+                          type="button"
+                          onClick={() => setReferencia(referencia.replace(/\D/g, '').padStart(8, '0'))}
+                          className="text-[10px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                        >
+                          Completar con 0 adelante
+                        </button>
+                      )}
+                    </div>
                     <input 
                       type="text" 
-                      placeholder="Ingrese la referencia completa del banco (ej. 63346561426)"
+                      placeholder="Últimos 8 dígitos (ej. 46561426)"
                       value={referencia}
-                      onChange={async (e) => {
-                        const val = e.target.value.replace(/[^0-9-]/g, '').slice(0, 22);
-                        setReferencia(val);
+                      onPaste={async (e) => {
+                        e.preventDefault();
+                        const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '');
+                        if (!pasted) return;
+                        const ult8 = pasted.length >= 8 ? pasted.slice(-8) : pasted.padStart(8, '0');
+                        setReferencia(ult8);
                         setDupRefWarning('');
-                        const digitsOnly = val.split('-')[0].replace(/\D/g, '');
-                        if (digitsOnly.length >= 6) {
-                          const ult8 = digitsOnly.length >= 8 ? digitsOnly.slice(-8) : digitsOnly.padStart(8, '0');
+                        if (ult8.length === 8) {
                           const { data } = await supabase
                             .from('pagos_reportados')
                             .select('id, referencia')
-                            .or(`referencia.eq.${digitsOnly},referencia.eq.${ult8},referencia.ilike.%${ult8}`)
+                            .or(`referencia.eq.${ult8},referencia.ilike.${ult8}-%`)
                             .not('estado', 'in', '(Rechazado,Anulado,Reversado)')
                             .limit(1);
                           if (data && data.length > 0) {
-                            setDupRefWarning(`⚠️ Esta referencia (${data[0].referencia}) ya fue registrada antes.`);
+                            setDupRefWarning(`⚠️ Esta referencia "${ult8}" ya fue registrada antes.`);
                           }
                         }
                       }}
-                      maxLength={22}
+                      onChange={async (e) => {
+                        const rawDigits = e.target.value.replace(/\D/g, '');
+                        const val = rawDigits.length > 8 ? rawDigits.slice(-8) : rawDigits;
+                        setReferencia(val);
+                        setDupRefWarning('');
+                        if (val.length === 8) {
+                          const { data } = await supabase
+                            .from('pagos_reportados')
+                            .select('id, referencia')
+                            .or(`referencia.eq.${val},referencia.ilike.${val}-%`)
+                            .not('estado', 'in', '(Rechazado,Anulado,Reversado)')
+                            .limit(1);
+                          if (data && data.length > 0) {
+                            setDupRefWarning(`⚠️ Esta referencia "${val}" ya fue registrada antes.`);
+                          }
+                        }
+                      }}
+                      maxLength={8}
                       className={`w-full border rounded px-3 py-2 text-sm focus:ring-2 outline-none font-mono ${dupRefWarning ? 'border-red-400 focus:ring-red-400 bg-red-50' : 'border-slate-300 focus:ring-emerald-500'}`}
                     />
                     {dupRefWarning && <p className="text-[10px] text-red-600 font-bold mt-1">{dupRefWarning}</p>}
-                    <span className="text-[10px] text-slate-400">{referencia.length} dígitos · Si es menor a 8 dígitos se completa con ceros adelante (NO agregue ceros al final)</span>
+                    <span className="text-[10px] text-slate-400">{referencia.replace(/\D/g, '').slice(0, 8).length}/8 dígitos · Debe coincidir exactamente con los últimos 8 dígitos del estado de cuenta</span>
                   </label>
                   <label className="block">
                     <div className="flex items-center justify-between mb-1">

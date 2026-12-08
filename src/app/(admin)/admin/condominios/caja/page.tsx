@@ -677,20 +677,12 @@ function Caja() {
   const agregarPago = () => {
     let montoParsed = Math.round((parseLocalFloat(montoAct) || 0) * 100) / 100;
     if (!montoParsed || montoParsed <= 0) return alert('Monto inválido.');
-    let refNormalizadaCondo = referenciaAct.trim().replace(/\D/g, '');
+    const refCleanCondo = referenciaAct.trim().replace(/\D/g, '');
+    const refNormalizadaCondo = refCleanCondo.length > 8 ? refCleanCondo.slice(-8) : refCleanCondo;
     if (['Transferencia', 'Deposito', 'Punto de Venta'].includes(metodoAct)) {
       if (!bancoAct) return alert('Seleccione banco.');
-      if (metodoAct === 'Punto de Venta') {
-        if (refNormalizadaCondo.length < 4 || refNormalizadaCondo.length > 12) return alert('La referencia de Punto de Venta debe tener entre 4 y 12 dígitos numéricos.');
-      } else {
-        if (refNormalizadaCondo.length < 4 || refNormalizadaCondo.length > 20) return alert('La referencia bancaria debe tener entre 4 y 20 dígitos numéricos reales del comprobante.');
-        if (/^\d{1,5}000+$/.test(refNormalizadaCondo)) {
-          const okCeros = window.confirm(`⚠️ La referencia "${refNormalizadaCondo}" termina en varios ceros seguidos. Recuerde NO agregar ceros al final. ¿Confirma que el banco muestra exactamente "${refNormalizadaCondo}"?`);
-          if (!okCeros) return;
-        }
-      }
-      if (refNormalizadaCondo.length < 8) {
-        refNormalizadaCondo = refNormalizadaCondo.padStart(8, '0');
+      if (refNormalizadaCondo.length !== 8) {
+        return alert('La referencia debe tener exactamente 8 dígitos numéricos (mínimo 8 y máximo 8), correspondientes a los últimos 8 dígitos del estado de cuenta bancario.');
       }
       if (metodoAct === 'Transferencia' && !comprobanteAct) return alert('Es obligatorio adjuntar el comprobante para Transferencia.');
     }
@@ -2728,7 +2720,23 @@ function Caja() {
                         <option value="">Seleccione banco</option>
                         {LISTA_BANCOS.map(b => <option key={b} value={b}>{b}</option>)}
                       </select>
-                      <input type="text" placeholder="Referencia completa del banco (hasta 20 dígitos)" maxLength={20} value={referenciaAct} onChange={e => setReferenciaAct(e.target.value.replace(/\D/g, '').slice(0, 20))} className="w-full rounded-lg bg-slate-800 border border-white/20 px-2 py-1.5 text-xs outline-none font-mono text-white placeholder:text-white/40" />
+                      <input
+                        type="text"
+                        placeholder="Últimos 8 dígitos del banco (exactamente 8)"
+                        maxLength={8}
+                        value={referenciaAct}
+                        onPaste={e => {
+                          e.preventDefault();
+                          const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '');
+                          if (!pasted) return;
+                          setReferenciaAct(pasted.length >= 8 ? pasted.slice(-8) : pasted.padStart(8, '0'));
+                        }}
+                        onChange={e => {
+                          const d = e.target.value.replace(/\D/g, '');
+                          setReferenciaAct(d.length > 8 ? d.slice(-8) : d);
+                        }}
+                        className="w-full rounded-lg bg-slate-800 border border-white/20 px-2 py-1.5 text-xs outline-none font-mono text-white placeholder:text-white/40"
+                      />
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <span className="text-[10px] font-semibold text-white/60 mb-0.5 block">F. Transacción (Banco)</span>

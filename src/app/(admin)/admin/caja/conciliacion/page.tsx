@@ -1231,16 +1231,30 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
       }
     }
 
-    // Candado 2: Prevenir relleno erróneo con ceros a la derecha en la referencia bancaria (ej. 779 -> 77900000)
-    const refCandCheck = String((referenciaOrigen || '').trim() || pago.referencia || '').trim();
-    if (estatus === 'Aprobado' && /^\d{1,5}000+$/.test(refCandCheck) && refCandCheck !== String(pago.referencia || '').trim()) {
-      const okCeros = window.confirm(
-        `⚠️ VERIFICACIÓN DE REFERENCIA BANCARIA:\n\n` +
-        `La referencia "${refCandCheck}" termina en varios ceros seguidos.\n` +
-        `Recuerde que NUNCA se deben agregar ceros al final (a la derecha); si la referencia del banco es corta, debe dejarse tal cual o completarse con ceros adelante (a la izquierda).\n\n` +
-        `¿Confirma que el estado de cuenta bancario trae exactamente el número "${refCandCheck}"?`
-      );
-      if (!okCeros) return;
+    // Candado 2: Exigir exactamente 8 dígitos numéricos (mínimo 8 y máximo 8, correspondientes a los últimos 8 dígitos del estado de cuenta)
+    const tipoCheckRef = String(tipoPagoEdit || pago.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    const esSaldoONotaConcil = tipoCheckRef.includes('SALDO') || tipoCheckRef.includes('NOTA DE CREDITO') || tipoCheckRef.includes('RETENCION');
+    let refNormalizadaConcil = String((referenciaOrigen || '').trim() || pago.referencia || '').trim();
+    if (estatus === 'Aprobado' && !esSaldoONotaConcil) {
+      const sufijoMatch = refNormalizadaConcil.match(/(-\d+)(\s*\(\+[^)]*\))?$/);
+      const plusOnlyMatch = !sufijoMatch ? refNormalizadaConcil.match(/(\s*\(\+[^)]*\))$/) : null;
+      const baseSoloDig = refNormalizadaConcil
+        .replace(/\s*\(\+[^)]*\)/g, '')
+        .split('-')[0]
+        .replace(/\D/g, '');
+      const base8 = baseSoloDig.length > 8 ? baseSoloDig.slice(-8) : baseSoloDig;
+      if (base8.length !== 8) {
+        alert(
+          `⛔ REFERENCIA INVÁLIDA:\n\n` +
+          `La referencia bancaria debe tener exactamente 8 dígitos numéricos (mínimo 8 y máximo 8) y coincidir con los últimos 8 dígitos del estado de cuenta.\n` +
+          `(Si en el banco tiene menos de 8 dígitos, complétela con ceros adelante: ej. 00229197).`
+        );
+        return;
+      }
+      refNormalizadaConcil = `${base8}${sufijoMatch ? `${sufijoMatch[1]}${sufijoMatch[2] || ''}` : (plusOnlyMatch ? plusOnlyMatch[1] : '')}`;
+      if (refNormalizadaConcil !== referenciaOrigen) {
+        setReferenciaOrigen(refNormalizadaConcil);
+      }
     }
 
     // Validación estricta: No permitir conciliar como 'Aprobado' si falta monto por pagar
@@ -1364,7 +1378,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
         } catch (e) { }
       }
 
-      const refFinal = (referenciaOrigen || '').trim() || pago.referencia;
+      const refFinal = refNormalizadaConcil || (referenciaOrigen || '').trim() || pago.referencia;
       if (refFinal) {
         updatedDet.referencia = refFinal;
         updatedDet.referencia_origen = refFinal;
@@ -2460,8 +2474,33 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                   {bancosVenezuela.map(b => <option key={b}>{b}</option>)}
                 </select>
               </div>
-              <div><label className={lc}>Referencia Origen</label>
-                <input value={referenciaOrigen} onChange={e => setReferenciaOrigen(e.target.value)} className={ic} />
+              <div><label className={lc}>Referencia Origen (Últimos 8 díg.)</label>
+                <input
+                  value={referenciaOrigen}
+                  maxLength={String(tipoPagoEdit || pago.tipo || '').toUpperCase().includes('SALDO') || String(tipoPagoEdit || pago.tipo || '').toUpperCase().includes('NOTA') || referenciaOrigen.includes('-') || referenciaOrigen.includes('(+') ? 40 : 8}
+                  onPaste={e => {
+                    const esNcLocal = String(tipoPagoEdit || pago.tipo || '').toUpperCase().includes('SALDO') || String(tipoPagoEdit || pago.tipo || '').toUpperCase().includes('NOTA');
+                    if (esNcLocal) return;
+                    const pastedRaw = (e.clipboardData?.getData('text') || '').trim();
+                    const soloDig = pastedRaw.replace(/\D/g, '');
+                    if (soloDig.length > 0 && /^\d+$/.test(pastedRaw)) {
+                      e.preventDefault();
+                      setReferenciaOrigen(soloDig.length >= 8 ? soloDig.slice(-8) : soloDig.padStart(8, '0'));
+                    }
+                  }}
+                  onChange={e => {
+                    const raw = e.target.value;
+                    const esNcLocal = String(tipoPagoEdit || pago.tipo || '').toUpperCase().includes('SALDO') || String(tipoPagoEdit || pago.tipo || '').toUpperCase().includes('NOTA');
+                    if (esNcLocal || raw.includes('-') || raw.includes('(+')) {
+                      setReferenciaOrigen(raw);
+                    } else {
+                      const d = raw.replace(/\D/g, '');
+                      setReferenciaOrigen(d.length > 8 ? d.slice(-8) : d);
+                    }
+                  }}
+                  placeholder="Exactamente 8 dígitos"
+                  className={ic}
+                />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-4">
@@ -2920,8 +2959,10 @@ export default function ConciliacionPage() {
             .filter(Boolean);
           const allMatchingIds = Array.from(new Set([...rifsMatching, ...inmsMatching, ...extraMatchingIds]));
 
+          const termUlt8 = /^\d{9,}$/.test(term) ? term.slice(-8) : '';
           const orParts = [
             `referencia.ilike.%${term}%`,
+            ...(termUlt8 ? [`referencia.ilike.%${termUlt8}%`] : []),
             `identidad.ilike.%${term}%`,
             `detalles->condominio->>nombre.ilike.%${term}%`,
             `detalles->condominio->>codigo.ilike.%${term}%`,
@@ -3013,6 +3054,7 @@ export default function ConciliacionPage() {
 
       if (filtros.referencia && filtros.referencia.trim()) {
         const t = filtros.referencia.trim().toLowerCase();
+        const tUlt8 = /^\d{9,}$/.test(t) ? t.slice(-8) : '';
         const coincideDirecto = (p: any) => {
           const ref = (p.referencia || '').toLowerCase();
           const iden = (p.identidad || '').toLowerCase();
@@ -3036,7 +3078,8 @@ export default function ConciliacionPage() {
             det.referencias_integradas || '',
           ].join(' ').toLowerCase();
           const matchExtra = extraMatchingIds.some(emId => iden.includes(emId.toLowerCase()));
-          return ref.includes(t) || iden.includes(t) || condoNom.includes(t) || condoCod.includes(t) || cont.includes(t) || recibosStr.includes(t) || refsAgregadas.includes(t) || matchExtra;
+          const matchUlt8 = Boolean(tUlt8 && (ref.includes(tUlt8) || refsAgregadas.includes(tUlt8)));
+          return ref.includes(t) || matchUlt8 || iden.includes(t) || condoNom.includes(t) || condoCod.includes(t) || cont.includes(t) || recibosStr.includes(t) || refsAgregadas.includes(t) || matchExtra;
         };
         const identidadesCoincidentes = new Set(
           result.filter(coincideDirecto).map((p: any) => String(p.identidad || '').trim().toUpperCase()).filter(Boolean)
