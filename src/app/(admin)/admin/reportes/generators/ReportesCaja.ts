@@ -940,12 +940,16 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
       String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
     ) ? normalizarFechaYMD(lastCorr.fecha_nueva) : '';
 
-    const candidatosCuadre = [
+    const fEmisionExplicita = [
       fCorr,
       det.fecha_emision_override,
       (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
       detPadre?.fecha_emision_override,
       (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
+    ].map(normalizarFechaYMD).find(Boolean) || '';
+
+    const candidatosCuadre = [
+      fEmisionExplicita,
       rc0?.fechaEmision,
       rcPadre0?.fechaEmision,
       det.fecha_transaccion,
@@ -969,6 +973,13 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
     }
     if (!fFacturaRaw) {
       fFacturaRaw = fRegistro;
+    }
+    // Regla estricta de cierre mensual: si el pago NO tiene factura fiscal emitida ni corrección manual explícita,
+    // y fue registrado/conciliado en un mes posterior (ej. diciembre) con fecha de banco/recibo de un mes anterior (ej. noviembre),
+    // NO debe filtrarse al mes anterior cerrado; pertenece al mes en que se procesó/concilió.
+    const fProcesado = fConciliadoRaw || fRegistro;
+    if (!fEmisionExplicita && fFacturaRaw && fProcesado && fFacturaRaw.slice(0, 7) < fProcesado.slice(0, 7)) {
+      fFacturaRaw = fProcesado;
     }
     const fEmisionFactura =
       normalizarFechaYMD(det.fecha_emision_override) ||
