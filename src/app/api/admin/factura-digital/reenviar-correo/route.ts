@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { TheFactoryHKA } from '@/lib/thefactoryhka';
 import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
 import { getResendClient, DEFAULT_RESEND_FROM } from '@/lib/emailClient';
+import { enviarDatosFacturaRetencion, portalRetencionesUrl } from '@/lib/retencionFlujo';
 
 export const dynamic = 'force-dynamic';
 
@@ -108,7 +109,20 @@ export async function POST(request: Request) {
       if (typeof dt === 'string') { try { dt = JSON.parse(dt); } catch { dt = {}; } }
       const est = dt?.factura_digital?.retencion?.estado;
       if (est && est !== 'aprobada') {
-        return NextResponse.json({ error: 'Esta factura es de un agente de retención: se envía automáticamente cuando se apruebe su comprobante de retención (Conciliación → Retenciones).' }, { status: 409 });
+        const origin = new URL(request.url).origin;
+        const retRes = await enviarDatosFacturaRetencion(pagoId, portalRetencionesUrl(origin));
+        if (!retRes.ok) {
+          return NextResponse.json(
+            { error: retRes.error || 'No se pudo enviar el correo con los datos de retención al contribuyente.' },
+            { status: 400 }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          soloDatosRetencion: true,
+          correoUtilizado: retRes.correo,
+          message: `Datos de la factura para comprobante de retención reenviados a ${retRes.correo}. La factura fiscal completa se enviará automáticamente cuando se apruebe la planilla.`,
+        });
       }
       numeroDocumento = dt?.factura_digital?.numero_documento || dt?.factura_digital?.raw_response?.resultado?.numeroDocumento || null;
       montoFacturaDb = parseFloat(String(dt?.factura_digital?.retencion?.total || dt?.factura_digital?.monto_total || dt?.monto_factura || 0)) || 0;
