@@ -414,9 +414,20 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
         rcPadre0?.fechaIngresoCaja,
         det.fecha_ingreso_caja,
       ];
-      for (const c of candidatos) {
-        const dCand = parseFechaCaracas(c);
-        if (dCand) return dCand;
+      for (let ci = 0; ci < candidatos.length; ci++) {
+        const dCand = parseFechaCaracas(candidatos[ci]);
+        if (dCand) {
+          if (ci >= 4) {
+            const rawProc = det.fecha_conciliado || det.created_at_original || p.created_at;
+            const dProc = rawProc ? new Date(rawProc) : null;
+            if (dProc && !isNaN(dProc.getTime())) {
+              const ymdProc = new Date(dProc.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
+              const ymdCand = new Date(dCand.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
+              if (ymdProc >= '2026-12-01' && ymdCand.slice(0, 7) < ymdProc.slice(0, 7)) return dProc;
+            }
+          }
+          return dCand;
+        }
       }
       const createdStr = String(p.created_at || '');
       if (createdStr.includes('T16:00:00') && det.recibo_caja_at) {
