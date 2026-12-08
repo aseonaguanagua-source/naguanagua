@@ -6,6 +6,7 @@ import { obtenerNroReciboWeb } from './ReporteRecibosPagos';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { logos } from '@/lib/logosBase64';
 import { aplicarMontoReporte } from '../montoReporte';
+import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
 
 function insertarEncabezadoLogos(
   wb: any,
@@ -190,25 +191,14 @@ function cab(ws: any, fila: number, valores: string[], desde = 1) {
 export async function generarTotalPuntosVenta(pagos: any[], fechaInicio: string, fechaFin: string, contribuyentes: any[] = []) {
   let sourcePagos = pagos;
   try {
-    const fresh: any[] = [];
-    let from = 0;
-    const PAGE = 1000;
-    while (true) {
-      const { data, error } = await supabase
-        .from('pagos_reportados')
-        .select('*')
-        .not('estado', 'in', '(Reversado,Condonado)')
-        .order('created_at', { ascending: false })
-        .range(from, from + PAGE - 1);
-      if (error || !data || data.length === 0) break;
-      fresh.push(...data);
-      if (data.length < PAGE) break;
-      from += PAGE;
-    }
+    const fresh = await cargarPagosReporteCompleto();
     if (fresh.length > 0) {
       sourcePagos = fresh.map(aplicarMontoReporte);
     }
-  } catch {}
+  } catch (eFresh: any) {
+    alert(`⚠️ Error cargando los pagos completos desde el servidor para Total Puntos de Venta.\n\n${eFresh?.message || 'Error de conexión'}\n\nPor seguridad no se generó un Excel incompleto. Intente nuevamente.`);
+    return;
+  }
 
   const fIni = String(fechaInicio || '').slice(0, 10);
   const fFin = String(fechaFin || '').slice(0, 10);
@@ -719,29 +709,17 @@ export async function generarTotalPuntosVenta(pagos: any[], fechaInicio: string,
 
 // ─────────────────────────── CONCILIACIÓN DE TRANSFERENCIAS ───────────────────────────
 export async function generarConciliacionTransferencias(pagos: any[], contribuyentes: any[], fechaInicio: string, fechaFin: string) {
-  // Recargar pagos_reportados en vivo desde Supabase para reflejar cualquier cambio de fecha o banco receptor hecho hoy sin requerir F5
+  // Recargar pagos_reportados en vivo de forma íntegra y determinística (paginación por clave primaria + reintentos + validación de conteo exacto)
   let sourcePagos = pagos;
   try {
-    const fresh: any[] = [];
-    let from = 0;
-    const PAGE = 1000;
-    while (true) {
-      const { data, error } = await supabase
-        .from('pagos_reportados')
-        .select('*')
-        .not('estado', 'in', '(Reversado,Condonado)')
-        .order('created_at', { ascending: false })
-        .range(from, from + PAGE - 1);
-      if (error || !data || data.length === 0) break;
-      fresh.push(...data);
-      if (data.length < PAGE) break;
-      from += PAGE;
-    }
+    const fresh = await cargarPagosReporteCompleto();
     if (fresh.length > 0) {
       sourcePagos = fresh.map(aplicarMontoReporte);
     }
-  } catch (eFresh) {
-    console.warn('Usando pagos en memoria para Conciliación de Transferencias:', eFresh);
+  } catch (eFresh: any) {
+    console.error('Error cargando pagos completos para Conciliación de Transferencias:', eFresh);
+    alert(`⚠️ No se pudo descargar la totalidad de los pagos desde el servidor.\n\n${eFresh?.message || 'Error de red'}\n\nPor seguridad NO se generó el Excel para evitar montos incompletos. Por favor intente descargar nuevamente.`);
+    return;
   }
 
   const vivos = sourcePagos.filter(p => !esAnulado(p));
@@ -761,9 +739,9 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
 
   try {
     const [{ data: auditRows }, { data: condos }, { data: retRows }] = await Promise.all([
-      supabase.from('auditoria').select('*').or('accion.ilike.%factura%,accion.ilike.%comprobante%'),
-      supabase.from('condominios').select('codigo, identidad, nombre, tipo'),
-      supabase.from('retenciones_iva').select('factura_control, codigo_retencion'),
+      supabase.from('auditoria').select('*').or('accion.ilike.%factura%,accion.ilike.%comprobante%').limit(5000),
+      supabase.from('condominios').select('codigo, identidad, nombre, tipo').limit(5000),
+      supabase.from('retenciones_iva').select('factura_control, codigo_retencion').limit(5000),
     ]);
 
     (condos || []).forEach((c: any) => {

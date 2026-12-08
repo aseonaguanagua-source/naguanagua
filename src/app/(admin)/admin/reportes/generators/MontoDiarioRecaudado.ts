@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { logos } from '@/lib/logosBase64';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { aplicarMontoReporte } from '../montoReporte';
+import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
 
 /**
  * Generador del reporte oficial en Excel: "MONTO DIARIO RECAUDADO"
@@ -199,28 +200,17 @@ export async function generarMontoDiarioRecaudado({
   const dFromStr = String(fechaInicio || '').split('T')[0];
   const dToStr = String(fechaFin || '').split('T')[0];
 
-  // Consultar siempre la base de datos fresca igual que Total Puntos de Venta y Cuadre de Caja
+  // Consultar siempre la base de datos fresca de forma íntegra y determinística
   let rawPagos = (pagos || []).map((p: any) => aplicarMontoReporte(p));
   try {
-    const fresh: any[] = [];
-    let from = 0;
-    const PAGE = 1000;
-    while (true) {
-      const { data, error } = await supabase
-        .from('pagos_reportados')
-        .select('*')
-        .not('estado', 'in', '(Reversado,Condonado)')
-        .order('created_at', { ascending: false })
-        .range(from, from + PAGE - 1);
-      if (error || !data || data.length === 0) break;
-      fresh.push(...data);
-      if (data.length < PAGE) break;
-      from += PAGE;
-    }
+    const fresh = await cargarPagosReporteCompleto();
     if (fresh.length > 0) {
       rawPagos = fresh.map((p: any) => aplicarMontoReporte(p));
     }
-  } catch {}
+  } catch (eFresh: any) {
+    alert(`⚠️ Error cargando los pagos completos desde el servidor para Monto Diario Recaudado.\n\n${eFresh?.message || 'Error de conexión'}\n\nPor seguridad no se generó un Excel incompleto. Intente nuevamente.`);
+    return;
+  }
 
   const pagoPorId = new Map<string, any>();
   for (const p of (rawPagos || [])) {
