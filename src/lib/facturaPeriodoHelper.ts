@@ -39,14 +39,17 @@ export function formatearPeriodoParaConcepto(periodoStr: string): string {
 }
 
 export function extraerMesesDeTextos(textos: string[]): string[] {
-  const MESES_REGEX = /(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+\d{4}/gi;
+  const MESES_REGEX = /\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\.?\s+\d{4}\b/gi;
   const encontrados: string[] = [];
   for (const t of textos) {
     const matches = String(t || '').match(MESES_REGEX);
     if (matches) {
       for (const m of matches) {
-        const norm = m.toLowerCase().replace(/(^|\s)([a-záéíóúñ])/g, (_, s, l) => s + l.toUpperCase());
-        if (!encontrados.includes(norm)) encontrados.push(norm);
+        const parts = m.replace(/\./g, '').trim().split(/\s+/);
+        const mesExp = parts[0] ? expandirMes(parts[0]) : '';
+        const anio = parts[1] || '';
+        const norm = mesExp && anio ? `${mesExp} ${anio}` : m.toLowerCase().replace(/(^|\s)([a-záéíóúñ])/g, (_, s, l) => s + l.toUpperCase());
+        if (norm && !encontrados.includes(norm)) encontrados.push(norm);
       }
     }
   }
@@ -285,6 +288,71 @@ export function resolverConceptoPeriodoPago(pago: any): string {
 export function resolverConceptoPeriodoMulta(pago: any): string {
   if (!pago) return 'Multa por Mora - Aseo Urbano';
   const det = pago.detalles || {};
+  const mesesNombresFull = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const ymToLabel = (ym: string): string => {
+    const m = String(ym || '').trim().match(/^(\d{4})-(\d{2})$/);
+    if (!m) return '';
+    const idx = parseInt(m[2], 10) - 1;
+    return idx >= 0 && idx < 12 ? `${mesesNombresFull[idx]} ${m[1]}` : '';
+  };
+
+  // 0. Períodos explícitos de multa guardados en condominio.lineas o detalles.periodos_multas_lista
+  const ymMultasSet = new Set<string>();
+  if (Array.isArray(det.periodos_multas_lista)) {
+    det.periodos_multas_lista.forEach((p: any) => {
+      if (/^\d{4}-\d{2}$/.test(String(p || '').trim())) ymMultasSet.add(String(p).trim());
+    });
+  }
+  if (Array.isArray(det.condominio?.lineas)) {
+    for (const l of det.condominio.lineas) {
+      if (Array.isArray(l?.periodosMultas)) {
+        l.periodosMultas.forEach((p: any) => {
+          if (/^\d{4}-\d{2}$/.test(String(p || '').trim())) ymMultasSet.add(String(p).trim());
+        });
+      }
+      if (Array.isArray(l?._multasDetalle)) {
+        l._multasDetalle.forEach((md: any) => {
+          if (/^\d{4}-\d{2}$/.test(String(md?.periodo || '').trim())) ymMultasSet.add(String(md.periodo).trim());
+        });
+      }
+    }
+  }
+  if (ymMultasSet.size > 0) {
+    const labels = Array.from(ymMultasSet).sort().map(ymToLabel).filter(Boolean);
+    if (labels.length > 0) return formatearListaMesesMulta(labels);
+  }
+  if (det.periodos_multas) {
+    const fmt = formatearPeriodoParaConcepto(String(det.periodos_multas));
+    if (fmt) return `Multa por Mora - Aseo Urbano (${fmt})`;
+  }
+
+  // 0.5 Para pagos de condominio históricos que tenían aseoBs + multaBs (multas previas acumuladas) pero aún no guardaban periodosMultas:
+  if (Array.isArray(det.condominio?.lineas) && det.condominio.lineas.length > 0) {
+    const inferYm = new Set<string>();
+    for (const l of det.condominio.lineas) {
+      const mBs = parseFloat(String(l?.multaBs || 0)) || 0;
+      const aBs = parseFloat(String(l?.aseoBs || 0)) || 0;
+      const ps = Array.isArray(l?.periodos) ? l.periodos.filter((x: any) => /^\d{4}-\d{2}$/.test(String(x || ''))) : [];
+      if (mBs > 0 && aBs > 0 && ps.length === 1) {
+        const pct = l?.residencial ? 0.10 : 0.12;
+        const unitMulta = aBs * pct;
+        if (unitMulta > 0) {
+          const nM = Math.round(mBs / unitMulta);
+          if (nM >= 1 && nM <= 12 && Math.abs(mBs - unitMulta * nM) <= Math.max(5, unitMulta * 0.05)) {
+            const [y0, m0] = ps[0].split('-').map(Number);
+            for (let k = nM; k >= 1; k--) {
+              const d = new Date(Date.UTC(y0, (m0 - 1) - k, 1));
+              inferYm.add(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+            }
+          }
+        }
+      }
+    }
+    if (inferYm.size > 0) {
+      const labels = Array.from(inferYm).sort().map(ymToLabel).filter(Boolean);
+      if (labels.length > 0) return formatearListaMesesMulta(labels);
+    }
+  }
 
   // 1. Revisar si recibo_caja tiene conceptos explícitos de multa
   if (det.recibo_caja) {

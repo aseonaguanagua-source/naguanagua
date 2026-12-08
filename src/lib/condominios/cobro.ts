@@ -72,6 +72,7 @@ export interface LineaCobro {
     meses: number;
     mesesDeuda: number;
     periodos: string[];
+    periodosMultas?: string[];
     baseBs: number;
     /** multa de mora de los meses pagados */
     multaBs: number;
@@ -210,7 +211,7 @@ export async function prepararCobro(sol: SolicitudCobro): Promise<Cobro & { _dat
 
             return {
                 clave: r.clave, inmueble: r.inmueble, padreId: r.padreId, padreInmueble: r.padreInmueble, numero: r.numero, propietario: r.propietario, identidad: r.identidad, actividad: r.actividad, residencial: r.residencial, agenteRetencion: r.agenteRetencion,
-                meses: nMultas, mesesDeuda: itemsMulta.length, periodos: periodosMultas,
+                meses: nMultas, mesesDeuda: itemsMulta.length, periodos: periodosMultas, periodosMultas,
                 baseBs: 0, multaBs: 0, multasAparteBs: multasBs, multasManualesIds,
                 ivaBs: 0, retencionBs: 0, totalBs: multasBs, multaMesesQueQuedan: 0,
                 _multasDetalle: multasAPagar,
@@ -236,6 +237,36 @@ export async function prepararCobro(sol: SolicitudCobro): Promise<Cobro & { _dat
         const multaMesesQueQuedan = !permitirMultas ? r.multaMeses : 0;
         const incluirAparte = permitirMultas;
         const aparte = incluirAparte ? r2((nMeses === r.deuda.meses ? r.multaExtraBs : 0) + r.multasManualesBs) : 0;
+        const periodosMultasLinea: string[] = [];
+        if (permitirMultas && (multaMora > 0 || aparte > 0)) {
+            const mesesMultaEnAseo = (r.deuda?.porMes || []).filter(m => m.multaBs > 0).length;
+            const manualesCount = Array.isArray(r.multasManuales) ? r.multasManuales.length : 0;
+            const mesesRemanentes = (nMeses === r.deuda.meses && (r.multaExtraBs || 0) > 0)
+                ? Math.max(0, (r.multaMeses || 0) - mesesMultaEnAseo - manualesCount)
+                : 0;
+            if (mesesRemanentes > 0) {
+                const prevPs = M.periodosMultasPrevias(r.pendienteDesde, mesesRemanentes, fecha);
+                for (const pp of prevPs) {
+                    if (sol.omitirMultaSeptiembre && pp === '2026-09') continue;
+                    if (!periodosMultasLinea.includes(pp)) periodosMultasLinea.push(pp);
+                }
+            }
+            for (const m of meses) {
+                if (m.multaBs > 0) {
+                    const per = r.periodos[m.n - 1];
+                    if (per && !(sol.omitirMultaSeptiembre && per === '2026-09') && !periodosMultasLinea.includes(per)) {
+                        periodosMultasLinea.push(per);
+                    }
+                }
+            }
+            if (incluirAparte && Array.isArray(r.multasManuales)) {
+                for (const man of r.multasManuales) {
+                    if (man?.periodo && !periodosMultasLinea.includes(man.periodo)) {
+                        periodosMultasLinea.push(man.periodo);
+                    }
+                }
+            }
+        }
         const base = s('baseBs'), iva = s('ivaBs');
         const tieneOverridePct = typeof sol.retencionPorcentajeOverride === 'number' && !isNaN(sol.retencionPorcentajeOverride);
         const pctOverride = tieneOverridePct ? Math.max(0, Math.min(100, sol.retencionPorcentajeOverride!)) / 100 : null;
@@ -251,6 +282,7 @@ export async function prepararCobro(sol: SolicitudCobro): Promise<Cobro & { _dat
             clave: r.clave, inmueble: r.inmueble, padreId: r.padreId, padreInmueble: r.padreInmueble, numero: r.numero, propietario: r.propietario, identidad: r.identidad, actividad: r.actividad, residencial: r.residencial,
             agenteRetencion: esAgenteEfectivo,
             meses: nMeses, mesesDeuda: r.deuda.meses, periodos: r.periodos.slice(0, nMeses),
+            ...(periodosMultasLinea.length > 0 ? { periodosMultas: periodosMultasLinea } : {}),
             baseBs: base, multaBs: multaMora, multasAparteBs: aparte, multasManualesIds: incluirAparte ? r.multasManuales.map(m => m.id) : [],
             ivaBs: iva, retencionBs: ret, totalBs: r2(base + multaMora + iva - ret + aparte), multaMesesQueQuedan,
         };
@@ -750,9 +782,16 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
                 total: fBase,
             });
         }
+        const periodosMultasFactura = Array.from(
+            new Set(
+                ls.flatMap(l => (Array.isArray(l.periodosMultas) ? l.periodosMultas : []))
+            )
+        ).sort();
+        const periodoMultasTexto = periodosMultasFactura.length > 0 ? rango(periodosMultasFactura) : periodoTexto;
+
         if (fMulta > 0) {
             conceptos.push({
-                descripcion: `Multa por Mora - Aseo Urbano (Período: ${periodoTexto}) · ${codInmuebleFila}`,
+                descripcion: `Multa por Mora - Aseo Urbano (Período: ${periodoMultasTexto}) · ${codInmuebleFila}`,
                 precioUnit: fMulta,
                 total: fMulta,
             });
@@ -859,8 +898,9 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
                 codigo: c.codigo, nombre: c.nombre, identidad: c.identidad, modalidad: c.modalidad, modalidad_cobro: modalidadCobroActiva, tipo: c.tipo,
                 solo_multas: !!sol.soloMultas,
                 ...(c.tasa_congelada_activa ? { tasa_congelada: c.tasa_congelada_activa } : {}),
-                lineas: ls.map(l => ({ unidad_id: porId.get(l.clave)?.id || undefined, inmueble: l.inmueble, numero: l.numero, propietario: l.propietario, identidad: l.identidad, actividad: l.actividad, residencial: l.residencial, meses: l.meses, periodos: l.periodos, aseoBs: l.baseBs, ivaBs: l.ivaBs, multaBs: r2(l.multaBs + l.multasAparteBs), retencionBs: l.retencionBs, totalBs: l.totalBs, totalBrutoBs: r2(l.baseBs + l.multaBs + l.multasAparteBs + l.ivaBs), _multasDetalle: l._multasDetalle || undefined }))
+                lineas: ls.map(l => ({ unidad_id: porId.get(l.clave)?.id || undefined, inmueble: l.inmueble, numero: l.numero, propietario: l.propietario, identidad: l.identidad, actividad: l.actividad, residencial: l.residencial, meses: l.meses, periodos: l.periodos, ...(Array.isArray(l.periodosMultas) && l.periodosMultas.length > 0 ? { periodosMultas: l.periodosMultas } : {}), aseoBs: l.baseBs, ivaBs: l.ivaBs, multaBs: r2(l.multaBs + l.multasAparteBs), retencionBs: l.retencionBs, totalBs: l.totalBs, totalBrutoBs: r2(l.baseBs + l.multaBs + l.multasAparteBs + l.ivaBs), _multasDetalle: l._multasDetalle || undefined }))
             },
+            ...(periodosMultasFactura.length > 0 ? { periodos_multas: periodoMultasTexto, periodos_multas_lista: periodosMultasFactura } : {}),
             ...(grupo ? { grupo_pago: { id: grupo, referencia: refFinal, monto_total: cobro.totales.totalBs, partes: cobro.facturas.length, parte: i + 1 } } : {}),
             solo_aseo: !incluirMultasEfectivoReg && !sol.soloMultas,
             sin_multas: !incluirMultasEfectivoReg && !sol.soloMultas,

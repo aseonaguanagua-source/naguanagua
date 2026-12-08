@@ -785,7 +785,24 @@ export async function POST(request: Request) {
         }
         const sinMultas = !esExclusivoMultaCondo && (llevaMulta === false || detPago?.llevaMulta === false || detPago?.solo_aseo === true || detPago?.sin_multas === true || detPago?.incluir_multas === false || detPago?.modo_cobro === 'SOLO_ASEO');
         if (multa > 0 && !sinMultas) {
-          const descMulta = (lineasCondo.length === 1 && descCustom && aseo === 0) ? descCustom : `Multa por Mora - Aseo Urbano ${donde}`;
+          const fmtPerMultaLinea = (ps: any): string => {
+            if (!Array.isArray(ps) || ps.length === 0) return '';
+            const mesesN = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+            const valid = ps.map((x: any) => String(x || '').trim()).filter((x: string) => /^\d{4}-\d{2}$/.test(x)).sort();
+            if (valid.length === 0) return '';
+            const fmtYm = (ym: string) => { const [y, m] = ym.split('-'); return `${mesesN[parseInt(m, 10) - 1] || m} ${y}`; };
+            if (valid.length === 1) return ` (${fmtYm(valid[0])})`;
+            const [y1, m1] = valid[0].split('-');
+            const [y2, m2] = valid[valid.length - 1].split('-');
+            if (valid.length === 2) return y1 === y2 ? ` (${mesesN[parseInt(m1, 10) - 1]} y ${mesesN[parseInt(m2, 10) - 1]} ${y1})` : ` (${fmtYm(valid[0])} y ${fmtYm(valid[1])})`;
+            return y1 === y2 ? ` (${mesesN[parseInt(m1, 10) - 1]} a ${mesesN[parseInt(m2, 10) - 1]} ${y2})` : ` (${fmtYm(valid[0])} a ${fmtYm(valid[valid.length - 1])})`;
+          };
+          const perMultaTxt = fmtPerMultaLinea(l.periodosMultas);
+          const descMulta = (conceptoMultaOverride && String(conceptoMultaOverride).trim())
+            ? String(conceptoMultaOverride).trim()
+            : ((lineasCondo.length === 1 && descCustom && aseo === 0)
+                ? descCustom
+                : `Multa por Mora - Aseo Urbano${perMultaTxt}${donde ? ` - ${donde}` : ''}`);
           itemsCondoMod.push(it(descMulta, 'MULT001', multa, false));
         }
       }

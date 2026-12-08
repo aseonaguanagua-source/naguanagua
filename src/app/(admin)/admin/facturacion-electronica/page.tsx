@@ -892,9 +892,24 @@ export default function FacturacionElectronicaPage() {
     })();
     const montoPagoNeto = Math.max(0, netoTransferido - saldoFavor);
     const mNetoGuardado = parseFloat(String(pago.detalles?.monto_neto_factura || 0)) || 0;
+    const mFacDirecto = parseFloat(String(pago.detalles?.monto_factura || 0)) || 0;
+    const usarMFacExactoPorRetencion = Boolean(
+      esRet &&
+      montoRet > 0 &&
+      mFacDirecto > 0 &&
+      montoPagoNeto > 0 &&
+      Math.abs(mFacDirecto - (montoPagoNeto + montoRet)) <= 0.05 &&
+      rcTotal > 0 &&
+      Math.abs(rcTotal - mFacDirecto) > 0.005 &&
+      Math.abs(rcTotal - mFacDirecto) <= 5.0
+    );
     let ref = totalRef && totalRef > 0 ? totalRef : 0;
     if (!ref) {
-      if (rcTotal > 0) {
+      if (usarMFacExactoPorRetencion) {
+        // En condominios/pagos con retención de IVA, la suma por línea de recibo_caja puede diferir unos céntimos
+        // por redondeo individual de cada local; usar monto_factura que cuadra al céntimo con el neto transferido + retención.
+        ref = mFacDirecto;
+      } else if (rcTotal > 0) {
         // Si hay recibos emitidos en caja, ese es el monto exacto fiscal de la factura (salvo que haya guardado el neto sin retención)
         const esNeto = esRet && montoRet > 0 && (
           (mNetoGuardado > 0 && Math.abs(rcTotal - mNetoGuardado) < 1) ||
