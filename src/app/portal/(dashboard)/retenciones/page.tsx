@@ -135,9 +135,34 @@ export default function RetencionesDashboard() {
       supabase.from('pagos_reportados').select('id, detalles').or(orFilter).limit(20),
       fetch('/api/bcv').then(r => r.json()).catch(() => ({})),
     ]);
-    const todos = inms || [];
+    let todos = inms || [];
+    // Enriquecer condominio_padre_id desde condominio_unidades para nunca mezclar locales de condominio en la proforma individual
+    const codsTodos = todos.map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean);
+    if (codsTodos.length > 0) {
+      const { data: cuRows } = await supabase
+        .from('condominio_unidades')
+        .select('inmueble, condominio_id, condominios:condominio_id(codigo)')
+        .in('inmueble', codsTodos);
+      if (cuRows && cuRows.length > 0) {
+        const condoMap = new Map<string, string>();
+        for (const cu of cuRows as any[]) {
+          const cod = String(cu.inmueble || '').trim().toUpperCase();
+          const cCod = String(cu.condominios?.codigo || '').trim().toUpperCase();
+          if (cod && cCod) condoMap.set(cod, cCod);
+        }
+        todos = todos.map((i: any) => {
+          const cod = String(i.inmueble || '').trim().toUpperCase();
+          const cCod = condoMap.get(cod);
+          if (cCod && !i.condominio_padre_id && cod !== cCod) {
+            return { ...i, condominio_padre_id: cCod };
+          }
+          return i;
+        });
+      }
+    }
     const rc = construirRecibosContribuyente({ inmuebles: todos, facturas: facs || [], identidad: id });
     const agentesInd = rc.billables.filter((i: any) => (i.agente_retencion === true || String(i.agente_retencion) === 'true') && !isResidencialInm(i));
+    const agentesCodSet = new Set(agentesInd.map((i: any) => String(i.inmueble || '').trim().toUpperCase()));
     const condoAg = todos.some((i: any) => i.es_condominio === true && (i.agente_retencion === true || String(i.agente_retencion) === 'true'));
     
     // Verificar también si tiene pagos con retención en pagos_reportados
@@ -152,18 +177,26 @@ export default function RetencionesDashboard() {
 
     if (agentesInd.length || condoAg || tienePagosRet) {
       setIsAgente(true);
-      // Datos de la factura de su deuda ACTUAL (para preparar el comprobante antes de pagar)
+      // Datos de la factura de su deuda ACTUAL (solo inmuebles individuales con agente_retencion, sin mezclar locales de condominio)
       const tasa = Number(bcv?.tcmmv) || 0;
       if (tasa > 0 && agentesInd.length) {
         let base = 0, iva = 0, ret = 0, multa = 0;
         const hist = new Map<string, any[]>();
         rc.recibos.forEach((r: any) => {
           const ref = String(r.referencia || '');
-          if (ref.startsWith('RECIB-HIST-')) { const c = ref.split('-')[2]; if (!hist.has(c)) hist.set(c, []); hist.get(c)!.push(r); }
-          else if (ref.startsWith('CM-') && r.estado !== 'Abonado') { const d = desgloseReciboCM(r, rc.billables, tasa); base += d.base; iva += d.iva; multa += d.multa; ret += r2(d.ivaRetenible * 0.75); }
+          if (ref.startsWith('RECIB-HIST-')) {
+            const c = ref.split('-')[2];
+            if (agentesCodSet.has(String(c || '').toUpperCase())) {
+              if (!hist.has(c)) hist.set(c, []);
+              hist.get(c)!.push(r);
+            }
+          } else if (ref.startsWith('CM-') && r.estado !== 'Abonado') {
+            const d = desgloseReciboCM(r, agentesInd, tasa);
+            base += d.base; iva += d.iva; multa += d.multa; ret += r2(d.ivaRetenible * 0.75);
+          }
         });
         hist.forEach((rs, c) => {
-          const inm = rc.billables.find((i: any) => i.inmueble === c); if (!inm) return;
+          const inm = agentesInd.find((i: any) => i.inmueble === c); if (!inm) return;
           const d = calcularDeudaInmueble(inm, tasa, rs.map((r: any) => ({ emision: r.emision, esUltimo: esUltimoMesHist(r.referencia, inm) })));
           base += d.base; iva += d.iva; multa += d.multa; ret += porMesConRetencion(d).reduce((t, m) => t + m.retencion, 0);
         });
