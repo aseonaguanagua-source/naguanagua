@@ -1868,12 +1868,12 @@ export async function POST(request: Request) {
     let fechaEmisionYMD = /^\d{4}-\d{2}-\d{2}$/.test(String(fechaEmisionFinal).trim())
       ? String(fechaEmisionFinal).trim()
       : new Date(fechaEmisionFinal).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
-    // Candado de Cierre Mensual + TFHKA regla [1003]:
-    // Ninguna factura nueva emitida en el mes en curso puede grabarse con fecha de emisión de un mes anterior ya cerrado
-    // (la fecha real del pago bancario se conserva intacta en FormasPago y fecha_banco).
+    // Regla TFHKA [1003] (máximo 40 días hacia atrás):
+    // Se respeta la Fecha de Emisión indicada en la factura (independiente de la Fecha de Asignación de hoy),
+    // para que toda factura con Fecha de Emisión de un mes (ej. noviembre) contabilice en ese mes.
     const hoyYMDCaracas = fechaActual.toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
     const diffDiasEmision = (new Date(`${hoyYMDCaracas}T12:00:00Z`).getTime() - new Date(`${fechaEmisionYMD}T12:00:00Z`).getTime()) / (1000 * 60 * 60 * 24);
-    if (diffDiasEmision > 40 || (!Boolean(permitirMesCerrado) && fechaEmisionYMD.slice(0, 7) < hoyYMDCaracas.slice(0, 7))) {
+    if (diffDiasEmision > 40) {
       fechaEmisionYMD = hoyYMDCaracas;
     }
     const fechaEmisionISO = `${fechaEmisionYMD}T12:00:00-04:00`;

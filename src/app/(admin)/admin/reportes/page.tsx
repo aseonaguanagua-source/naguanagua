@@ -750,18 +750,7 @@ export default function ReportesPage() {
         ];
         for (let ci = 0; ci < candidatos.length; ci++) {
           const dCand = parseFechaCaracasR(candidatos[ci]);
-          if (dCand) {
-            if (ci >= 4) {
-              const rawProc = det.fecha_conciliado || det.created_at_original || p.created_at;
-              const dProc = rawProc ? new Date(rawProc) : null;
-              if (dProc && !isNaN(dProc.getTime())) {
-                const ymdProc = new Date(dProc.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
-                const ymdCand = new Date(dCand.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10);
-                if (ymdProc >= '2026-12-01' && ymdCand.slice(0, 7) < ymdProc.slice(0, 7)) return dProc;
-              }
-            }
-            return dCand;
-          }
+          if (dCand) return dCand;
         }
         const createdStr = String(p.created_at || '');
         if (createdStr.includes('T16:00:00') && det.recibo_caja_at) {

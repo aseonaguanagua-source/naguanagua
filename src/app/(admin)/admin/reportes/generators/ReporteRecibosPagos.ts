@@ -67,8 +67,6 @@ const fechaDocRecibo = (p: any, det?: any): string => {
     return String(d.fecha_emision_override).trim().slice(0, 10);
   }
   const fReg = fechaISO(d?.created_at_original || p?.created_at);
-  const fConc = d?.fecha_conciliado ? fechaISO(d.fecha_conciliado) : '';
-  const fProc = fConc || fReg;
   const rcFecha = Array.isArray(d?.recibo_caja) && d.recibo_caja[0]?.fechaEmision
     ? String(d.recibo_caja[0].fechaEmision).trim()
     : '';
@@ -81,10 +79,6 @@ const fechaDocRecibo = (p: any, det?: any): string => {
     fRes = String(d.fecha_transaccion).trim().slice(0, 10);
   } else {
     fRes = fReg;
-  }
-  // Candado de cierre mensual (desde dic 2026 en adelante): recibos conciliados en diciembre+ no deben caer a noviembre
-  if (fRes && fProc >= '2026-12-01' && fRes.slice(0, 7) < fProc.slice(0, 7)) {
-    fRes = fProc;
   }
   return fRes;
 };

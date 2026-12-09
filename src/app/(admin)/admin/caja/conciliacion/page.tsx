@@ -26,6 +26,52 @@ const normalizarFechaYMD = (raw: any): string => {
   return s;
 };
 
+/** Fecha Efectiva de Emisión (YYYY-MM-DD en hora de Caracas) unificada con Facturación, Cuadre de Caja y Reportes. */
+const fechaEmisionEfectivaDe = (p: any, det: any): string => {
+  const toYmdCar = (raw: any): string => {
+    if (!raw) return '';
+    const str = String(raw).trim();
+    const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (dmy) return normalizarFechaYMD(`${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`);
+    if (/^\d{4}-\d{2}-\d{2}(T00:00:00(\.000)?(Z|\+00:00)?)?$/i.test(str)) return normalizarFechaYMD(str.slice(0, 10));
+    const d = new Date(str);
+    if (isNaN(d.getTime())) return '';
+    return normalizarFechaYMD(new Date(d.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10));
+  };
+  const corrList = Array.isArray(det?.correcciones_reporte) ? det.correcciones_reporte : [];
+  const lastCorr = corrList.length > 0 ? corrList[corrList.length - 1] : null;
+  if (
+    lastCorr?.fecha_nueva &&
+    String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
+  ) {
+    const yc = toYmdCar(lastCorr.fecha_nueva);
+    if (yc) return yc;
+  }
+  const t = String(p?.tipo || '').toUpperCase().trim();
+  const esTarjeta = (t.includes('DEBITO') || t.includes('DÉBITO') || t.includes('CREDITO') || t.includes('CRÉDITO') || t.includes('TMD') || t.includes('TVD') || t.includes('PUNTO')) && !t.includes('NOTA');
+  if (!esTarjeta) {
+    const fd = det?.factura_digital || {};
+    const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
+    const candidatos = [
+      det?.fecha_emision_override,
+      (fd.emitida || fd.numero_documento || fd.numero_control) ? (fd.fecha_emision || fd.raw_response?.resultado?.fechaEmision) : '',
+      rc0?.fechaEmision,
+      det?.fecha_transaccion,
+      rc0?.fechaIngresoCaja,
+      det?.fecha_ingreso_caja,
+    ];
+    for (const c of candidatos) {
+      const yc = toYmdCar(c);
+      if (yc) return yc;
+    }
+    if (String(p?.created_at || '').includes('T16:00:00') && det?.recibo_caja_at) {
+      const yr = toYmdCar(det.recibo_caja_at);
+      if (yr) return yr;
+    }
+  }
+  return toYmdCar(p?.created_at);
+};
+
 /** Fecha (YYYY-MM-DD) de la transacción tal como se registró en Caja / Caja de Condominios o se concilió en banco. */
 const fechaTransaccionDe = (det: any, createdAt?: string, refPago?: string): string => {
   const refClean = String(refPago || det?.referencia || '').trim().replace(/^RECH-/, '').split('-')[0];
@@ -1397,7 +1443,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
       const fechaBancoConciliada = fBancoNorm || fTxNorm;
       if (fechaTxConciliada) {
         updatedDet.fecha_transaccion = fechaTxConciliada;
-        if (pago.estado === 'Aprobado' && estatus === 'Aprobado') {
+        if (pago.estado === 'Aprobado' && estatus === 'Aprobado' && !updatedDet.factura_digital?.emitida) {
           updatedDet.fecha_emision_override = fechaTxConciliada;
           if (Array.isArray(updatedDet.correcciones_reporte) && updatedDet.correcciones_reporte.length > 0) {
             updatedDet.correcciones_reporte = updatedDet.correcciones_reporte.map((c: any) => ({
@@ -2923,11 +2969,20 @@ export default function ConciliacionPage() {
       }
 
       const armar = () => {
-        const maxRows = (!tieneTermino && (filtros.desde || filtros.hasta)) ? 5000 : 1500;
+        const maxRows = (!tieneTermino && (filtros.desde || filtros.hasta)) ? 10000 : 1500;
         let q = supabase.from('pagos_reportados').select('*').neq('tipo', 'Retencion de IVA').order('created_at', { ascending: false }).limit(maxRows);
-        // Si hay búsqueda por término o se busca 'Por Verificar', no limitar por fecha
-        if (!tieneTermino && !soloVerificacion && filtros.desde) q = q.gte('created_at', filtros.desde + 'T04:00:00.000Z');
-        if (!tieneTermino && !soloVerificacion && filtros.hasta) { const d = new Date(filtros.hasta + 'T04:00:00Z'); d.setDate(d.getDate() + 1); q = q.lte('created_at', d.toISOString()); }
+        // Si hay búsqueda por término o se busca 'Por Verificar', no limitar por fecha;
+        // con rango de fecha, ampliar ventana de created_at (+/- 45 días) y filtrar exactamente por Fecha de Emisión.
+        if (!tieneTermino && !soloVerificacion && filtros.desde) {
+          const dIni = new Date(filtros.desde + 'T04:00:00.000Z');
+          dIni.setDate(dIni.getDate() - 45);
+          q = q.gte('created_at', dIni.toISOString());
+        }
+        if (!tieneTermino && !soloVerificacion && filtros.hasta) {
+          const dFin = new Date(filtros.hasta + 'T04:00:00Z');
+          dFin.setDate(dFin.getDate() + 46);
+          q = q.lte('created_at', dFin.toISOString());
+        }
         if (!tieneTermino && filtros.estatus !== 'Todos') q = q.eq('estado', filtros.estatus);
         if (filtros.formaPago !== 'Todos') {
           if (filtros.formaPago === 'Punto de Venta') {
@@ -3029,7 +3084,7 @@ export default function ConciliacionPage() {
         const res = await Promise.all(lotes);
         const porId = new Map<string, any>();
         res.forEach(r => (r.data || []).forEach((p: any) => porId.set(p.id, p)));
-        result = [...porId.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, (filtros.desde || filtros.hasta) ? 5000 : 1500);
+        result = [...porId.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, (filtros.desde || filtros.hasta) ? 10000 : 1500);
       } else {
         let q = armar();
         if (filtros.modulo === 'Contribuyentes') q = q.neq('modulo', 'condominios');
@@ -3048,6 +3103,11 @@ export default function ConciliacionPage() {
           const estNorm = String(p.estado || '').trim().toLowerCase();
           if (estNorm === 'anulado' || estNorm.startsWith('anulad')) return false;
           if (det.anulado || det.factura_digital?.anulada || det.factura_anulada) return false;
+        }
+        if (!tieneTermino && !soloVerificacion && (filtros.desde || filtros.hasta)) {
+          const fEmYmd = fechaEmisionEfectivaDe(p, det);
+          if (filtros.desde && fEmYmd && fEmYmd < filtros.desde) return false;
+          if (filtros.hasta && fEmYmd && fEmYmd > filtros.hasta) return false;
         }
         return pasaFiltroModulo(p, filtros.modulo, condos);
       });

@@ -297,14 +297,7 @@ export async function GET(request: Request) {
           : '';
         const fTx = det?.fecha_transaccion ? toYmdCaracas(det.fecha_transaccion) : '';
         const fReg = toYmdCaracas(det?.created_at_original || p.created_at);
-        const fConc = det?.fecha_conciliado ? toYmdCaracas(det.fecha_conciliado) : '';
-        const fProc = fConc || fReg;
-        let fRes = rcFecha || fTx || fReg;
-        // Candado de cierre mensual (desde dic 2026 en adelante): pagos sin factura fiscal ni override conciliados en dic+ no deben caer a noviembre
-        if (fRes && fProc >= '2026-12-01' && fRes.slice(0, 7) < fProc.slice(0, 7)) {
-          fRes = fProc;
-        }
-        return fRes;
+        return rcFecha || fTx || fReg;
       };
 
       // Paso 1: identificar los pagos principales cuya Fecha de Emisión cae estrictamente en [rangoIniYmd, rangoFinYmd]
@@ -1632,16 +1625,10 @@ export async function GET(request: Request) {
             };
             const fRc = Array.isArray(det.recibo_caja) && det.recibo_caja[0]?.fechaEmision ? toYmdLocal(det.recibo_caja[0].fechaEmision) : '';
             const fTx = det.fecha_transaccion ? toYmdLocal(det.fecha_transaccion) : '';
-            const fReg = toYmdLocal(det.created_at_original || pago.created_at);
-            const fConc = det.fecha_conciliado ? toYmdLocal(det.fecha_conciliado) : '';
-            const fProc = fConc || fReg;
-            let fRes = fRc || fTx || '';
-            if (fRes && fProc >= '2026-12-01' && fRes.slice(0, 7) < fProc.slice(0, 7)) {
-              fRes = fProc;
-            }
+            const fRes = fRc || fTx || '';
             return fRes ? `${fRes}T12:00:00-04:00` : null;
           })(),
-          fechaAsignacion: (det.fecha_emision_override ? `${String(det.fecha_emision_override).slice(0, 10)}T12:00:00-04:00` : null) || fd?.fecha_emision || null,
+          fechaAsignacion: fd?.raw_response?.resultado?.fechaAsignacionNumeroControl || fd?.fecha_asignacion || fd?.raw_response?.resultado?.fechaAsignacion || fd?.fecha_emision || null,
           fechaEmisionOverride: det.fecha_emision_override || null,
           fechaAsignacionOverride: det.fecha_emision_override || null,
           error: det.factura_digital_error || null,

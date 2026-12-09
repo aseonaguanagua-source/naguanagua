@@ -952,13 +952,7 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
     if (!fFacturaRaw) {
       fFacturaRaw = fRegistro;
     }
-    // Regla estricta de cierre mensual (solo para pagos procesados desde diciembre 2026 en adelante):
-    // si el pago NO tiene factura fiscal emitida ni corrección manual explícita y fue registrado/conciliado en 2026-12+,
-    // NO debe filtrarse a noviembre o meses anteriores ya cerrados (sin alterar en absoluto meses históricos como septiembre/octubre).
-    const fProcesado = fConciliadoRaw || fRegistro;
-    if (!fEmisionExplicita && fFacturaRaw && fProcesado >= '2026-12-01' && fFacturaRaw.slice(0, 7) < fProcesado.slice(0, 7)) {
-      fFacturaRaw = fProcesado;
-    }
+    // Criterio unificado: guiarse siempre por la Fecha de Emisión del documento (Factura o Recibo), independiente de la Fecha de Asignación o conciliación.
     const fEmisionFactura =
       normalizarFechaYMD(det.fecha_emision_override) ||
       ((fd.emitida || fd.numero_documento || fd.numero_control) ? normalizarFechaYMD(fd.fecha_emision) : '');
