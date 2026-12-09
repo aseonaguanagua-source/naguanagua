@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { 
-  FileText, Send, CheckCircle, AlertTriangle, ExternalLink, 
-  RefreshCw, Receipt, Search, Mail, Filter, Eye, ShieldCheck, 
+import {
+  FileText, Send, CheckCircle, AlertTriangle, ExternalLink,
+  RefreshCw, Receipt, Search, Mail, Filter, Eye, ShieldCheck,
   Sliders, ArrowUpRight, Check, X, Building, CheckCircle2,
   AlertCircle, Key, Layers, ArrowRight, ShieldAlert, Sparkles,
   Info, Printer, Download, Trash2,
@@ -15,8 +15,8 @@ import { resolverConceptoPeriodoPago, resolverConceptoPeriodoMulta } from '@/lib
 import { extraerCodigoInmueble } from '@/lib/documentoPago';
 
 const MESES = [
-  'Enero','Febrero','Marzo','Abril','Mayo','Junio',
-  'Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre',
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
 
 function getMesActual() {
@@ -32,8 +32,8 @@ function hoyCaracas() {
 const fmtBs = (n: number) => (Number(n) || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const SUBTIPO_LABEL: Record<string, { label: string; cls: string }> = {
-  factura_comercial:      { label: 'FACTURA · Comercial',      cls: 'bg-blue-100 text-blue-800 border-blue-300' },
-  recibo_residencial:     { label: 'RECIBO · Residencial',     cls: 'bg-violet-100 text-violet-800 border-violet-300' },
+  factura_comercial: { label: 'FACTURA · Comercial', cls: 'bg-blue-100 text-blue-800 border-blue-300' },
+  recibo_residencial: { label: 'RECIBO · Residencial', cls: 'bg-violet-100 text-violet-800 border-violet-300' },
   factura_multa_comercial: { label: 'FACTURA · Multa comercial', cls: 'bg-orange-100 text-orange-800 border-orange-300' },
 };
 
@@ -167,7 +167,7 @@ export default function FacturacionElectronicaPage() {
       });
       const d = await res.json();
       if (!res.ok || !d.success) throw new Error(d.error || 'Error al guardar la planilla');
-      
+
       if (aprobarDirecto) {
         alert(`¡Planilla guardada y factura APROBADA exitosamente!${d.facturaEnviada ? '\n\nLa factura electrónica oficial ha sido enviada al correo del contribuyente.' : '\n\n' + (d.error || '')}`);
         setModalRetencion(null);
@@ -216,10 +216,10 @@ export default function FacturacionElectronicaPage() {
 
   // ── Eliminar pago y devolver la deuda (solo administrador) ──
   const [adminUser, setAdminUser] = useState<any>(null);
-  useEffect(() => { try { setAdminUser(JSON.parse(localStorage.getItem('admin_user_data') || 'null')); } catch {} }, []);
+  useEffect(() => { try { setAdminUser(JSON.parse(localStorage.getItem('admin_user_data') || 'null')); } catch { } }, []);
   const esAdmin = adminUser?.rol === 'Administrador' || adminUser?.usuario === 'dzara';
   const usr = String(adminUser?.usuario || '').toLowerCase();
-  const cleanUsr = usr.includes('(') ? usr.split('(')[1].replace(')','').trim() : usr;
+  const cleanUsr = usr.includes('(') ? usr.split('(')[1].replace(')', '').trim() : usr;
   const puedeAnular = esAdmin || cleanUsr === 'isamar' || cleanUsr === 'raquel';
   const puedeEditar = puedeAnular;
 
@@ -264,7 +264,7 @@ export default function FacturacionElectronicaPage() {
       const realPagoId = pago.pagoId || pago.id;
       let uActual = adminUser?.usuario || '';
       if (!uActual) {
-        try { const u = JSON.parse(localStorage.getItem('admin_user_data') || 'null'); uActual = u?.usuario || 'Administrador'; } catch {}
+        try { const u = JSON.parse(localStorage.getItem('admin_user_data') || 'null'); uActual = u?.usuario || 'Administrador'; } catch { }
       }
       const r = await fetch('/api/admin/factura-digital/anular', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -281,7 +281,7 @@ export default function FacturacionElectronicaPage() {
         }),
       });
       const d = await r.json();
-      if (!r.ok || d.skipped) { 
+      if (!r.ok || d.skipped) {
         const errStr = d.error || d.message || 'No se pudo anular la factura';
         if (errStr.toLowerCase().includes('anulad') || confirm(`The Factory HKA reportó:\n"${errStr}"\n\n¿Desea marcar esta factura como anulada en el sistema (NC Manual) para que quede anulada como el Sambil y habilitar la reemisión limpia?`)) {
           const rf = await fetch('/api/admin/factura-digital/anular', {
@@ -302,8 +302,8 @@ export default function FacturacionElectronicaPage() {
           loadPagos();
           return;
         }
-        setAnularEstado({ ...anularEstado, cargando: false, error: errStr }); 
-        return; 
+        setAnularEstado({ ...anularEstado, cargando: false, error: errStr });
+        return;
       }
       setAnularEstado({ ...anularEstado, cargando: false, hecho: true, notaCreditoUrl: d.url });
       alert(d.yaAnuladaEnTfhka ? 'La factura ya estaba anulada en The Factory HKA y fue sincronizada en el sistema.' : 'Factura anulada correctamente (Nota de Crédito generada en The Factory HKA).');
@@ -428,8 +428,8 @@ export default function FacturacionElectronicaPage() {
     const rawGuardadosAll = Array.isArray(selectedPagoForEmit?.detalles?.formasPago) && selectedPagoForEmit.detalles.formasPago.length > 1
       ? selectedPagoForEmit.detalles.formasPago
       : Array.isArray(selectedPagoForEmit?.detalles?.pagos_agregados) && selectedPagoForEmit.detalles.pagos_agregados.length > 1
-      ? selectedPagoForEmit.detalles.pagos_agregados
-      : null;
+        ? selectedPagoForEmit.detalles.pagos_agregados
+        : null;
     const rawGuardados = rawGuardadosAll
       ? deduplicarFormasPagoUI(rawGuardadosAll.filter((fp: any) => !esItemSaldoFavorFP(fp)))
       : null;
@@ -554,9 +554,9 @@ export default function FacturacionElectronicaPage() {
           const sp = new URLSearchParams(window.location.search);
           const demoTarget = sp.get('demo') || sp.get('demoId') || sp.get('pagoId');
           if (demoTarget) {
-            const found = items.find((p: any) => 
-              p.id === demoTarget || 
-              p.referencia === demoTarget || 
+            const found = items.find((p: any) =>
+              p.id === demoTarget ||
+              p.referencia === demoTarget ||
               (p.identidad && p.identidad.toLowerCase().includes(demoTarget.toLowerCase())) ||
               (p.contribuyente && p.contribuyente.toLowerCase().includes(demoTarget.toLowerCase()))
             );
@@ -589,15 +589,15 @@ export default function FacturacionElectronicaPage() {
   // Filtro por módulo (Contribuyentes / Condominios)
   const pasaModulo = (p: any) => moduloFiltro === 'Todos' ? true
     : moduloFiltro === 'Contribuyentes' ? !p.condominio
-    : moduloFiltro === 'Condominios' ? !!p.condominio
-    : moduloFiltro === 'Condominios residenciales' ? p.condominio?.residencial === true
-    : p.condominio?.residencial === false;
+      : moduloFiltro === 'Condominios' ? !!p.condominio
+        : moduloFiltro === 'Condominios residenciales' ? p.condominio?.residencial === true
+          : p.condominio?.residencial === false;
   // Separación del día: facturas (todo lo comercial: servicio y multas) y recibos (solo residenciales)
   const facturasDia = pagosList.filter(p => p.documento === 'factura' && pasaModulo(p));
   const recibosDia = pagosList.filter(p => p.documento === 'recibo' && pasaModulo(p));
   const retencionesDia = pagosList.filter(p => p.conRetencion && pasaModulo(p));
   const retencionesPorRevisarCount = retencionesDia.filter(p => p.retencionEstado === 'planilla_recibida').length;
-  
+
   const esItemAnulado = (p: any) =>
     Boolean(p.procesado && (p.facturaAnulada || p.notaCredito || p.estado === 'Anulado' || p.estado === 'Rechazado'));
   const anuladasDia = (docTab === 'factura' ? facturasDia : recibosDia)
@@ -607,11 +607,11 @@ export default function FacturacionElectronicaPage() {
     .filter(p => pasaModulo(p))
     .filter(esItemAnulado).length;
 
-  const delTipo = filterTab === 'retenciones' 
-    ? retencionesDia 
+  const delTipo = filterTab === 'retenciones'
+    ? retencionesDia
     : filterTab === 'anuladas'
-    ? anuladasDia
-    : (docTab === 'factura' ? facturasDia : recibosDia);
+      ? anuladasDia
+      : (docTab === 'factura' ? facturasDia : recibosDia);
 
   const pasaBusquedaLocal = (p: any) => {
     const q = searchTerm.trim().toLowerCase();
@@ -636,8 +636,8 @@ export default function FacturacionElectronicaPage() {
   const visibles = (filterTab === 'retenciones'
     ? retencionesDia
     : filterTab === 'anuladas'
-    ? anuladasDia
-    : delTipo.filter(p => {
+      ? anuladasDia
+      : delTipo.filter(p => {
         const esAnulada = p.facturaAnulada || p.notaCredito || p.estado === 'Anulado' || p.estado === 'Rechazado';
         // Si hay una búsqueda activa por cédula/nombre/referencia, mostrar documentos conciliados o ya emitidos/anulados
         if (searchTerm.trim()) {
@@ -692,25 +692,25 @@ export default function FacturacionElectronicaPage() {
     let ok = 0, fallidos = 0;
     setLoteProgreso({ total: items.length, hechos: 0, ok: 0, fallidos: 0 });
     try {
-        for (let i = 0; i < items.length; i += 10) {
-          const bloque = items.slice(i, i + 10);
-          try {
-            const r = await fetch('/api/admin/recibos-digitales/enviar', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ pagoIds: bloque.map(p => p.id) })
-            });
-            const d = await r.json();
-            bloque.forEach(p => {
-              const it = (d.items || []).find((x: any) => x.pagoId === p.id);
-              if (it?.ok) { ok++; res.push({ ...p, resultado: 'ENVIADO', detalle: it.correo ? `a ${it.correo}` : 'solo copia de archivo (sin correo)' }); }
-              else { fallidos++; res.push({ ...p, resultado: 'ERROR', detalle: it?.omitido || it?.error || d.error || 'No enviado' }); }
-            });
-          } catch (e: any) {
-            bloque.forEach(p => { fallidos++; res.push({ ...p, resultado: 'ERROR', detalle: e.message }); });
-          }
-          setLoteProgreso({ total: items.length, hechos: res.length, ok, fallidos });
+      for (let i = 0; i < items.length; i += 10) {
+        const bloque = items.slice(i, i + 10);
+        try {
+          const r = await fetch('/api/admin/recibos-digitales/enviar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pagoIds: bloque.map(p => p.id) })
+          });
+          const d = await r.json();
+          bloque.forEach(p => {
+            const it = (d.items || []).find((x: any) => x.pagoId === p.id);
+            if (it?.ok) { ok++; res.push({ ...p, resultado: 'ENVIADO', detalle: it.correo ? `a ${it.correo}` : 'solo copia de archivo (sin correo)' }); }
+            else { fallidos++; res.push({ ...p, resultado: 'ERROR', detalle: it?.omitido || it?.error || d.error || 'No enviado' }); }
+          });
+        } catch (e: any) {
+          bloque.forEach(p => { fallidos++; res.push({ ...p, resultado: 'ERROR', detalle: e.message }); });
         }
+        setLoteProgreso({ total: items.length, hechos: res.length, ok, fallidos });
+      }
     } finally {
       setLoteResultados(res);
       setLoteRunning(false);
@@ -818,7 +818,7 @@ export default function FacturacionElectronicaPage() {
     const esRet = !!(pago.esRetencion || pago.conRetencion || pago.detalles?.es_retencion || pago.detalles?.agente_retencion || (parseFloat(String(pago.montoRetencion || pago.detalles?.monto_retencion_iva || pago.detalles?.retencion_iva || 0)) > 0));
     setEmitEsRetencion(esRet);
     let montoRet = parseFloat(String(pago.montoRetencion || pago.detalles?.monto_retencion_iva || pago.detalles?.retencion_iva || 0)) || 0;
-    
+
     // Obtener suma de recibos si existe desglose en detalles
     const montosMap = pago.detalles?.montos;
     let sumRecibos = 0;
@@ -834,9 +834,9 @@ export default function FacturacionElectronicaPage() {
           ...(Array.isArray(pago.inmuebles) ? pago.inmuebles : []),
           ...(Array.isArray(pago.detalles?.recibos)
             ? pago.detalles.recibos.map((r: any) => {
-                const m = String(r || '').match(/(URB\d+|AURI\d+|RES\d+)/i);
-                return m ? m[1] : '';
-              })
+              const m = String(r || '').match(/(URB\d+|AURI\d+|RES\d+)/i);
+              return m ? m[1] : '';
+            })
             : []),
           pago.detalles?.codigo_inmueble,
           pago.detalles?.cod_inmueble,
@@ -866,7 +866,7 @@ export default function FacturacionElectronicaPage() {
           rcTotal = rcParsed.reduce((acc: number, r: any) => acc + (parseFloat(String(r.total || 0)) || 0), 0);
           rcEsAbonoParcial = rcParsed.some((r: any) => Boolean(r?.esAbono || (Number(r?.montoPendiente || 0) > 0.01)));
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     const montoFacturaDet = parseFloat(String(pago.detalles?.monto_factura || 0)) || sumRecibos || 0;
@@ -875,7 +875,7 @@ export default function FacturacionElectronicaPage() {
       rcTotal = 0;
     }
     let saldoFavor = parseFloat(String(pago.detalles?.saldo_a_favor_nuevo || pago.detalles?.monto_sobrante || pago.detalles?.saldo_favor || pago.detalles?.saldo_favor_generado || 0)) || 0;
-    
+
     // Si el saldo a favor coincide con la retención, era la retención y no un saldo a favor / nota de crédito
     if (esRet && Math.abs(saldoFavor - montoRet) < 0.05) {
       saldoFavor = 0;
@@ -1035,13 +1035,13 @@ export default function FacturacionElectronicaPage() {
     const sinMultaEliminada = !esExclusivoMulta && multaCondo <= 0.05 && multaExplicitaPago <= 0.05 && exentoPorRetencion !== null
       ? exentoPorRetencion === 0
       : (!esExclusivoMulta && multaCondo <= 0.05 && multaExplicitaPago <= 0.05 && Boolean(
-          pago.llevaMulta === false ||
-          pago.detalles?.llevaMulta === false ||
-          pago.detalles?.sin_multas === true ||
-          pago.detalles?.solo_aseo === true ||
-          pago.detalles?.incluir_multas === false ||
-          (pago.detalles?.montoMulta !== undefined && pago.detalles?.montoMulta !== null && String(pago.detalles.montoMulta).trim() !== '' && parseFloat(String(pago.detalles.montoMulta)) <= 0)
-        ));
+        pago.llevaMulta === false ||
+        pago.detalles?.llevaMulta === false ||
+        pago.detalles?.sin_multas === true ||
+        pago.detalles?.solo_aseo === true ||
+        pago.detalles?.incluir_multas === false ||
+        (pago.detalles?.montoMulta !== undefined && pago.detalles?.montoMulta !== null && String(pago.detalles.montoMulta).trim() !== '' && parseFloat(String(pago.detalles.montoMulta)) <= 0)
+      ));
     const esSoloAseo = sinMultaEliminada || (multaExplicitaPago <= 0.05 && exentoPorRetencion === null && Boolean(pago.detalles?.solo_aseo || pago.detalles?.sin_multas || pago.detalles?.incluir_multas === false));
     if (sinMultaEliminada) {
       multaCondo = 0;
@@ -1083,7 +1083,7 @@ export default function FacturacionElectronicaPage() {
             }
           }
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // 2. Solo si NO hay recibo_caja (o recibo no tenía desglose claro) y no es solo_aseo, revisar fuentes secundarias de multa:
@@ -1129,8 +1129,8 @@ export default function FacturacionElectronicaPage() {
         ].filter(Boolean).map(x => String(x).trim().toUpperCase()))];
         const dpFiltrada = Array.isArray(pago.detalles?.deuda_previa)
           ? (inmsPagados.length > 0
-              ? pago.detalles.deuda_previa.filter((dp: any) => inmsPagados.includes(String(dp.inmueble || '').trim().toUpperCase()))
-              : pago.detalles.deuda_previa)
+            ? pago.detalles.deuda_previa.filter((dp: any) => inmsPagados.includes(String(dp.inmueble || '').trim().toUpperCase()))
+            : pago.detalles.deuda_previa)
           : [];
         const rawSumaDeudaPrevia = dpFiltrada.reduce((acc: number, dp: any) => acc + (parseFloat(String(dp?.multa_bs || 0)) || 0), 0);
         const tieneMultiMesesDeudaPrevia = dpFiltrada.some((dp: any) => parseInt(String(dp?.meses_deuda || 1), 10) > 1);
@@ -1254,16 +1254,16 @@ export default function FacturacionElectronicaPage() {
     );
     const hoyYMD = hoyCaracas();
     const yaEmitidaVigente = Boolean(pago.facturaEmitida && !pago.facturaAnulada);
-    // Para facturas nuevas por emitir, la fecha de emisión SIEMPRE arranca en HOY (fecha fiscal actual),
-    // ignorando cualquier fecha_emision_override o fecha de pago previa (el analista puede editarla manualmente si lo requiere).
-    const fechaEmisionGuardada = yaEmitidaVigente
+    // Fecha de Emisión y Fecha de Asignación son 100% independientes:
+    // - Fecha de Emisión: respeta fecha_emision_override si el analista la definió, o la fecha_emision de la factura vigente (por defecto hoy en nuevas).
+    // - Fecha de Asignación: fija al día real en que The Factory HKA asigna el número de control (nunca depende de Fecha de Emisión).
+    const overrideExplicito = normYMD(pago.fechaEmisionOverride || pago.detalles?.fecha_emision_override);
+    const fechaEmisionGuardada = overrideExplicito || (yaEmitidaVigente
       ? (normYMD(
-          pago.fechaEmisionOverride ||
-          pago.detalles?.fecha_emision_override ||
-          pago.fechaEmision ||
-          pago.detalles?.factura_digital?.fecha_emision
-        ) || hoyYMD)
-      : hoyYMD;
+        pago.fechaEmision ||
+        pago.detalles?.factura_digital?.fecha_emision
+      ) || hoyYMD)
+      : hoyYMD);
     setEmitFechaEmision(fechaEmisionGuardada);
     setEmitFechaAsignacion(hoyYMD);
     setEmitFechaPago(fechaPagoOrig || hoyYMD);
@@ -1273,8 +1273,8 @@ export default function FacturacionElectronicaPage() {
     const rawFpsAll = Array.isArray(pago.detalles?.formasPago) && pago.detalles.formasPago.length > 1
       ? pago.detalles.formasPago
       : Array.isArray(pago.detalles?.pagos_agregados) && pago.detalles.pagos_agregados.length > 1
-      ? pago.detalles.pagos_agregados
-      : null;
+        ? pago.detalles.pagos_agregados
+        : null;
     const rawFps = rawFpsAll
       ? deduplicarFormasPagoUI(rawFpsAll.filter((fp: any) => !esItemSaldoFavorFP(fp)))
       : null;
@@ -1325,9 +1325,9 @@ export default function FacturacionElectronicaPage() {
       ''
     ).slice(0, 10);
     const conceptoOrig = pago.detalles?.concepto || pago.detalles?.mes_aseo || pago.detalles?.detalle || '';
-    const montoPagadoReal = pago.montoPagado || 
-      pago.detalles?.monto_conciliado || 
-      (Array.isArray(pago.detalles?.formasPago) && pago.detalles.formasPago[0]?.monto) || 
+    const montoPagadoReal = pago.montoPagado ||
+      pago.detalles?.monto_conciliado ||
+      (Array.isArray(pago.detalles?.formasPago) && pago.detalles.formasPago[0]?.monto) ||
       pago.monto || '';
     setEditForm({
       contribuyente: pago.contribuyente || pago.detalles?.contribuyente || '',
@@ -1368,7 +1368,7 @@ export default function FacturacionElectronicaPage() {
         try {
           const u = JSON.parse(localStorage.getItem('admin_user_data') || 'null');
           usuarioActual = u ? u.usuario : '';
-        } catch {}
+        } catch { }
       }
       const res = await fetch('/api/admin/factura-digital/editar-pago', {
         method: 'POST',
@@ -1463,7 +1463,7 @@ export default function FacturacionElectronicaPage() {
         }
       }
       let usuarioActual = '';
-      try { const u = JSON.parse(localStorage.getItem('admin_user_data') || 'null'); usuarioActual = u ? `${u.nombre || u.usuario} (${u.usuario})` : ''; } catch {}
+      try { const u = JSON.parse(localStorage.getItem('admin_user_data') || 'null'); usuarioActual = u ? `${u.nombre || u.usuario} (${u.usuario})` : ''; } catch { }
 
       const fixYMD = (raw: string) => {
         const s = String(raw || '').trim().slice(0, 10);
@@ -1479,8 +1479,8 @@ export default function FacturacionElectronicaPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           pagoId: selectedPagoForEmit.pagoId || selectedPagoForEmit.id,
-          recibos: selectedPagoForEmit.recibos && selectedPagoForEmit.recibos.length > 0 
-            ? selectedPagoForEmit.recibos 
+          recibos: selectedPagoForEmit.recibos && selectedPagoForEmit.recibos.length > 0
+            ? selectedPagoForEmit.recibos
             : [`REC-${(selectedPagoForEmit.pagoId || '').slice(0, 6)}`],
           montos: { servicio: base, multa, total },
           montoTotal: total,
@@ -1502,24 +1502,24 @@ export default function FacturacionElectronicaPage() {
           fecha: fEmisFinal ? `${fEmisFinal}T12:00:00-04:00` : (selectedPagoForEmit.fechaPago || selectedPagoForEmit.created_at || new Date().toISOString()),
           formasPago: emitFormasPagoMultiples.length > 1
             ? emitFormasPagoMultiples
-                .map(fp => ({
-                  descripcion: fp.formaPago || 'Transferencia',
-                  tipo: fp.formaPago || 'Transferencia',
-                  metodo: fp.formaPago || 'Transferencia',
-                  banco: (fp.banco || '').trim(),
-                  referencia: (fp.referencia || '').trim(),
-                  fecha: fp.fecha ? `${fixYMD(fp.fecha)}T12:00:00-04:00` : (fPagoFinal ? `${fPagoFinal}T12:00:00-04:00` : new Date().toISOString()),
-                  monto: parseMontoVE(fp.monto || '0') || 0,
-                }))
-                .filter(fp => fp.monto > 0)
+              .map(fp => ({
+                descripcion: fp.formaPago || 'Transferencia',
+                tipo: fp.formaPago || 'Transferencia',
+                metodo: fp.formaPago || 'Transferencia',
+                banco: (fp.banco || '').trim(),
+                referencia: (fp.referencia || '').trim(),
+                fecha: fp.fecha ? `${fixYMD(fp.fecha)}T12:00:00-04:00` : (fPagoFinal ? `${fPagoFinal}T12:00:00-04:00` : new Date().toISOString()),
+                monto: parseMontoVE(fp.monto || '0') || 0,
+              }))
+              .filter(fp => fp.monto > 0)
             : [{
-                descripcion: emitFormaPago || selectedPagoForEmit.tipo || 'Transferencia',
-                banco: emitBanco || selectedPagoForEmit.banco || '',
-                referencia: emitReferencia.trim(),
-                fecha: fPagoFinal ? `${fPagoFinal}T12:00:00-04:00` : (fEmisFinal ? `${fEmisFinal}T12:00:00-04:00` : (selectedPagoForEmit.fechaPago || selectedPagoForEmit.created_at || new Date().toISOString())),
-                forma: '05',
-                monto: total
-              }],
+              descripcion: emitFormaPago || selectedPagoForEmit.tipo || 'Transferencia',
+              banco: emitBanco || selectedPagoForEmit.banco || '',
+              referencia: emitReferencia.trim(),
+              fecha: fPagoFinal ? `${fPagoFinal}T12:00:00-04:00` : (fEmisFinal ? `${fEmisFinal}T12:00:00-04:00` : (selectedPagoForEmit.fechaPago || selectedPagoForEmit.created_at || new Date().toISOString())),
+              forma: '05',
+              monto: total
+            }],
           enviarCorreo: enviarCorreoAlEmitir,
           correoDestino: correoDestinoEmision,
           reemitir: Boolean(selectedPagoForEmit.facturaEmitida || selectedPagoForEmit.facturaAnulada || selectedPagoForEmit.notaCredito || selectedPagoForEmit.estado === 'Anulado'),
@@ -1824,31 +1824,28 @@ export default function FacturacionElectronicaPage() {
           <div className="flex bg-slate-200/80 p-1 rounded-xl">
             <button
               onClick={() => setFilterTab('pendientes')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                filterTab === 'pendientes' 
-                  ? 'bg-white text-slate-900 shadow-xs' 
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterTab === 'pendientes'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               Pendientes ({totalPendientes})
             </button>
             <button
               onClick={() => setFilterTab('emitidas')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                filterTab === 'emitidas' 
-                  ? 'bg-white text-emerald-800 shadow-xs' 
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterTab === 'emitidas'
+                ? 'bg-white text-emerald-800 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               {docTab === 'factura' ? `Emitidas SENIAT (${totalEmitidas})` : `Enviados por correo (${totalEmitidas})`}
             </button>
             <button
               onClick={() => setFilterTab('anuladas')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                filterTab === 'anuladas' 
-                  ? 'bg-rose-600 text-white shadow-xs' 
-                  : 'text-rose-800 hover:text-rose-950 hover:bg-rose-100/60'
-              }`}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${filterTab === 'anuladas'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'text-rose-800 hover:text-rose-950 hover:bg-rose-100/60'
+                }`}
             >
               <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
               <span>Anuladas (NC)</span>
@@ -1860,11 +1857,10 @@ export default function FacturacionElectronicaPage() {
             </button>
             <button
               onClick={() => setFilterTab('retenciones')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                filterTab === 'retenciones' 
-                  ? 'bg-amber-600 text-white shadow-xs' 
-                  : 'text-amber-800 hover:text-amber-950 hover:bg-amber-100/60'
-              }`}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${filterTab === 'retenciones'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-amber-800 hover:text-amber-950 hover:bg-amber-100/60'
+                }`}
             >
               <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
               <span>Retenciones por revisar</span>
@@ -1876,11 +1872,10 @@ export default function FacturacionElectronicaPage() {
             </button>
             <button
               onClick={() => setFilterTab('todos')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                filterTab === 'todos' 
-                  ? 'bg-white text-slate-900 shadow-xs' 
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterTab === 'todos'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               {docTab === 'factura' ? `Todas las facturas (${facturasDia.length})` : `Todos los recibos (${recibosDia.length})`}
             </button>
@@ -2170,8 +2165,8 @@ export default function FacturacionElectronicaPage() {
                             {(String(pago.tipo || '').toLowerCase().includes('saldo') || String(pago.tipo || '').toLowerCase().includes('nota') || pago.detalles?.es_nota_credito || pago.detalles?.es_saldo_a_favor)
                               ? `Nota de Crédito: Bs ${fmtBs(pago.saldoFavorUsado || pago.montoPagado || pago.monto)}`
                               : /^(d[eé]bito|cr[eé]dito|tmd|tvd)\b|punto|tarjeta/i.test(String(pago.tipo || ''))
-                              ? `Cobrado en POS (${pago.tipo}): Bs ${fmtBs(pago.montoPagado)}`
-                              : `Transferido: Bs ${fmtBs(pago.montoPagado)}`}
+                                ? `Cobrado en POS (${pago.tipo}): Bs ${fmtBs(pago.montoPagado)}`
+                                : `Transferido: Bs ${fmtBs(pago.montoPagado)}`}
                           </div>
                         )}
                         {(() => {
@@ -2187,7 +2182,9 @@ export default function FacturacionElectronicaPage() {
                       </td>
                       <td className="py-3.5 px-4 text-slate-500 font-mono text-[11px]">
                         {(() => {
-                          const rawF = pago.fechaEmisionOverride || pago.detalles?.fecha_emision_override || (Array.isArray(pago.detalles?.recibo_caja) && pago.detalles.recibo_caja[0]?.fechaEmision ? pago.detalles.recibo_caja[0].fechaEmision : '') || pago.fechaEmision || pago.detalles?.fecha_transaccion || pago.created_at;
+                          const rawF = pago.documento === 'factura'
+                            ? (pago.fechaEmisionOverride || pago.detalles?.fecha_emision_override || pago.fechaEmision || (Array.isArray(pago.detalles?.recibo_caja) && pago.detalles.recibo_caja[0]?.fechaEmision ? pago.detalles.recibo_caja[0].fechaEmision : '') || pago.detalles?.fecha_transaccion || pago.created_at)
+                            : (pago.fechaEmisionOverride || pago.detalles?.fecha_emision_override || (Array.isArray(pago.detalles?.recibo_caja) && pago.detalles.recibo_caja[0]?.fechaEmision ? pago.detalles.recibo_caja[0].fechaEmision : '') || pago.fechaEmision || pago.detalles?.fecha_transaccion || pago.created_at);
                           const s = String(rawF || '').trim();
                           let ymdVal = '';
                           if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
@@ -2222,7 +2219,7 @@ export default function FacturacionElectronicaPage() {
                                         fechaEmision: val,
                                         usuario: adminUser?.usuario || 'Administrador',
                                       }),
-                                    }).catch(() => {});
+                                    }).catch(() => { });
                                     setPagosList(prev => prev.map(it => (it.id === pId || it.pagoId === pId) ? {
                                       ...it,
                                       fechaEmisionOverride: val,
@@ -2420,11 +2417,10 @@ export default function FacturacionElectronicaPage() {
                                 (pago.conRetencion && pago.retencionEstado !== 'aprobada') ? (
                                   <button
                                     onClick={() => abrirModalRetencion(pago)}
-                                    className={`text-[11px] font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 border shadow-xs transition-colors cursor-pointer ${
-                                      pago.retencionPlanillaUrl || pago.retencionEstado === 'planilla_recibida'
-                                        ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 animate-pulse'
-                                        : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                                    }`}
+                                    className={`text-[11px] font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 border shadow-xs transition-colors cursor-pointer ${pago.retencionPlanillaUrl || pago.retencionEstado === 'planilla_recibida'
+                                      ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 animate-pulse'
+                                      : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                                      }`}
                                     title="Revisar comprobante de retención montado por el contribuyente"
                                   >
                                     <ShieldAlert className="w-3.5 h-3.5" />
@@ -2476,14 +2472,14 @@ export default function FacturacionElectronicaPage() {
                               </button>
                               {!pago.facturaAnulada && (
                                 <button
-                                  onClick={async () => { 
+                                  onClick={async () => {
                                     if (!confirm('¿Está seguro que desea anular esta factura electrónica y generar una Nota de Crédito en The Factory HKA? Esto no se puede deshacer.')) return;
                                     setAnularEstado({ pago, cargando: true });
                                     try {
                                       const realPagoId = pago.pagoId || pago.id;
                                       let uActual = adminUser?.usuario || '';
                                       if (!uActual) {
-                                        try { const u = JSON.parse(localStorage.getItem('admin_user_data') || 'null'); uActual = u?.usuario || 'Administrador'; } catch {}
+                                        try { const u = JSON.parse(localStorage.getItem('admin_user_data') || 'null'); uActual = u?.usuario || 'Administrador'; } catch { }
                                       }
                                       const r = await fetch('/api/admin/factura-digital/anular', {
                                         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2500,7 +2496,7 @@ export default function FacturacionElectronicaPage() {
                                         }),
                                       });
                                       const d = await r.json();
-                                      if (!r.ok || d.skipped) { 
+                                      if (!r.ok || d.skipped) {
                                         const errStr = d.error || d.message || 'No se pudo anular la factura';
                                         if (errStr.toLowerCase().includes('anulad') || confirm(`The Factory HKA reportó:\n"${errStr}"\n\n¿Desea marcar esta factura como anulada en el sistema (NC Manual) para que quede anulada como el Sambil y habilitar la reemisión limpia?`)) {
                                           const rf = await fetch('/api/admin/factura-digital/anular', {
@@ -2521,9 +2517,9 @@ export default function FacturacionElectronicaPage() {
                                           loadPagos();
                                           return;
                                         }
-                                        alert(errStr); 
-                                        setAnularEstado(null); 
-                                        return; 
+                                        alert(errStr);
+                                        setAnularEstado(null);
+                                        return;
                                       }
                                       alert(d.yaAnuladaEnTfhka ? 'La factura ya estaba anulada en The Factory HKA y fue sincronizada en el sistema.' : 'Factura anulada correctamente (Nota de Crédito generada en The Factory HKA).');
                                       setAnularEstado(null);
@@ -2546,7 +2542,7 @@ export default function FacturacionElectronicaPage() {
                             <>
                               {/* Botón Emitir o Badge Por Conciliar */}
                               {pago.estado !== 'Aprobado' ? (
-                                <span 
+                                <span
                                   className="text-[11px] bg-amber-50 text-amber-800 font-bold px-2.5 py-1.5 rounded-lg border border-amber-300 flex items-center gap-1 select-none"
                                   title={`Pago no conciliado (estado: ${pago.estado || 'Por Verificar'}). Debe ser aprobado en Conciliación Bancaria antes de emitir la factura fiscal.`}
                                 >
@@ -2587,8 +2583,8 @@ export default function FacturacionElectronicaPage() {
                   <p className="text-[11px] text-slate-300">Auditoría de cumplimiento técnico antes de la transmisión a The Factory HKA</p>
                 </div>
               </div>
-              <button 
-                onClick={() => setSelectedPagoForVerify(null)} 
+              <button
+                onClick={() => setSelectedPagoForVerify(null)}
                 className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -2797,8 +2793,8 @@ export default function FacturacionElectronicaPage() {
                   <p className="text-[11px] text-emerald-200">Transmitir todas las facturas comerciales pendientes a The Factory HKA</p>
                 </div>
               </div>
-              <button 
-                onClick={() => setShowBatchModal(false)} 
+              <button
+                onClick={() => setShowBatchModal(false)}
                 disabled={isBatchRunning}
                 className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer disabled:opacity-30"
               >
@@ -3021,11 +3017,10 @@ export default function FacturacionElectronicaPage() {
                             </span>
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
-                              Math.abs(difMulti) <= 0.05
-                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                : 'bg-amber-100 text-amber-900 border-amber-300'
-                            }`}>
+                            <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${Math.abs(difMulti) <= 0.05
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                              }`}>
                               Suma: Bs. {fmtBs(sumaMulti)}
                               {Math.abs(difMulti) > 0.05 ? ` (Dif: Bs. ${fmtBs(difMulti)})` : ' ✓'}
                             </span>
@@ -3259,7 +3254,7 @@ export default function FacturacionElectronicaPage() {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ pagoId: pId, fechaEmision: val, usuario: adminUser?.usuario || 'Administrador' }),
-                              }).catch(() => {});
+                              }).catch(() => { });
                               setSelectedPagoForEmit((prev: any) => prev ? {
                                 ...prev,
                                 fechaEmisionOverride: val,
@@ -3320,7 +3315,7 @@ export default function FacturacionElectronicaPage() {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ pagoId: pId, fechaTransaccion: val, usuario: adminUser?.usuario || 'Administrador' }),
-                              }).catch(() => {});
+                              }).catch(() => { });
                               setSelectedPagoForEmit((prev: any) => prev ? {
                                 ...prev,
                                 fechaPago: val,
@@ -3486,7 +3481,7 @@ export default function FacturacionElectronicaPage() {
                                   sinMulta: true,
                                   usuario: adminUser?.usuario || 'Administrador'
                                 })
-                              }).catch(() => {});
+                              }).catch(() => { });
                             }
                           }
                         }}
@@ -3768,7 +3763,7 @@ export default function FacturacionElectronicaPage() {
                   <p className="text-[11px] text-slate-300">Modificar monto, retención, contribuyente, RIF, referencia o caja</p>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() => setPagoAEditar(null)}
                 disabled={guardandoEdicion}
                 className="text-slate-400 hover:text-white cursor-pointer disabled:opacity-40"
@@ -4317,7 +4312,7 @@ export default function FacturacionElectronicaPage() {
                             fechaEmision: val,
                             usuario: adminUser?.usuario || 'Administrador',
                           }),
-                        }).catch(() => {});
+                        }).catch(() => { });
                         setPagosList(prev => prev.map(it => (it.id === pId || it.pagoId === pId) ? {
                           ...it,
                           fechaEmisionOverride: val,
@@ -4409,7 +4404,7 @@ export default function FacturacionElectronicaPage() {
                             fechaEmision: val,
                             usuario: adminUser?.usuario || 'Administrador',
                           }),
-                        }).catch(() => {});
+                        }).catch(() => { });
                       }}
                       className="text-xs font-bold text-white bg-transparent focus:outline-none cursor-pointer [color-scheme:dark]"
                     />
@@ -4629,22 +4624,21 @@ export default function FacturacionElectronicaPage() {
                     <FileText className="w-4 h-4 text-amber-600" />
                     Comprobante de Retención de IVA
                   </h4>
-                  <span className={`px-2 py-0.5 text-[10px] font-black rounded-md border ${
-                    modalRetencion.retencionEstado === 'aprobada'
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : modalRetencion.retencionEstado === 'rechazada'
+                  <span className={`px-2 py-0.5 text-[10px] font-black rounded-md border ${modalRetencion.retencionEstado === 'aprobada'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : modalRetencion.retencionEstado === 'rechazada'
                       ? 'bg-rose-100 text-rose-800 border-rose-300'
                       : modalRetencion.retencionPlanillaUrl || modalRetencion.retencionEstado === 'planilla_recibida'
-                      ? 'bg-amber-100 text-amber-800 border-amber-300 animate-pulse'
-                      : 'bg-slate-100 text-slate-700 border-slate-300'
-                  }`}>
+                        ? 'bg-amber-100 text-amber-800 border-amber-300 animate-pulse'
+                        : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }`}>
                     {modalRetencion.retencionEstado === 'aprobada'
                       ? 'Aprobado · Factura Enviada'
                       : modalRetencion.retencionEstado === 'rechazada'
-                      ? 'Rechazado'
-                      : modalRetencion.retencionPlanillaUrl || modalRetencion.retencionEstado === 'planilla_recibida'
-                      ? 'Por Revisar (Planilla subida)'
-                      : 'Esperando Planilla del Contribuyente'}
+                        ? 'Rechazado'
+                        : modalRetencion.retencionPlanillaUrl || modalRetencion.retencionEstado === 'planilla_recibida'
+                          ? 'Por Revisar (Planilla subida)'
+                          : 'Esperando Planilla del Contribuyente'}
                   </span>
                 </div>
 

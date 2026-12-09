@@ -1628,9 +1628,9 @@ export async function GET(request: Request) {
             const fRes = fRc || fTx || '';
             return fRes ? `${fRes}T12:00:00-04:00` : null;
           })(),
-          fechaAsignacion: fd?.raw_response?.resultado?.fechaAsignacionNumeroControl || fd?.fecha_asignacion || fd?.raw_response?.resultado?.fechaAsignacion || fd?.fecha_emision || null,
+          fechaAsignacion: fd?.raw_response?.resultado?.fechaAsignacionNumeroControl || fd?.fecha_asignacion || fd?.raw_response?.resultado?.fechaAsignacion || null,
           fechaEmisionOverride: det.fecha_emision_override || null,
-          fechaAsignacionOverride: det.fecha_emision_override || null,
+          fechaAsignacionOverride: null,
           error: det.factura_digital_error || null,
           ...(() => {
             const ncFiscalRealItem = Boolean(

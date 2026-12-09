@@ -2534,7 +2534,7 @@ export async function POST(request: Request) {
         url:              "https://democonsulta.thefactoryhka.com.ve/?doc=GhQVet4Fbe+vAHltz47VsoKrQ1NOzTmiOLp4jVe5oz4U01Z9FA/OdGcGnU9nU1co",
         numero_control:   `00-${(pagoId || '').replace(/-/g,'').slice(0,8).toUpperCase()}`,
         fecha_emision:    fechaEmisionISO,
-        fecha_asignacion: fechaEmisionISO,
+        fecha_asignacion: fechaActual.toISOString(),
         simulated:        true,
         payload_generado: jsonTFHKA,
       };
