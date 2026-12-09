@@ -1586,6 +1586,7 @@ export default function FacturacionElectronicaPage() {
     setIsSendingEmail(true);
     setEmailSuccessMsg(null);
     try {
+      const targetId = selectedPagoForEmail.id;
       const res = await fetch('/api/admin/factura-digital/reenviar-correo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1594,23 +1595,56 @@ export default function FacturacionElectronicaPage() {
           correoDestino: customEmailDestino,
           facturaUrl: selectedPagoForEmail.facturaUrl,
           numeroControl: selectedPagoForEmail.numeroControl || 'N/A',
+          numeroDocumento: selectedPagoForEmail.numeroDocumento || undefined,
           contribuyente: selectedPagoForEmail.contribuyente,
           identidad: selectedPagoForEmail.identidad,
           monto: selectedPagoForEmail.monto,
-          fecha: selectedPagoForEmail.created_at
+          fecha: selectedPagoForEmail.fechaEmision || selectedPagoForEmail.created_at
         })
       });
 
       const data = await res.json();
-      if (data.success && data.correoEnviado) {
-        setEmailSuccessMsg(`Factura enviada exitosamente a ${customEmailDestino} y copia de archivo`);
+      if (data.success && (data.correoEnviado || data.soloDatosRetencion)) {
+        const destEntregado = String(data.destinatario || data.correoUtilizado || customEmailDestino || '').trim();
+        if (data.correoEnviado && !data.modoPrueba && destEntregado) {
+          setPagosList(prev => prev.map(p => {
+            if (p.id !== targetId) return p;
+            const prevDet = p.detalles || {};
+            const prevFd = prevDet.factura_digital || {};
+            return {
+              ...p,
+              detalles: {
+                ...prevDet,
+                factura_digital: {
+                  ...prevFd,
+                  correo_utilizado: destEntregado,
+                  es_correo_comodin: false,
+                  requiere_actualizacion_correo: false,
+                  ultimo_envio_correo: {
+                    destinatario: destEntregado,
+                    fecha: new Date().toISOString(),
+                    modo: 'PRODUCCIÓN',
+                    exito: true,
+                    resend_id: data.resendId || null,
+                    error: null,
+                  },
+                },
+              },
+            };
+          }));
+        }
+        setEmailSuccessMsg(
+          data.soloDatosRetencion
+            ? (data.message || `Datos de retención enviados a ${destEntregado}`)
+            : `Factura enviada exitosamente a ${destEntregado} y copia de archivo`
+        );
         loadPagos();
         setTimeout(() => {
           setSelectedPagoForEmail(null);
           setEmailSuccessMsg(null);
         }, 1800);
       } else {
-        alert(data.mensaje || 'Aviso: No se pudo entregar el correo.');
+        alert(data.error || data.mensaje || 'Aviso: No se pudo entregar el correo.');
       }
     } catch (e: any) {
       alert('Error: ' + e.message);

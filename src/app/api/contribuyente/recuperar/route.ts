@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
 import { getResendClient, DEFAULT_RESEND_FROM } from '@/lib/emailClient';
+import { TheFactoryHKA } from '@/lib/thefactoryhka';
 import { getIdentidadVariantsExact } from '@/lib/formatters';
 import { esCondominioDoc, MENSAJE_CONDOMINIO_BLOQUEADO } from '@/lib/portalConfig';
 import jwt from 'jsonwebtoken';
@@ -180,7 +181,7 @@ export async function POST(request: Request) {
     `;
 
     // MODO PRUEBA: redirigir al correo de prueba solo si EMAIL_TEST_MODE=true explícito
-    const modoTest = process.env.EMAIL_TEST_MODE === 'true';
+    const modoTest = TheFactoryHKA.isDemoMode() && process.env.EMAIL_TEST_MODE === 'true';
     const destinoReal = user.correo_electronico;
     const destinoEnvio = modoTest ? 'aseonaguanagua@globalgreenca.com' : destinoReal;
     const subjectEnvio = modoTest

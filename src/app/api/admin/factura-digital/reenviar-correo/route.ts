@@ -98,7 +98,7 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const { pagoId, correoDestino, facturaUrl, numeroControl, contribuyente, identidad, monto, fecha } = body;
+    const { pagoId, correoDestino, facturaUrl, numeroControl, numeroDocumento: reqNumeroDocumento, contribuyente, identidad, monto, fecha } = body;
 
     // Agente de retención: la factura solo se envía después de aprobar su comprobante de retención
     let numeroDocumento: string | null = null;
@@ -124,8 +124,27 @@ export async function POST(request: Request) {
           message: `Datos de la factura para comprobante de retención reenviados a ${retRes.correo}. La factura fiscal completa se enviará automáticamente cuando se apruebe la planilla.`,
         });
       }
-      numeroDocumento = dt?.factura_digital?.numero_documento || dt?.factura_digital?.raw_response?.resultado?.numeroDocumento || null;
-      montoFacturaDb = parseFloat(String(dt?.factura_digital?.retencion?.total || dt?.factura_digital?.monto_total || dt?.monto_factura || 0)) || 0;
+      const prevList = Array.isArray(dt?.facturas_digitales_previas) ? dt.facturas_digitales_previas : [];
+      const matchedPrev = prevList.find((pf: any) =>
+        (reqNumeroDocumento && String(pf?.numero_documento || pf?.tfhka_seq || '').trim() === String(reqNumeroDocumento).trim()) ||
+        (numeroControl && String(pf?.numero_control || '').trim() === String(numeroControl).trim())
+      );
+      numeroDocumento =
+        (reqNumeroDocumento ? String(reqNumeroDocumento).trim() : '') ||
+        matchedPrev?.numero_documento ||
+        matchedPrev?.raw_response?.resultado?.numeroDocumento ||
+        dt?.factura_digital?.numero_documento ||
+        dt?.factura_digital?.raw_response?.resultado?.numeroDocumento ||
+        null;
+      montoFacturaDb = parseFloat(String(
+        matchedPrev?.monto_total ||
+        dt?.factura_digital?.retencion?.total ||
+        dt?.factura_digital?.monto_total ||
+        dt?.monto_factura ||
+        0
+      )) || 0;
+    } else if (reqNumeroDocumento) {
+      numeroDocumento = String(reqNumeroDocumento).trim();
     }
 
     // PDF oficial adjunto: el contribuyente recibe SOLO su factura, sin acceso al visor de TFHKA
@@ -135,22 +154,33 @@ export async function POST(request: Request) {
     }
     const attachments = [{ filename: `Factura_${numeroControl || numeroDocumento}.pdf`, content: pdf }];
 
-    const testMode = process.env.EMAIL_TEST_MODE === 'true';
+    // En producción real (TFHKA activo), nunca desviar correos al buzón de pruebas aunque EMAIL_TEST_MODE haya quedado en variables de entorno
+    const testMode = TheFactoryHKA.isDemoMode() && process.env.EMAIL_TEST_MODE === 'true';
     const defaultTestEmail = process.env.TEST_EMAIL || 'aseonaguanagua@globalgreenca.com';
 
-    // Determinar destino: si está explícitamente en modo prueba o se especificó correo destino
+    // Determinar destino real solicitado por el operador
     const targetEmail = testMode ? defaultTestEmail : String(correoDestino || '').trim();
 
     if (!targetEmail) {
       return NextResponse.json({ error: 'No se especificó correo destino' }, { status: 400 });
     }
 
+    const formatFechaVE = (rawF: any): string => {
+      if (!rawF) return new Date().toLocaleDateString('es-VE', { timeZone: 'America/Caracas' });
+      const s = String(rawF).trim();
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T12:00:00-04:00`) : new Date(s);
+      return isNaN(d.getTime())
+        ? new Date().toLocaleDateString('es-VE', { timeZone: 'America/Caracas' })
+        : d.toLocaleDateString('es-VE', { timeZone: 'America/Caracas' });
+    };
+    const fechaFmt = formatFechaVE(fecha);
+
     const htmlContent = buildFacturaEmailHtml({
       contribuyente: contribuyente || 'Contribuyente',
       identidad: identidad || 'N/A',
       numeroControl: numeroControl || 'PENDIENTE',
       monto: montoFacturaDb > 0 ? montoFacturaDb : parseFloat(monto || '0'),
-      fecha: fecha ? new Date(fecha).toLocaleDateString('es-VE') : new Date().toLocaleDateString('es-VE'),
+      fecha: fechaFmt,
       url: facturaUrl || '#'
     });
 
@@ -162,7 +192,6 @@ export async function POST(request: Request) {
     let emailError: string | null = null;
     let resendId: string | null = null;
     const montoFinal = montoFacturaDb > 0 ? montoFacturaDb : parseFloat(monto || '0');
-    const fechaFmt = fecha ? new Date(fecha).toLocaleDateString('es-VE') : new Date().toLocaleDateString('es-VE');
     const textContent = [
       `ALCALDÍA DE NAGUANAGUA - IAMEC (R.I.F. G-20008614-9)`,
       `COMPROBANTE FISCAL DIGITAL (SENIAT / THE FACTORY HKA)`,
@@ -177,7 +206,7 @@ export async function POST(request: Request) {
 
     try {
       // En modo prueba o cuentas nuevas de Resend, usar onboarding@resend.dev para entregar sin esperar DNS
-      const fromEmail = process.env.RESEND_FROM || 'IAMEC Naguanagua <facturacion@globalgreenrec.com>';
+      const fromEmail = process.env.RESEND_FROM || DEFAULT_RESEND_FROM || 'IAMEC Naguanagua <facturacion@globalgreenrec.com>';
         let sendResult = await resend.emails.send({
           from: fromEmail,
           to: [targetEmail],
@@ -203,6 +232,20 @@ export async function POST(request: Request) {
         } else {
           emailSent = true;
           resendId = (sendResult as any)?.data?.id || null;
+          // Copia interna automática al archivo fiscal
+          const backupEmail = TheFactoryHKA.getBackupEmail();
+          if (!testMode && backupEmail && backupEmail.toLowerCase() !== targetEmail.toLowerCase()) {
+            try {
+              await resend.emails.send({
+                from: fromEmail,
+                to: [backupEmail],
+                subject: `[COPIA REENVÍO -> ${targetEmail}] ${subject}`,
+                text: textContent,
+                html: htmlContent,
+                attachments
+              });
+            } catch { /* copia interna best-effort */ }
+          }
         }
       } catch (sendErr: any) {
         console.warn('Advertencia al enviar correo vía Resend:', sendErr.message);
@@ -216,11 +259,7 @@ export async function POST(request: Request) {
       if (typeof det === 'string') {
         try { det = JSON.parse(det); } catch(e) { det = {}; }
       }
-      det.factura_digital = det.factura_digital || {};
-      if (!testMode && emailSent && targetEmail) {
-        det.factura_digital.correo_utilizado = targetEmail;
-      }
-      det.factura_digital.ultimo_envio_correo = {
+      const envioInfo = {
         destinatario: targetEmail,
         fecha: new Date().toISOString(),
         modo: testMode ? 'PRUEBA' : 'PRODUCCIÓN',
@@ -228,6 +267,29 @@ export async function POST(request: Request) {
         resend_id: resendId,
         error: emailError
       };
+      const prevIdx = Array.isArray(det.facturas_digitales_previas)
+        ? det.facturas_digitales_previas.findIndex((pf: any) =>
+            (reqNumeroDocumento && String(pf?.numero_documento || pf?.tfhka_seq || '').trim() === String(reqNumeroDocumento).trim()) ||
+            (numeroControl && String(pf?.numero_control || '').trim() === String(numeroControl).trim() &&
+              String(det?.factura_digital?.numero_control || '').trim() !== String(numeroControl).trim())
+          )
+        : -1;
+      if (prevIdx >= 0) {
+        if (!testMode && emailSent && targetEmail) {
+          det.facturas_digitales_previas[prevIdx].correo_utilizado = targetEmail;
+          det.facturas_digitales_previas[prevIdx].es_correo_comodin = false;
+          det.facturas_digitales_previas[prevIdx].requiere_actualizacion_correo = false;
+        }
+        det.facturas_digitales_previas[prevIdx].ultimo_envio_correo = envioInfo;
+      } else {
+        det.factura_digital = det.factura_digital || {};
+        if (!testMode && emailSent && targetEmail) {
+          det.factura_digital.correo_utilizado = targetEmail;
+          det.factura_digital.es_correo_comodin = false;
+          det.factura_digital.requiere_actualizacion_correo = false;
+        }
+        det.factura_digital.ultimo_envio_correo = envioInfo;
+      }
       await supabase.from('pagos_reportados').update({ detalles: det }).eq('id', pagoId);
     }
 
@@ -236,6 +298,7 @@ export async function POST(request: Request) {
       destinatario: targetEmail,
       modoPrueba: testMode,
       correoEnviado: emailSent,
+      resendId,
       mensaje: emailSent
         ? `Factura enviada exitosamente a ${targetEmail}`
         : (emailError || `Simulación de envío completada para ${targetEmail}`)
