@@ -180,7 +180,44 @@ export function DemoFacturaModal({ isOpen, onClose, pago, onProcederEmitir }: De
   })();
 
   const multaExplicitaDemo = parseFloat(String(det?.multa_bs || det?.monto_multa || det?.montoMulta || pago?.montoMulta || 0)) || 0;
+  const recibosDemoArr = Array.isArray(det?.recibos) ? det.recibos : (Array.isArray(pago?.recibos) ? pago.recibos : []);
+  const esExclusivoMultaDemo = Boolean(
+    (recibosDemoArr.length > 0 && recibosDemoArr.every((r: any) => /^MULTA-/i.test(String(r)))) ||
+    (Array.isArray(det?.condominio?.lineas) && det.condominio.lineas.length > 0 &&
+      det.condominio.lineas.every((l: any) => (parseFloat(String(l?.aseoBs || 0)) || 0) <= 0) &&
+      det.condominio.lineas.some((l: any) => (parseFloat(String(l?.multaBs || 0)) || 0) > 0))
+  );
+  const tieneBanderaSinMultaDemo = !esExclusivoMultaDemo && multaCondoDirecta <= 0.05 && multaExplicitaDemo <= 0.05 && Boolean(
+    pago?.tieneMulta === false ||
+    pago?.llevaMulta === false ||
+    det?.llevaMulta === false ||
+    det?.sin_multas === true ||
+    det?.solo_aseo === true ||
+    det?.incluir_multas === false ||
+    (pago?.montoMulta !== undefined && parseFloat(String(pago.montoMulta)) <= 0) ||
+    (det?.montoMulta !== undefined && det?.montoMulta !== null && String(det.montoMulta).trim() !== '' && parseFloat(String(det.montoMulta)) <= 0)
+  );
+  const tieneMultaEnMontosDemo = Boolean(
+    det?.montos &&
+    typeof det.montos === 'object' &&
+    Object.entries(det.montos).some(([k, v]) => /^MULTA-/i.test(k) && (parseFloat(String(v || 0)) || 0) > 0.05)
+  );
+  const tieneMultaDpDemo = Boolean(
+    Array.isArray(det?.deuda_previa) &&
+    det.deuda_previa.some((dp: any) => (parseFloat(String(dp?.multa_bs || 0)) || 0) > 0.05)
+  );
+  const tieneEvidenciaMultaDemo = Boolean(
+    esExclusivoMultaDemo ||
+    multaCondoDirecta > 0.05 ||
+    multaExplicitaDemo > 0.05 ||
+    rcExento > 0.05 ||
+    recibosDemoArr.some((r: any) => /^MULTA-/i.test(String(r))) ||
+    tieneMultaEnMontosDemo ||
+    (!tieneBanderaSinMultaDemo && (tieneMultaDpDemo || multaEnMontosHistDemo > 0.05))
+  );
+
   const exentoPorRetencionDemo = (() => {
+    if (tieneBanderaSinMultaDemo || !tieneEvidenciaMultaDemo) return null;
     if (!esRetencion || retGuardada <= 0) return null;
     const porcRetCalc = Number(pago?.porcentajeRetencion || det?.porcentaje_retencion || det?.porcentaje_retencion_iva || det?.factura_digital?.retencion?.porcentaje_retencion || 75) === 100 ? 100 : 75;
     const ivaReal = Math.round((retGuardada / (porcRetCalc / 100)) * 100) / 100;
@@ -195,17 +232,7 @@ export function DemoFacturaModal({ isOpen, onClose, pago, onProcederEmitir }: De
     return null;
   })();
 
-  const sinMultaActiva = exentoPorRetencionDemo !== null
-    ? exentoPorRetencionDemo === 0
-    : (multaExplicitaDemo <= 0.05 && Boolean(
-        pago?.llevaMulta === false ||
-        det?.llevaMulta === false ||
-        det?.sin_multas === true ||
-        det?.solo_aseo === true ||
-        det?.incluir_multas === false ||
-        (pago?.montoMulta !== undefined && parseFloat(String(pago.montoMulta)) <= 0) ||
-        (det?.montoMulta !== undefined && det?.montoMulta !== null && String(det.montoMulta).trim() !== '' && parseFloat(String(det.montoMulta)) <= 0)
-      ));
+  const sinMultaActiva = tieneBanderaSinMultaDemo || !tieneEvidenciaMultaDemo || exentoPorRetencionDemo === 0;
 
   const inmsPagadosDemo = [...new Set([
     ...(Array.isArray(det?.recibos) ? det.recibos : []).map((r: string) => extraerCodigoInmueble(r)).filter(Boolean),
@@ -346,6 +373,18 @@ export function DemoFacturaModal({ isOpen, onClose, pago, onProcederEmitir }: De
     totalFactura = parseFloat(String(det.total_seleccionado));
   } else {
     totalFactura = Math.max(0, (montoPagado - sFavorReal) + saldoFavorUsado);
+  }
+
+  if (sinMultaActiva && !pago?.totalManual && !pago?.facturaEmitida && esRetencion && retGuardada > 0 && det?.montos && typeof det.montos === 'object') {
+    const entriesSinMulta = Object.entries(det.montos).filter(([k]) => k.toLowerCase() !== 'total' && !/^MULTA-/i.test(k));
+    if (entriesSinMulta.length > 0) {
+      const sumRecs = Math.round(entriesSinMulta.reduce((s, [, v]) => s + (parseFloat(String(v || 0)) || 0), 0) * 100) / 100;
+      const porcDemo = Number(pago?.porcentajeRetencion || det?.porcentaje_retencion || det?.porcentaje_retencion_iva || 75) === 100 ? 100 : 75;
+      const gravPorRet = Math.round(((retGuardada / (porcDemo / 100)) * (1.16 / 0.16)) * 100) / 100;
+      if (sumRecs > 0 && Math.abs(sumRecs - gravPorRet) <= 1.50 && totalFactura > sumRecs + 1.00) {
+        totalFactura = sumRecs;
+      }
+    }
   }
 
   // Desglose fiscal sobre el Total de la Factura (si no vino directo de recibo_caja):

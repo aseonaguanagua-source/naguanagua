@@ -819,11 +819,16 @@ export default function FacturacionElectronicaPage() {
     setEmitEsRetencion(esRet);
     let montoRet = parseFloat(String(pago.montoRetencion || pago.detalles?.monto_retencion_iva || pago.detalles?.retencion_iva || 0)) || 0;
 
-    // Obtener suma de recibos si existe desglose en detalles
+    // Obtener suma de recibos si existe desglose por recibo en detalles (excluyendo clave 'total' y claves MULTA-*)
     const montosMap = pago.detalles?.montos;
     let sumRecibos = 0;
+    let sumRecibosSinMulta = 0;
     if (montosMap && typeof montosMap === 'object') {
       sumRecibos = Object.values(montosMap).reduce((acc: number, val: any) => acc + (parseFloat(String(val)) || 0), 0);
+      const entriesPerRecibo = Object.entries(montosMap).filter(([k]) => k.toLowerCase() !== 'total' && !/^MULTA-/i.test(k));
+      if (entriesPerRecibo.length > 0) {
+        sumRecibosSinMulta = Math.round(entriesPerRecibo.reduce((acc: number, [, val]) => acc + (parseFloat(String(val)) || 0), 0) * 100) / 100;
+      }
     }
 
     // Helper para filtrar recibo_caja a los recibos que realmente pertenecen a ESTE pago (evita sumar recibos residenciales de otra parte de un grupo_pago)
@@ -958,8 +963,6 @@ export default function FacturacionElectronicaPage() {
       }
     }
     ref = Math.round(ref * 100) / 100;
-    setTotalReferencia(ref);
-    const montoTotal = totalOverride && totalOverride > 0 ? totalOverride : ref;
     let exentoRecibo = 0;
     let tieneReciboCaja = false;
     let multaCondo = 0;
@@ -1014,11 +1017,55 @@ export default function FacturacionElectronicaPage() {
     const multaEnMontosHist = calcularMultaEnMontosHist(pago.detalles?.montos);
     const multaExplicitaPago = parseFloat(String(pago.detalles?.multa_bs || pago.detalles?.monto_multa || pago.detalles?.montoMulta || pago.montoMulta || 0)) || 0;
 
-    // Si es un pago con retención de IVA (75% o 100%), la retención determina matemáticamente cuánto del total fue gravado y cuánto fue multa exenta:
+    // Regla estricta: NUNCA activar ni inventar Multa por Mora si el pago fue marcado sin multa o si no trae multa marcada desde Caja/Cobro
+    const tieneBanderaSinMulta = !esExclusivoMulta && multaCondo <= 0.05 && multaExplicitaPago <= 0.05 && Boolean(
+      pago.tieneMulta === false ||
+      pago.llevaMulta === false ||
+      pago.detalles?.llevaMulta === false ||
+      pago.detalles?.sin_multas === true ||
+      pago.detalles?.solo_aseo === true ||
+      pago.detalles?.incluir_multas === false ||
+      (pago.detalles?.montoMulta !== undefined && pago.detalles?.montoMulta !== null && String(pago.detalles.montoMulta).trim() !== '' && parseFloat(String(pago.detalles.montoMulta)) <= 0)
+    );
+    const tieneMultaEnMontosKey = Boolean(
+      pago.detalles?.montos &&
+      typeof pago.detalles.montos === 'object' &&
+      Object.entries(pago.detalles.montos).some(([k, v]) => /^MULTA-/i.test(k) && (parseFloat(String(v || 0)) || 0) > 0.05)
+    );
+    const tieneMultaEnReciboCajaModal = (() => {
+      if (!pago.detalles?.recibo_caja) return false;
+      try {
+        const rcRaw = typeof pago.detalles.recibo_caja === 'string' ? JSON.parse(pago.detalles.recibo_caja) : pago.detalles.recibo_caja;
+        const rc = filtrarRecibosCajaPago(rcRaw);
+        for (const r of (Array.isArray(rc) ? rc : [])) {
+          if (Array.isArray(r?.conceptos) && r.conceptos.some((c: any) => /multa|mora|sanci[oó]n/i.test(String(c?.descripcion || c?.concepto || '')) && (parseFloat(String(c?.total || c?.precioUnit || 0)) || 0) > 0.05)) {
+            return true;
+          }
+        }
+      } catch (_) {}
+      return false;
+    })();
+    const tieneMultaEnDeudaPreviaModal = Boolean(
+      Array.isArray(pago.detalles?.deuda_previa) &&
+      pago.detalles.deuda_previa.some((dp: any) => (parseFloat(String(dp?.multa_bs || 0)) || 0) > 0.05)
+    );
+    const tieneEvidenciaMultaCaja = Boolean(
+      esExclusivoMulta ||
+      multaCondo > 0.05 ||
+      multaExplicitaPago > 0.05 ||
+      rcDiffMultaModal > 0.05 ||
+      tieneMultaEnReciboCajaModal ||
+      recibosArr.some((r: any) => /^MULTA-/i.test(String(r))) ||
+      tieneMultaEnMontosKey ||
+      (!tieneBanderaSinMulta && (tieneMultaEnDeudaPreviaModal || multaEnMontosHist > 0.05))
+    );
+
+    // Solo refinar el monto exento por retención cuando REALMENTE existe multa marcada en el pago y no está desactivada
     const exentoPorRetencion = (() => {
+      if (tieneBanderaSinMulta || !tieneEvidenciaMultaCaja) return null;
       const mRet = parseFloat(String(pago.montoRetencion || pago.detalles?.monto_retencion_iva || pago.detalles?.retencion_iva || pago.detalles?.factura_digital?.retencion?.retenido || 0)) || 0;
-      const esRet = Boolean(pago.conRetencion || pago.detalles?.conRetencion || pago.detalles?.es_retencion || pago.detalles?.agente_retencion || mRet > 0);
-      if (!esRet || mRet <= 0) return null;
+      const esRetCheck = Boolean(pago.conRetencion || pago.detalles?.conRetencion || pago.detalles?.es_retencion || pago.detalles?.agente_retencion || mRet > 0);
+      if (!esRetCheck || mRet <= 0) return null;
       const porc = Number(pago.porcentajeRetencion || pago.detalles?.porcentaje_retencion || pago.detalles?.porcentaje_retencion_iva || 75) === 100 ? 100 : 75;
       const ivaReal = Math.round((mRet / (porc / 100)) * 100) / 100;
       const baseReal = Math.round((ivaReal / 0.16) * 100) / 100;
@@ -1032,17 +1079,20 @@ export default function FacturacionElectronicaPage() {
       return null;
     })();
 
-    const sinMultaEliminada = !esExclusivoMulta && multaCondo <= 0.05 && multaExplicitaPago <= 0.05 && exentoPorRetencion !== null
-      ? exentoPorRetencion === 0
-      : (!esExclusivoMulta && multaCondo <= 0.05 && multaExplicitaPago <= 0.05 && Boolean(
-        pago.llevaMulta === false ||
-        pago.detalles?.llevaMulta === false ||
-        pago.detalles?.sin_multas === true ||
-        pago.detalles?.solo_aseo === true ||
-        pago.detalles?.incluir_multas === false ||
-        (pago.detalles?.montoMulta !== undefined && pago.detalles?.montoMulta !== null && String(pago.detalles.montoMulta).trim() !== '' && parseFloat(String(pago.detalles.montoMulta)) <= 0)
-      ));
-    const esSoloAseo = sinMultaEliminada || (multaExplicitaPago <= 0.05 && exentoPorRetencion === null && Boolean(pago.detalles?.solo_aseo || pago.detalles?.sin_multas || pago.detalles?.incluir_multas === false));
+    const sinMultaEliminada = tieneBanderaSinMulta || !tieneEvidenciaMultaCaja || exentoPorRetencion === 0;
+    const esSoloAseo = sinMultaEliminada || (multaExplicitaPago <= 0.05 && Boolean(pago.detalles?.solo_aseo || pago.detalles?.sin_multas || pago.detalles?.incluir_multas === false));
+
+    // Si no tiene multa y es un pago con retención donde el cliente transfirió por encima de la suma real de recibos seleccionados,
+    // ajustar el total de referencia al servicio real facturable (el excedente va a Saldo a Favor / Nota de Crédito, nunca a multa).
+    if (sinMultaEliminada && esRet && montoRet > 0 && sumRecibosSinMulta > 0 && !totalRef) {
+      const porcCheck = Number(pago.porcentajeRetencion || pago.detalles?.porcentaje_retencion || pago.detalles?.porcentaje_retencion_iva || 75) === 100 ? 100 : 75;
+      const gravadoPorRet = Math.round(((montoRet / (porcCheck / 100)) * (1.16 / 0.16)) * 100) / 100;
+      if (Math.abs(sumRecibosSinMulta - gravadoPorRet) <= 1.50 && ref > sumRecibosSinMulta + 1.00) {
+        ref = sumRecibosSinMulta;
+      }
+    }
+    setTotalReferencia(ref);
+    const montoTotal = totalOverride && totalOverride > 0 ? totalOverride : ref;
     if (sinMultaEliminada) {
       multaCondo = 0;
       exentoRecibo = 0;

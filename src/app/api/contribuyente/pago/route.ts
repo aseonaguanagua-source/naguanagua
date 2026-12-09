@@ -278,7 +278,22 @@ export async function POST(request: Request) {
       const tasaBcvReportada = parseFloat(String(body.tasa_bcv || body.tasa_bcv_aplicada || 0)) || 0;
       const montosReportados = body.montos && typeof body.montos === 'object' ? body.montos : undefined;
       const codInmuebleStr = String(body.cod_inmueble || Object.keys(notasCreditoPorInmueble).join(', ') || codigosInm.join(', ') || '').trim() || undefined;
-      const montoBrutoTotal = Math.round((montoNum + montoRetencionIva + saldoFavorUsado) * 100) / 100;
+      const sumMontosSeleccionados = montosReportados && typeof montosReportados === 'object'
+        ? Math.round(
+            Object.entries(montosReportados)
+              .filter(([k]) => k.toLowerCase() !== 'total')
+              .reduce((acc, [, v]) => acc + (parseFloat(String(v || 0)) || 0), 0) * 100
+          ) / 100
+        : 0;
+      const montoBrutoTransferido = Math.round((montoNum + montoRetencionIva + saldoFavorUsado) * 100) / 100;
+      const tieneExcedenteSobreSeleccion = sumMontosSeleccionados > 0 && montoBrutoTransferido > sumMontosSeleccionados + 1.00;
+      const montoBrutoTotal = tieneExcedenteSobreSeleccion ? sumMontosSeleccionados : montoBrutoTransferido;
+      const montoNetoFacturaReal = tieneExcedenteSobreSeleccion
+        ? Math.max(0, Math.round((sumMontosSeleccionados - montoRetencionIva - saldoFavorUsado) * 100) / 100)
+        : montoNum;
+      const montoSobrantePortal = tieneExcedenteSobreSeleccion
+        ? Math.max(0, Math.round((montoNum - montoNetoFacturaReal) * 100) / 100)
+        : 0;
 
       const formasPagoList: any[] = [];
       const pagosAgregadosList: any[] = [];
@@ -343,8 +358,9 @@ export async function POST(request: Request) {
         ...(montosReportados ? { montos: montosReportados } : {}),
         total_seleccionado: montoBrutoTotal,
         monto_factura: montoBrutoTotal,
-        monto_neto_factura: montoNum,
+        monto_neto_factura: montoNetoFacturaReal,
         montoTotal: montoBrutoTotal,
+        ...(montoSobrantePortal > 0 ? { monto_sobrante: montoSobrantePortal } : {}),
         formasPago: formasPagoList,
         ...((esMultiTransf || pagosAgregadosList.length > 1) ? {
           es_pago_multiple: true,
@@ -366,7 +382,14 @@ export async function POST(request: Request) {
           llevaMulta: true,
           sin_multas: false,
           incluir_multas: true,
-        } : {}),
+        } : {
+          multa_bs: 0,
+          montoMulta: 0,
+          monto_multa: 0,
+          llevaMulta: false,
+          sin_multas: true,
+          incluir_multas: false,
+        }),
         ...(montoRetencionIva > 0 ? {
           monto_retencion_iva: montoRetencionIva,
           retencion_iva: montoRetencionIva,

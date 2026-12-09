@@ -75,8 +75,33 @@ export async function POST(req: Request) {
         (Math.abs(mFacPrev - nuevoMonto) < 1 && Math.abs(mFacPrev - (mRetPrev * 26 / 3)) < 25)
       );
       if (!montoCambio && mFacPrev > 0) {
+        let mFacAjustado = esMFacPrevNeto ? Math.round((mFacPrev + mRetPrev) * 100) / 100 : mFacPrev;
+        if (sinMulta === true && !det.factura_digital?.emitida) {
+          const entriesRecs = det.montos && typeof det.montos === 'object'
+            ? Object.entries(det.montos).filter(([k]) => k.toLowerCase() !== 'total' && !/^MULTA-/i.test(k))
+            : [];
+          const sumRecsSinMulta = entriesRecs.length > 0
+            ? Math.round(entriesRecs.reduce((s, [, v]) => s + (parseFloat(String(v || 0)) || 0), 0) * 100) / 100
+            : 0;
+          const pctPrev = Number(det.porcentaje_retencion_iva ?? det.porcentaje_retencion ?? 75) === 100 ? 100 : 75;
+          const gravPorRetPrev = flagRetencion && mRetPrev > 0
+            ? Math.round(((mRetPrev / (pctPrev / 100)) * (1.16 / 0.16)) * 100) / 100
+            : 0;
+          if (sumRecsSinMulta > 0 && gravPorRetPrev > 0 && Math.abs(sumRecsSinMulta - gravPorRetPrev) <= 1.50 && mFacAjustado > sumRecsSinMulta + 0.05) {
+            mFacAjustado = sumRecsSinMulta;
+          } else {
+            const multaPrev = parseFloat(String(det.multa_bs || det.monto_multa || det.montoMulta || 0)) || 0;
+            if (multaPrev > 0.05 && mFacAjustado > multaPrev + 1.00) {
+              mFacAjustado = Math.round((mFacAjustado - multaPrev) * 100) / 100;
+            }
+          }
+        }
         return {
-          monto_factura: esMFacPrevNeto ? Math.round((mFacPrev + mRetPrev) * 100) / 100 : mFacPrev,
+          monto_factura: mFacAjustado,
+          ...(sinMulta === true && !det.factura_digital?.emitida ? {
+            total_seleccionado: mFacAjustado,
+            montoTotal: mFacAjustado,
+          } : {}),
           monto_retencion_iva: mRetPrev,
           retencion_iva: mRetPrev,
           porcentaje_retencion: det.porcentaje_retencion_iva ?? det.porcentaje_retencion ?? (flagRetencion ? 75 : 0),

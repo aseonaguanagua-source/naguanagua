@@ -1341,7 +1341,7 @@ export async function GET(request: Request) {
         (montoRetNum > 0 || det.es_retencion === true || det.agente_retencion === true || !!vincRet || (esAgenteEnCatalogo && clasif.documento === 'factura'));
 
       // Si el pago tiene retención y se guardó saldo_favor igual a la retención, se limpia para no mostrarlo como Nota de Crédito
-      const sFavorGuardado = parseFloat(String(det.saldo_a_favor_nuevo || det.monto_sobrante || det.saldo_favor || det.saldo_favor_generado || 0)) || 0;
+      let sFavorGuardado = parseFloat(String(det.saldo_a_favor_nuevo || det.monto_sobrante || det.saldo_favor || det.saldo_favor_generado || 0)) || 0;
       if (tieneRetencion && montoRetNum > 0 && Math.abs(sFavorGuardado - montoRetNum) < 0.05) {
         delete det.saldo_a_favor_nuevo;
         delete det.monto_sobrante;
@@ -1482,6 +1482,24 @@ export async function GET(request: Request) {
         montoFacturaReal = montoFacturaReal + sfUsado;
       }
       montoFacturaReal = Math.round(montoFacturaReal * 100) / 100;
+
+      // Si el pago no tiene multa marcada desde Caja y es un pago pendiente con retención donde el cliente transfirió de más sobre los recibos seleccionados,
+      // el monto real de la factura es la suma de los recibos seleccionados (el excedente es Saldo a Favor / Nota de Crédito, nunca multa).
+      if (!emitida && !clasif.tieneMulta && tieneRetencion && montoRetNum > 0 && det.montos && typeof det.montos === 'object') {
+        const entriesRecs = Object.entries(det.montos).filter(([k]) => k.toLowerCase() !== 'total' && !/^MULTA-/i.test(k));
+        if (entriesRecs.length > 0) {
+          const sumRecs = Math.round(entriesRecs.reduce((s, [, v]) => s + (parseFloat(String(v || 0)) || 0), 0) * 100) / 100;
+          const gravPorRet = Math.round(((montoRetNum / (porcRet / 100)) * (1.16 / 0.16)) * 100) / 100;
+          if (sumRecs > 0 && Math.abs(sumRecs - gravPorRet) <= 1.50 && montoFacturaReal > sumRecs + 1.00) {
+            montoFacturaReal = sumRecs;
+            const netoEsperado = Math.max(0, Math.round((sumRecs - montoRetNum - sfUsado) * 100) / 100);
+            if (mPagoCol > netoEsperado + 1.00 && sFavorGuardado <= 0.05) {
+              sFavorGuardado = Math.round((mPagoCol - netoEsperado) * 100) / 100;
+              det.monto_sobrante = sFavorGuardado;
+            }
+          }
+        }
+      }
 
       if (tieneRetencion && montoRetNum === 0 && montoFacturaReal > 0) {
         const exentoEst = parseFloat(String(det.multa_bs || det.monto_multa || det.montoMulta || fd?.retencion?.exento || 0)) || 0;
