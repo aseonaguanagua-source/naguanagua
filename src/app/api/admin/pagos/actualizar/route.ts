@@ -829,10 +829,26 @@ export async function POST(req: Request) {
             d.saldo_favor = 0;
             d.saldo_favor_generado = 0;
           }
-          if (sfCondo >= 5.00 && !detP.saldo_favor_acreditado && !d.es_pago_adicional && !d.pago_vinculado && actualP.tipo !== 'Retencion de IVA' && rawId) {
+          if (sfCondo >= 5.00 && !detP.saldo_favor_acreditado && !d.saldo_favor_acreditado && !d.es_pago_adicional && !d.pago_vinculado && actualP.tipo !== 'Retencion de IVA' && rawId) {
             const mGen = Math.round(sfCondo * 100) / 100;
             const codigoTargetSF = esModoCondo ? (condoCod || undefined) : (String(lineasCondo[0]?.inmueble || condoCod || '').trim().toUpperCase() || undefined);
             try {
+              const refCheckCondo = String(actualP.referencia || d.referencia || '').replace(/\s*\(\+.*$/, '').trim();
+              const orDupCondo = [
+                `detalles.ilike.%${pagoId}%`,
+                ...(refCheckCondo.length >= 6 ? [`detalles.ilike.%Ref: ${refCheckCondo}%`] : []),
+              ].join(',');
+              const { data: dupCondoDocs } = await sb
+                .from('documentos')
+                .select('id')
+                .eq('tipo', 'Nota de Credito')
+                .neq('estado', 'Anulada')
+                .neq('estado', 'Eliminada')
+                .or(orDupCondo)
+                .limit(1);
+              if (dupCondoDocs && dupCondoDocs.length > 0) {
+                d.saldo_favor_acreditado = true;
+              } else {
               await acreditarSaldoFavor(rawId, mGen, codigoTargetSF, sb);
               await sb.from('documentos').insert([{
                 identidad: rawId,
@@ -852,6 +868,7 @@ export async function POST(req: Request) {
                 }),
               }]);
               d.saldo_favor_acreditado = true;
+              }
             } catch (eSf) {
               console.warn('Error acreditando saldo a favor de condominio al aprobar:', eSf);
             }
@@ -959,7 +976,7 @@ export async function POST(req: Request) {
           }
 
           // Acreditar saldo a favor si el pago general (o con retención 75% IVA) tenía excedente no acreditado
-          if (!detP.saldo_favor_acreditado && rawId && !d.es_abono) {
+          if (!detP.saldo_favor_acreditado && !d.saldo_favor_acreditado && rawId && !d.es_abono) {
             const montoPagadoNum = parseFloat(String(actualP.monto || d.monto_conciliado || 0)) || 0;
             const montoFacNum = parseFloat(String(d.monto_factura || d.total_seleccionado || 0)) || 0;
             const montoRetNum = parseFloat(String(d.monto_retencion_iva || d.retencion_iva || 0)) || 0;
@@ -983,6 +1000,22 @@ export async function POST(req: Request) {
               const mGen = Math.round(sfGeneral * 100) / 100;
               const codTargetGen = String(d.codigo_inmueble || d.cod_inmueble || inmsPrev?.[0]?.inmueble || '').trim().toUpperCase() || undefined;
               try {
+                const refCheckGen = String(actualP.referencia || d.referencia || '').replace(/\s*\(\+.*$/, '').trim();
+                const orDupGen = [
+                  `detalles.ilike.%${pagoId}%`,
+                  ...(refCheckGen.length >= 6 ? [`detalles.ilike.%Ref: ${refCheckGen}%`] : []),
+                ].join(',');
+                const { data: dupGenDocs } = await sb
+                  .from('documentos')
+                  .select('id')
+                  .eq('tipo', 'Nota de Credito')
+                  .neq('estado', 'Anulada')
+                  .neq('estado', 'Eliminada')
+                  .or(orDupGen)
+                  .limit(1);
+                if (dupGenDocs && dupGenDocs.length > 0) {
+                  d.saldo_favor_acreditado = true;
+                } else {
                 await acreditarSaldoFavor(conG || rawId, mGen, codTargetGen, sb);
                 await sb.from('documentos').insert([{
                   identidad: conG || rawId,
@@ -1003,6 +1036,7 @@ export async function POST(req: Request) {
                 d.saldo_favor = mGen;
                 d.saldo_favor_generado = mGen;
                 d.saldo_favor_acreditado = true;
+                }
               } catch (eSfGen) {
                 console.warn('Error acreditando saldo a favor general al aprobar:', eSfGen);
               }

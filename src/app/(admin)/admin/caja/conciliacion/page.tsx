@@ -2238,6 +2238,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               })
             }]);
           }
+          updatedDet.saldo_favor_acreditado = true;
         }
 
         // ── FACTURACIÓN DIGITAL THE FACTORY HKA (EN COLA PARA REVISIÓN / EMISIÓN MANUAL) ──

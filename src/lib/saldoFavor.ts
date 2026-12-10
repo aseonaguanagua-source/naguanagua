@@ -401,6 +401,8 @@ export async function restaurarSaldoFavorAplicado(
   const codTargetUpper = codigoInmueble ? String(codigoInmueble).trim().toUpperCase() : '';
   const baseTargetTokens = codTargetUpper ? codTargetUpper.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : [];
   const targetTokensSet = new Set<string>(baseTargetTokens);
+  let huboDocsRelacionados = false;
+  let montoRestauradoDocs = 0;
 
   try {
     // Expandir targetTokens con actividades hijas/padre unificadas del mismo local (ej. URB033350 <-> URB007521)
@@ -445,6 +447,7 @@ export async function restaurarSaldoFavorAplicado(
         }
         // NUNCA restaurar una Nota de Crédito cuyo origen sea una Retención de IVA (solo se restauran notas de crédito reales por excedente/pago)
         if (String(det.modalidad_origen || '').toLowerCase() === 'retencion_iva') continue;
+        huboDocsRelacionados = true;
 
         const parseMontoVE = (v: any): number => {
           if (typeof v === 'number') return isFinite(v) ? v : 0;
@@ -466,6 +469,7 @@ export async function restaurarSaldoFavorAplicado(
           const devolver = capacidadRestaurar > 0.009 ? Math.min(porRestaurar, capacidadRestaurar) : Math.min(porRestaurar, montoOrig || porRestaurar);
           const nuevoMontoDoc = Math.round((montoActual + devolver) * 100) / 100;
           porRestaurar = Math.max(0, Math.round((porRestaurar - devolver) * 100) / 100);
+          montoRestauradoDocs = Math.round((montoRestauradoDocs + devolver) * 100) / 100;
           await client
             .from('documentos')
             .update({
@@ -485,8 +489,9 @@ export async function restaurarSaldoFavorAplicado(
     console.warn('Error restaurando Nota de Crédito en documentos:', e);
   }
 
-  if (!skipInmuebleCredit) {
-    return acreditarSaldoFavor(identidad, montoNum, codigoInmueble, client);
+  const montoEfectivoInmueble = huboDocsRelacionados ? montoRestauradoDocs : montoNum;
+  if (!skipInmuebleCredit && montoEfectivoInmueble > 0.009) {
+    return acreditarSaldoFavor(identidad, montoEfectivoInmueble, codigoInmueble, client);
   }
-  return { ok: true, nuevoSaldo: montoNum };
+  return { ok: true, nuevoSaldo: montoEfectivoInmueble };
 }

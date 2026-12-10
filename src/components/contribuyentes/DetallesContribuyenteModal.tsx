@@ -3115,7 +3115,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                 <div>
                   <h3 className="font-extrabold text-slate-800 text-sm">Control de Notas de Crédito y Saldos a Favor</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Saldo a Favor actual: <strong className="text-emerald-700 font-black">Bs. {formatBs(viewData.SaldoFavor || 0)}</strong>
+                    Saldo a Favor actual: <strong className="text-emerald-700 font-black">Bs. {formatBs(saldoFavorEfectivo)}</strong>
                   </p>
                 </div>
                 <button
