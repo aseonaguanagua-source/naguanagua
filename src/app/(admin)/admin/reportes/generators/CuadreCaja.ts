@@ -401,7 +401,7 @@ export const generarCuadreCajaPDF = (
     const rc0 = Array.isArray(d?.recibo_caja) ? d.recibo_caja[0] : d?.recibo_caja;
     const codEsp = getCodigoPagoCuadre(p, d);
     const cEsp = codEsp ? cByCodeMap.get(codEsp) : null;
-    return (
+    const nombre = String(
       cEsp?.Contribuyente ||
       cEsp?.contribuyente ||
       p?.contribuyente ||
@@ -412,15 +412,39 @@ export const generarCuadreCajaPDF = (
       c?.Contribuyente ||
       c?.contribuyente ||
       d?.condominio?.nombre ||
-      p?.identidad ||
-      'N/A'
-    );
+      ''
+    ).trim();
+    const rif = String(p?.identidad || d?.identidad || rc0?.rifCi || cEsp?.Identidad || cEsp?.identidad || c?.Identidad || c?.identidad || '').trim();
+    if (rif && nombre && nombre.toUpperCase() !== rif.toUpperCase()) {
+      return `${rif} - ${nombre}`;
+    }
+    return nombre || rif || 'N/A';
   };
 
-  const drawSubTable = (title: string, dataItems: any[], columns: string[], rowMapper: (p: any, cInfo: any) => any[], footerTotal: number, footerLabel: string) => {
+  const getCajeroPago = (p: any, det?: any): string => {
+    const d = det || getDet(p);
+    const rc0 = Array.isArray(d?.recibo_caja) ? d.recibo_caja[0] : d?.recibo_caja;
+    const caj = String(d?.cajero || d?.analista || d?.caja || rc0?.caja || (cajeroNombre !== 'Todos' ? cajeroNombre : '-') || '-').trim();
+    return caj || '-';
+  };
+
+  const getTipoOperacionLabel = (p: any, fallback: string): string => {
+    const raw = String(p?.tipo || '').trim();
+    return raw || fallback;
+  };
+
+  const drawSubTable = (
+    title: string,
+    dataItems: any[],
+    columns: string[],
+    rowMapper: (p: any, cInfo: any, idx: number) => any[],
+    footerTotal: number,
+    footerLabel: string,
+    customColStyles?: Record<number, any>
+  ) => {
     if (dataItems.length === 0) return;
-    
-    if (startY > pageHeight - 100) {
+
+    if (startY > pageHeight - 105) {
       doc.addPage();
       startY = 40;
     }
@@ -428,86 +452,135 @@ export const generarCuadreCajaPDF = (
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
     doc.text(title, pageWidth / 2, startY, { align: 'center' });
-    
-    const body = dataItems.map(p => {
+
+    const body = dataItems.map((p, idx) => {
       const d = getDet(p);
       const codEsp = getCodigoPagoCuadre(p, d);
       const idClean = String(p.identidad || '').toUpperCase().replace(/[-.\s]/g, '');
       const cInfo = (codEsp ? cByCodeMap.get(codEsp) : null) || cMap.get(idClean) || {};
-      return rowMapper(p, cInfo);
+      return rowMapper(p, cInfo, idx);
     });
 
     autoTable(doc, {
-      startY: startY + 10,
+      startY: startY + 8,
+      margin: { left: 30, right: 30, top: 40, bottom: 52 },
+      tableWidth: pageWidth - 60,
+      showHead: 'everyPage',
       head: [columns],
       body: body,
-      theme: 'plain',
-      styles: { fontSize: 7, cellPadding: 2, textColor: [0, 0, 0] },
-      headStyles: { fontStyle: 'bold', lineWidth: { top: 0.5, bottom: 0.5 }, lineColor: [0, 0, 0] },
-      columnStyles: { [columns.length - 1]: { halign: 'right' } }
+      theme: 'grid',
+      styles: {
+        fontSize: 6.3,
+        cellPadding: 2,
+        textColor: [15, 23, 42],
+        lineColor: [215, 220, 228],
+        lineWidth: 0.3,
+        overflow: 'linebreak',
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [74, 111, 165],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 6.3,
+        lineWidth: 0.4,
+        lineColor: [58, 90, 144],
+        valign: 'middle',
+      },
+      alternateRowStyles: { fillColor: [249, 250, 254] },
+      columnStyles: {
+        ...(customColStyles || {}),
+        [columns.length - 1]: { ...(customColStyles?.[columns.length - 1] || {}), halign: 'right', fontStyle: 'bold' },
+      },
     });
 
-    let currentY = ((doc as any).lastAutoTable?.finalY || startY + 50) + 10;
-    
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.text(footerLabel, pageWidth - 100, currentY, { align: 'right' });
-    doc.text((footerTotal || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), pageWidth - 40, currentY, { align: 'right' }); 
-    
-    currentY += 5;
-    doc.setLineWidth(1);
-    doc.line(40, currentY, pageWidth - 40, currentY);
+    let currentY = ((doc as any).lastAutoTable?.finalY || startY + 50) + 12;
+    if (currentY > pageHeight - 55) {
+      doc.addPage();
+      currentY = 45;
+    }
 
-    startY = currentY + 30;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`${footerLabel} (${dataItems.length} reg.)`, pageWidth - 135, currentY, { align: 'right' });
+    doc.text(formatBs(footerTotal || 0), pageWidth - 30, currentY, { align: 'right' });
+
+    currentY += 5;
+    doc.setLineWidth(0.8);
+    doc.setDrawColor(180, 190, 205);
+    doc.line(30, currentY, pageWidth - 30, currentY);
+    doc.setDrawColor(0, 0, 0);
+
+    startY = currentY + 22;
+  };
+
+  const posColStyles: Record<number, any> = {
+    0: { cellWidth: 18, halign: 'center' },
+    1: { cellWidth: 56 },
+    2: { cellWidth: 44 },
+    3: { cellWidth: 46 },
+    4: { cellWidth: 144 },
+    5: { cellWidth: 54 },
+    6: { cellWidth: 66 },
+    7: { cellWidth: 46 },
+    8: { cellWidth: 26, halign: 'center' },
+    9: { cellWidth: 52, halign: 'right' },
   };
 
   drawSubTable(
-    "TRANSACCIONES CON TARJETA DE DEBITO", 
-    debitos, 
-    ["FECHA/HORA", "TIPO", "CONTRIBUYENTE", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
-    (p, c) => {
+    "TRANSACCIONES CON TARJETA DE DEBITO",
+    debitos,
+    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
+    (p, c, idx) => {
       const det = getDet(p);
       return [
+        String(idx + 1),
         safeDT(p.created_at),
-        String(p.tipo || 'REC').substring(0,3).toUpperCase(),
-        String(getNombreContribuyente(p, c)).substring(0,35),
-        getNumeroRecibo(p, det), 
+        getTipoOperacionLabel(p, 'Débito'),
+        getCajeroPago(p, det),
+        getNombreContribuyente(p, c),
+        getNumeroRecibo(p, det),
         p.banco || p.banco_origen || 'N/A',
         getAprobacion(p, det),
         getLote(p, det),
-        (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       ];
     },
     totalDebito,
-    "Total Debito:"
+    "Total Débito",
+    posColStyles
   );
 
   drawSubTable(
-    "TRANSACCIONES CON TARJETA DE CREDITO (TMD / TVD)", 
-    creditos, 
-    ["FECHA/HORA", "TIPO", "CONTRIBUYENTE", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
-    (p, c) => {
+    "TRANSACCIONES CON TARJETA DE CREDITO (TMD / TVD)",
+    creditos,
+    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
+    (p, c, idx) => {
       const det = getDet(p);
       return [
+        String(idx + 1),
         safeDT(p.created_at),
-        String(p.tipo || 'TMD').substring(0,3).toUpperCase(),
-        String(getNombreContribuyente(p, c)).substring(0,35),
-        getNumeroRecibo(p, det), 
+        getTipoOperacionLabel(p, 'Crédito'),
+        getCajeroPago(p, det),
+        getNombreContribuyente(p, c),
+        getNumeroRecibo(p, det),
         p.banco || p.banco_origen || 'N/A',
         getAprobacion(p, det),
         getLote(p, det),
-        (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       ];
     },
     totalCredito,
-    "Total Credito:"
+    "Total Crédito",
+    posColStyles
   );
 
-  const mapperTransf = (p: any, c: any) => {
+  const mapperTransf = (p: any, c: any, idx: number) => {
     const bClass = clasificarBancoDestino(p);
     const det = getDet(p);
     const bDestRaw = det.banco_destino || det.banco_receptor || p.banco_destino || 'N/A';
-    const bDestLabel = bClass === 'Banesco' ? 'BANESCO' : bClass === 'Bancamiga' ? 'BANCAMIGA' : String(bDestRaw).substring(0, 15);
+    const bDestLabel = bClass === 'Banesco' ? 'BANESCO' : bClass === 'Bancamiga' ? 'BANCAMIGA' : String(bDestRaw).trim();
     const rc0 = Array.isArray(det.recibo_caja) ? det.recibo_caja[0] : det.recibo_caja;
     const rawEmis = det.fecha_emision_override || det.factura_digital?.fecha_emision || rc0?.fechaEmision || det.fecha_transaccion || det.fecha_banco || p.created_at;
     const fEmision = rawEmis
@@ -515,20 +588,37 @@ export const generarCuadreCajaPDF = (
       : p.created_at;
     const fechaLibroLabel = safeD(rawEmis || p.created_at);
     return [
+      String(idx + 1),
       safeDT(fEmision || p.created_at),
       safeD(det.fecha_banco || det.fecha_transaccion || p.fecha_pago || p.created_at),
-      String(p.tipo || 'TRF').substring(0,3).toUpperCase(),
+      getTipoOperacionLabel(p, 'Transferencia'),
       fechaLibroLabel,
+      getCajeroPago(p, det),
+      getNombreContribuyente(p, c),
       getNumeroRecibo(p, det),
-      String(p.banco_origen || p.banco || 'N/A').substring(0,15),
+      String(p.banco_origen || p.banco || 'N/A').trim(),
       limpiarRef(p, det) || 'N/A',
       bDestLabel,
-      limpiarRef(p, det) || 'N/A',
-      obtenerMontoTransf(p).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      obtenerMontoTransf(p).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     ];
   };
 
-  const colsTransf = ["FECHA/HORA", "FECHA BCO", "TIPO", "FECHA LIBRO", "DOCUMENTO", "BANCO ORIGEN", "REFERENCIA", "BANCO DESTINO", "REF. DESTINO", "MONTO"];
+  // Columnas idénticas a la vista en pantalla de Cuadre de Caja (12 columnas, suma exacta = 552 pt = Letter 612 - márgenes 30+30)
+  const colsTransf = ["#", "FECHA/HORA", "F. BCO", "TIPO", "F. LIBRO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "BANCO EMISOR", "REFERENCIA", "BCO DEST.", "MONTO"];
+  const transfColStyles: Record<number, any> = {
+    0: { cellWidth: 16, halign: 'center' },
+    1: { cellWidth: 46 },
+    2: { cellWidth: 38 },
+    3: { cellWidth: 48 },
+    4: { cellWidth: 38 },
+    5: { cellWidth: 38 },
+    6: { cellWidth: 104 },
+    7: { cellWidth: 44 },
+    8: { cellWidth: 44 },
+    9: { cellWidth: 42 },
+    10: { cellWidth: 42, halign: 'center' },
+    11: { cellWidth: 52, halign: 'right' },
+  };
 
   // Transferencias Banesco
   if (transfBanesco.length > 0) {
@@ -538,7 +628,8 @@ export const generarCuadreCajaPDF = (
       colsTransf,
       mapperTransf,
       totalTransfBanesco,
-      "Subtotal Banesco:"
+      "Subtotal Banesco",
+      transfColStyles
     );
   }
 
@@ -550,7 +641,8 @@ export const generarCuadreCajaPDF = (
       colsTransf,
       mapperTransf,
       totalTransfBancamiga,
-      "Subtotal Bancamiga:"
+      "Subtotal Bancamiga",
+      transfColStyles
     );
   }
 
@@ -562,79 +654,103 @@ export const generarCuadreCajaPDF = (
       colsTransf,
       mapperTransf,
       totalTransfOtros,
-      "Subtotal Otras Transferencias:"
+      "Subtotal Otras Transferencias",
+      transfColStyles
     );
   }
 
-  // Tarjeta / Fila de Sumatoria Total de Transferencias en PDF
+  // Tarjeta de Sumatoria Total de Transferencias en PDF (2 filas para evitar cualquier solapamiento de texto)
   if (transferencias.length > 0) {
-    if (startY > pageHeight - 60) {
+    if (startY > pageHeight - 90) {
       doc.addPage();
       startY = 40;
     }
     doc.setFillColor(245, 247, 250);
-    doc.rect(40, startY, pageWidth - 80, 24, 'F');
+    doc.rect(30, startY, pageWidth - 60, 38, 'F');
     doc.setDrawColor(200, 205, 215);
-    doc.rect(40, startY, pageWidth - 80, 24, 'S');
+    doc.rect(30, startY, pageWidth - 60, 38, 'S');
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(30, 41, 59);
-    doc.text(`TOTAL SUMATORIA DE TRANSFERENCIAS (${transferencias.length} registros)`, 50, startY + 15);
+    doc.text(`TOTAL SUMATORIA DE TRANSFERENCIAS (${transferencias.length} registros)`, 40, startY + 14);
+    doc.text(`TOTAL GENERAL: ${formatBs(totalTransf)}`, pageWidth - 40, startY + 14, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
-    const sumText = `Banesco: ${formatBs(totalTransfBanesco)}   |   Bancamiga: ${formatBs(totalTransfBancamiga)}   |   TOTAL: ${formatBs(totalTransf)}`;
-    doc.text(sumText, pageWidth - 50, startY + 15, { align: 'right' });
-    startY += 36;
+    doc.setTextColor(51, 65, 85);
+    const desgloseBancos = [
+      `Banesco (${transfBanesco.length}): ${formatBs(totalTransfBanesco)}`,
+      `Bancamiga (${transfBancamiga.length}): ${formatBs(totalTransfBancamiga)}`,
+      ...(transfOtros.length > 0 ? [`Otros (${transfOtros.length}): ${formatBs(totalTransfOtros)}`] : []),
+    ].join('   |   ');
+    doc.text(desgloseBancos, 40, startY + 29);
+    doc.setTextColor(0, 0, 0);
+    startY += 50;
   }
 
   drawSubTable(
-    "DEPÓSITOS BANCARIOS", 
-    depositos, 
-    ["FECHA/HORA", "FECHA BCO", "TIPO", "CONTRIBUYENTE", "BANCO ORIGEN", "REFERENCIA", "BANCO DESTINO", "MONTO"],
-    (p, c) => [
-      safeDT(p.created_at),
-      safeD(p.fecha_pago || p.created_at),
-      'DEP',
-      String(getNombreContribuyente(p, c)).substring(0,35),
-      String(p.banco_origen || 'N/A').substring(0,15),
-      limpiarRef(p) || 'N/A',
-      String(p.banco_destino || 'N/A').substring(0,15),
-      (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    ],
+    "DEPÓSITOS BANCARIOS",
+    depositos,
+    ["#", "FECHA/HORA", "F. BCO", "TIPO", "CAJERO", "CONTRIBUYENTE", "BANCO ORIGEN", "REFERENCIA", "BCO DEST.", "MONTO"],
+    (p, c, idx) => {
+      const det = getDet(p);
+      return [
+        String(idx + 1),
+        safeDT(p.created_at),
+        safeD(p.fecha_pago || p.created_at),
+        getTipoOperacionLabel(p, 'Depósito'),
+        getCajeroPago(p, det),
+        getNombreContribuyente(p, c),
+        String(p.banco_origen || p.banco || 'N/A').trim(),
+        limpiarRef(p, det) || 'N/A',
+        String(p.banco_destino || det.banco_destino || 'N/A').trim(),
+        (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      ];
+    },
     totalDeposito,
-    "Total Depósitos:"
+    "Total Depósitos"
   );
 
   drawSubTable(
-    "SALDO A FAVOR APLICADO", 
-    saldosAFavor, 
-    ["FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "APLICADO A NUMERO", "MONTO"],
-    (p, c) => [
-      safeDT(p.created_at),
-      String(p.tipo || 'SAL').substring(0,3).toUpperCase(),
-      cajeroNombre,
-      String(getNombreContribuyente(p, c)).substring(0,35),
-      getNumeroRecibo(p),
-      (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    ],
+    "SALDO A FAVOR APLICADO",
+    saldosAFavor,
+    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "MONTO"],
+    (p, c, idx) => {
+      const det = getDet(p);
+      return [
+        String(idx + 1),
+        safeDT(p.created_at),
+        getTipoOperacionLabel(p, 'Saldo a Favor'),
+        getCajeroPago(p, det),
+        getNombreContribuyente(p, c),
+        getNumeroRecibo(p, det),
+        (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      ];
+    },
     totalSaldo,
-    "Total Saldo a Favor:"
+    "Total Saldo a Favor"
   );
 
   if (retenciones.length > 0) {
     drawSubTable(
-      "RETENCIONES DE IVA (COMPROBANTES - INFORMATIVO)", 
-      retenciones, 
-      ["FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "COMPROBANTE", "MONTO"],
-      (p, c) => [
-        safeDT(p.created_at),
-        String(p.tipo || 'RET').substring(0,3).toUpperCase(),
-        cajeroNombre,
-        String(getNombreContribuyente(p, c)).substring(0,35),
-        p.referencia || 'N/A',
-        (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      ],
+      "RETENCIONES DE IVA (COMPROBANTES - INFORMATIVO)",
+      retenciones,
+      ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "COMPROBANTE", "MONTO"],
+      (p, c, idx) => {
+        const det = getDet(p);
+        return [
+          String(idx + 1),
+          safeDT(p.created_at),
+          getTipoOperacionLabel(p, 'Retención de IVA'),
+          getCajeroPago(p, det),
+          getNombreContribuyente(p, c),
+          p.referencia || 'N/A',
+          (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        ];
+      },
       totalRetenciones,
-      "Total Retenciones (No suma a caja):"
+      "Total Retenciones (No suma a caja)"
     );
   }
 

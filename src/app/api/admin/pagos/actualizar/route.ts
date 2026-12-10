@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin as sb } from '@/lib/supabaseAdmin';
 import { descontarSaldoFavor, acreditarSaldoFavor, restaurarSaldoFavorAplicado } from '@/lib/saldoFavor';
 import { actualizarNotasPeriodosTrasPago } from '@/lib/calculos';
+import { pendienteDesdeParaMeses, mesesPendientes, porActividad } from '@/lib/condominios/motor';
 
 export const dynamic = 'force-dynamic';
 
@@ -401,6 +402,104 @@ export async function POST(req: Request) {
                         nuevaFechaU = `${yS}-${String(moS).padStart(2, '0')}-01`;
                       }
                       await sb.from('condominio_unidades').update({ aseo_pendiente_desde: nuevaFechaU }).eq('inmueble', iSync.inmueble);
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Sincronizar tabla `condominios` y `condominio_unidades` cuando un condominio pagó desde Portal Web (Soy Contribuyente)
+          // o Caja General (`modulo === 'contribuyentes'` / `RECIB-HIST-<COD>-M*` / `condo-rec-<COD>-*`) y `prevLista` no traía `prev.condominio`
+          const yaRestauroCondoDirecto = prevLista.some((p: any) => Boolean(p?.condominio));
+          const yaRestauroUnidadDirecta = prevLista.some((p: any) => Boolean(p?.unidad));
+          if (!yaRestauroCondoDirecto && !esAbonoIncompletoSinDescuento && !esPagoSoloConvenioOServicio) {
+            const codsCondoCheck = new Set<string>();
+            codsInmRestaurados.forEach(c => { if (c) codsCondoCheck.add(String(c).trim().toUpperCase()); });
+            propCodesPago.forEach(c => { if (c) codsCondoCheck.add(String(c).trim().toUpperCase()); });
+            for (const cand of [detMerged.cod_inmueble, detMerged.codigo_inmueble, detMerged.codigo_condominio, detMerged.condominio?.codigo]) {
+              const s = String(cand || '').split(',')[0].trim().toUpperCase();
+              if (s && !s.startsWith('CONDO-')) codsCondoCheck.add(s);
+            }
+            if (Array.isArray(detMerged.recibosIds)) {
+              for (const rid of detMerged.recibosIds) {
+                const m = String(rid || '').match(/^condo-rec-([A-Za-z0-9_-]+)-\d{4}-\d{2}$/i);
+                if (m?.[1]) codsCondoCheck.add(m[1].toUpperCase());
+              }
+            }
+
+            if (codsCondoCheck.size > 0) {
+              const codsArr = Array.from(codsCondoCheck);
+              const { data: condosMatched } = await sb
+                .from('condominios')
+                .select('id, codigo, tipo, modalidad, cant_declarada, cobro_tarifa_por_unidad, aseo_pendiente_desde, multa_meses')
+                .in('codigo', codsArr)
+                .neq('estado', 'Eliminado');
+
+              const matchedCondoCodes = new Set<string>();
+              for (const cRow of condosMatched || []) {
+                const cCod = String(cRow.codigo || '').trim().toUpperCase();
+                matchedCondoCodes.add(cCod);
+                const esPorAct = porActividad(cRow as any);
+                const lineasCondo: any[] = Array.isArray(detMerged.condominio?.lineas) ? detMerged.condominio.lineas : [];
+                const esPagoIndividual = detMerged.modo === 'CONTRIBUYENTE' || detMerged.condominio?.modo === 'CONTRIBUYENTE' || lineasCondo.some((l: any) => l?.unidad_id);
+                if (!esPorAct && !esPagoIndividual) {
+                  const { data: inmMat } = await sb
+                    .from('inmuebles')
+                    .select('meses_deuda, multa_bs')
+                    .eq('inmueble', cCod)
+                    .neq('estado', 'Eliminado')
+                    .maybeSingle();
+                  const mesesPagadosCondo =
+                    recibos.filter((r: string) => String(r || '').toUpperCase().includes(cCod)).length ||
+                    (Array.isArray(detMerged.recibosIds) ? detMerged.recibosIds.filter((r: string) => String(r || '').toUpperCase().includes(cCod)).length : 0) ||
+                    Number(detMerged.meses) ||
+                    1;
+                  const mesesActualesCondo = mesesPendientes(cRow.aseo_pendiente_desde);
+                  const mesesInmMat = Math.max(0, parseInt(String(inmMat?.meses_deuda ?? 0), 10) || 0);
+                  const targetMesesCondo = Math.max(
+                    mesesInmMat,
+                    pagoDescontoEnBD ? mesesActualesCondo + mesesPagadosCondo : mesesActualesCondo,
+                    1
+                  );
+                  const nuevoDesdeCondo = pendienteDesdeParaMeses(targetMesesCondo);
+                  const multasCondo = (Number(inmMat?.multa_bs || 0) > 0.01 || (Number(cRow.multa_meses || 0) > 0))
+                    ? Math.max(Number(cRow.multa_meses || 0), Math.max(0, targetMesesCondo - 1))
+                    : Math.max(0, targetMesesCondo - 1);
+                  await sb.from('condominios').update({
+                    aseo_pendiente_desde: nuevoDesdeCondo,
+                    multa_meses: multasCondo,
+                  }).eq('id', cRow.id);
+                  await sb.from('condominio_unidades').update({
+                    aseo_pendiente_desde: nuevoDesdeCondo,
+                    multa_meses: multasCondo,
+                  }).eq('condominio_id', cRow.id).neq('estado', 'Eliminada');
+                }
+              }
+
+              // Si algún código restaurado corresponde a una unidad individual dentro de `condominio_unidades`
+              if (!yaRestauroUnidadDirecta) {
+                const unitCandidates = codsArr.filter(c => !matchedCondoCodes.has(c));
+                if (unitCandidates.length > 0) {
+                  const { data: unitsFound } = await sb
+                    .from('condominio_unidades')
+                    .select('id, inmueble')
+                    .in('inmueble', unitCandidates)
+                    .neq('estado', 'Eliminada');
+                  if (unitsFound && unitsFound.length > 0) {
+                    const uCods = unitsFound.map((u: any) => String(u.inmueble || '').trim().toUpperCase()).filter(Boolean);
+                    const { data: inmsUnits } = await sb
+                      .from('inmuebles')
+                      .select('inmueble, meses_deuda')
+                      .in('inmueble', uCods)
+                      .neq('estado', 'Eliminado');
+                    for (const iu of inmsUnits || []) {
+                      const mU = Math.max(0, parseInt(String(iu.meses_deuda ?? 0), 10) || 0);
+                      const desdeU = pendienteDesdeParaMeses(mU);
+                      await sb.from('condominio_unidades').update({
+                        aseo_pendiente_desde: desdeU,
+                        multa_meses: Math.max(0, mU - 1),
+                      }).eq('inmueble', iu.inmueble).neq('estado', 'Eliminada');
                     }
                   }
                 }

@@ -4,6 +4,7 @@ import { Building2, Search, MapPin, Store, AlertCircle, CheckCircle2, ChevronRig
 import { supabase } from '@/lib/supabase';
 import { getIdentidadVariantsExact } from '@/lib/formatters';
 import { isResidencialInm, cleanClasificacionActividad, isCondominioPagoIndividual } from '@/lib/calculos';
+import { mesesPendientes } from '@/lib/condominios/motor';
 import { groupInmueblesByLocal, InmuebleClusterGroup, InmuebleBasic } from '@/lib/cajaHelpers';
 import DeudaCondominiosPortal from '@/components/DeudaCondominiosPortal';
 
@@ -42,7 +43,7 @@ export default function InmueblesPage() {
           : [...variants.map(v => `identidad.eq.${v}`), `codigo.eq.${rawUpper}`].join(',');
         const { data: ownCondoRows } = await supabase
           .from('condominios')
-          .select('codigo, nombre')
+          .select('id, codigo, nombre, identidad, direccion, tipo, modalidad, tarifa_mmv, aseo_pendiente_desde')
           .or(orCondoTbl)
           .neq('estado', 'Eliminado');
         const ownCondoCodes = (ownCondoRows || []).map((c: any) => String(c.codigo || '').trim().toUpperCase()).filter(Boolean);
@@ -116,6 +117,83 @@ export default function InmueblesPage() {
               hijos.filter(isActivo).forEach(h => {
                 if (!ids.has(h.id)) inmsFinal.push(h);
               });
+            }
+
+            // Cargar también la totalidad de unidades activas desde `condominio_unidades` del condominio matriz,
+            // ya que muchos apartamentos/locales de condominios residenciales viven en `condominio_unidades` sin fila individual en `inmuebles`.
+            const activeCondoRow = (ownCondoRows || []).find((c: any) => String(c.codigo || '').trim().toUpperCase() === activeCondoCode) || (ownCondoRows || [])[0];
+            if (activeCondoRow?.id) {
+              const { data: cuMatriz } = await supabase
+                .from('condominio_unidades')
+                .select('id, inmueble, numero, identidad, propietario, actividad, tarifa_mmv, estado, aseo_pendiente_desde, padre_unidad_id, es_grupo')
+                .eq('condominio_id', activeCondoRow.id)
+                .neq('estado', 'Eliminada');
+
+              if (cuMatriz && cuMatriz.length > 0) {
+                const padresUnidadSet = new Set(cuMatriz.filter((u: any) => u.padre_unidad_id).map((u: any) => u.padre_unidad_id));
+                const unidadesEfectivas = cuMatriz.filter((u: any) => !padresUnidadSet.has(u.id) && !u.es_grupo);
+
+                if (unidadesEfectivas.length > 0) {
+                  const pCodUpper = String(activeCondoRow.codigo || activeCondoCode || '').trim().toUpperCase();
+                  // Excluir la fila contenedora matriz del condominio para mostrar exactamente sus N unidades reales (sin sumar N + 1)
+                  inmsFinal = inmsFinal.filter(i => String(i.inmueble || '').trim().toUpperCase() !== pCodUpper);
+
+                  const existingCodes = new Set(inmsFinal.map(i => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean));
+                  const missingUnitCods = unidadesEfectivas
+                    .map((u: any) => String(u.inmueble || '').trim().toUpperCase())
+                    .filter((c: string) => c && !existingCodes.has(c));
+
+                  if (missingUnitCods.length > 0) {
+                    const { data: extraUnitInms } = await supabase
+                      .from('inmuebles')
+                      .select('id,identidad,inmueble,contribuyente,cant_inmuebles,mmv_mes,deuda_mmv,deuda_congelada_bs,clasificacion,tipo,direccion,actividad_principal,agente_retencion,multa_bs,meses_deuda,es_condominio,condominio_padre_id,padre_id,estado')
+                      .in('inmueble', missingUnitCods)
+                      .neq('estado', 'Eliminado');
+                    if (extraUnitInms && extraUnitInms.length > 0) {
+                      const idsNow = new Set(inmsFinal.map(x => x.id));
+                      extraUnitInms.filter(isActivo).forEach(eu => {
+                        const euCod = String(eu.inmueble || '').trim().toUpperCase();
+                        if (!idsNow.has(eu.id) && !existingCodes.has(euCod)) {
+                          inmsFinal.push({ ...eu, condominio_padre_id: eu.condominio_padre_id || pCodUpper });
+                          existingCodes.add(euCod);
+                        }
+                      });
+                    }
+                  }
+
+                  unidadesEfectivas.forEach((u: any, idx: number) => {
+                    const uCod = String(u.inmueble || '').trim().toUpperCase() || `${pCodUpper}-U${idx + 1}`;
+                    if (existingCodes.has(uCod)) return;
+                    existingCodes.add(uCod);
+                    const esResU = String(activeCondoRow.tipo || '').toUpperCase() === 'RESIDENCIAL' ||
+                      (String(activeCondoRow.tipo || '').toUpperCase() !== 'COMERCIAL' && isResidencialInm({ actividad_principal: u.actividad || '' }));
+                    const mPendU = mesesPendientes(u.aseo_pendiente_desde ?? activeCondoRow.aseo_pendiente_desde);
+                    const numLabel = u.numero ? `Unidad ${u.numero}` : uCod;
+                    const propLabel = u.propietario ? ` · ${u.propietario}` : '';
+                    inmsFinal.push({
+                      id: u.id,
+                      identidad: u.identidad || activeCondoRow.identidad || portalDoc,
+                      inmueble: uCod,
+                      contribuyente: u.propietario || activeCondoRow.nombre || pCodUpper,
+                      cant_inmuebles: 1,
+                      mmv_mes: Number(u.tarifa_mmv) || Number(activeCondoRow.tarifa_mmv) || (esResU ? 0.8 : 1.98),
+                      deuda_mmv: 0,
+                      deuda_congelada_bs: 0,
+                      clasificacion: 'Condominio',
+                      tipo: esResU ? 'RESIDENCIAL' : 'COMERCIAL',
+                      direccion: `${activeCondoRow.nombre || pCodUpper} — ${numLabel}${propLabel}${activeCondoRow.direccion ? ` (${activeCondoRow.direccion})` : ''}`,
+                      actividad_principal: u.actividad || (esResU ? 'APARTAMENTO' : 'LOCAL COMERCIAL'),
+                      agente_retencion: false,
+                      multa_bs: 0,
+                      meses_deuda: mPendU,
+                      es_condominio: false,
+                      condominio_padre_id: pCodUpper,
+                      padre_id: undefined,
+                      estado: u.estado === 'Desocupada' ? 'Activo' : 'Activo',
+                    });
+                  });
+                }
+              }
             }
           }
         }

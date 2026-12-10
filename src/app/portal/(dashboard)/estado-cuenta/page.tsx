@@ -172,10 +172,10 @@ export default function EstadoCuentaPage() {
             const usAct = (loadedCondoFicha.unidades || []).filter((u: any) => u.estado !== 'Eliminada');
             const padresSet = new Set(usAct.filter((u: any) => u.padre_unidad_id).map((u: any) => u.padre_unidad_id));
             const usEf = usAct.filter((u: any) => !padresSet.has(u.id));
-            const esResC = String(cObj.tipo || '').toUpperCase() === 'RESIDENCIAL';
-            const totalUnidadesCondo = esResC
-              ? Math.max(Number(cObj.cant_declarada) || 0, usEf.length)
-              : (usEf.length || Number(cObj.cant_declarada) || 1);
+            // Si el condominio tiene unidades registradas activas, reflejar exactamente la cantidad real registrada (igual que motor.ts)
+            const totalUnidadesCondo = usEf.length > 0
+              ? usEf.length
+              : (Number(cObj.cant_declarada) || 1);
 
             const cleanCondoName = String(cObj.nombre || '').replace(/^\d+\s*-\s*(?=[A-Za-z])/, '').trim();
             const parentInm = allInms.find((i: any) => String(i.inmueble || '').toUpperCase() === String(cObj.codigo || '').toUpperCase()) || {};

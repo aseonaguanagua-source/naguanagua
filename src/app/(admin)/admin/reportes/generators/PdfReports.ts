@@ -536,22 +536,26 @@ export const generarCorteCajaPDF = (
   }
 
   if (transferencias.length > 0) {
-    if (startY > pageHeight - 60) {
+    if (startY > pageHeight - 85) {
       doc.addPage();
       startY = 40;
     }
     doc.setFillColor(245, 247, 250);
-    doc.rect(40, startY, pageWidth - 80, 22, 'F');
+    doc.rect(40, startY, pageWidth - 80, 36, 'F');
     doc.setDrawColor(200, 205, 215);
-    doc.rect(40, startY, pageWidth - 80, 22, 'S');
+    doc.rect(40, startY, pageWidth - 80, 36, 'S');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(30, 41, 59);
-    doc.text(`TOTAL SUMATORIA DE TRANSFERENCIAS (${transferencias.length} registros)`, 50, startY + 14);
+    doc.text(`TOTAL SUMATORIA DE TRANSFERENCIAS (${transferencias.length} registros)`, 50, startY + 13);
+    doc.text(`TOTAL GENERAL: ${formatBs(totalTransf)}`, pageWidth - 50, startY + 13, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
-    const sumText = `Banesco: ${formatBs(totalTransfBanesco)}  |  Bancamiga: ${formatBs(totalTransfBancamiga)}  |  TOTAL: ${formatBs(totalTransf)}`;
-    doc.text(sumText, pageWidth - 50, startY + 14, { align: 'right' });
-    startY += 32;
+    doc.setTextColor(51, 65, 85);
+    const sumText = `Banesco: ${formatBs(totalTransfBanesco)}   |   Bancamiga: ${formatBs(totalTransfBancamiga)}${transfOtros.length > 0 ? `   |   Otros: ${formatBs(totalTransfOtros)}` : ''}`;
+    doc.text(sumText, 50, startY + 27);
+    doc.setTextColor(0, 0, 0);
+    startY += 46;
   }
 
   // 3. Saldo a Favor
