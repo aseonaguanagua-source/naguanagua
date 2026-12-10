@@ -14,6 +14,7 @@ export async function GET(req: Request) {
         .from('documentos')
         .select('*')
         .eq('tipo', 'Nota de Credito')
+        .eq('estado', 'Vigente')
         .order('created_at', { ascending: false })
         .limit(200);
       if (errRecent) {
@@ -48,6 +49,7 @@ export async function GET(req: Request) {
         .from('documentos')
         .select('*')
         .eq('tipo', 'Nota de Credito')
+        .eq('estado', 'Vigente')
         .or(orFilters.join(','))
         .order('created_at', { ascending: false })
         .limit(500);
@@ -61,6 +63,7 @@ export async function GET(req: Request) {
         .from('documentos')
         .select('*')
         .eq('tipo', 'Nota de Credito')
+        .eq('estado', 'Vigente')
         .order('created_at', { ascending: false })
         .limit(1000);
 
@@ -70,8 +73,17 @@ export async function GET(req: Request) {
       docs = fallbackDocs || [];
     }
 
-    // Filtrar los que coincidan con la identidad, el código o dentro de detalles
+    // Filtrar únicamente notas Vigentes con saldo disponible > 0 que coincidan con la identidad, el código o dentro de detalles
     const filtered = (docs || []).filter((d: any) => {
+      if (String(d.estado || '').trim() !== 'Vigente') return false;
+      try {
+        const detObj = typeof d.detalles === 'string' ? JSON.parse(d.detalles || '{}') : (d.detalles || {});
+        const mRaw = String(detObj.monto_bs ?? detObj.monto ?? '0').trim();
+        const mNum = mRaw.includes(',') && mRaw.includes('.')
+          ? (mRaw.lastIndexOf(',') > mRaw.lastIndexOf('.') ? parseFloat(mRaw.replace(/\./g, '').replace(',', '.')) : parseFloat(mRaw.replace(/,/g, '')))
+          : (mRaw.includes(',') ? parseFloat(mRaw.replace(',', '.')) : parseFloat(mRaw));
+        if (!(mNum > 0.009)) return false;
+      } catch {}
       const docIdent = String(d.identidad || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
       for (const id of cleanIdents) {
         const cleanTarget = id.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
