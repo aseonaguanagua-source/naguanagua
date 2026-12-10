@@ -3644,7 +3644,7 @@ function ContribuyentesPageContent() {
           : 1;
         setServerResults((prev: any[]) => prev.map((sr: any) => {
           const srCode = String(sr.CodCont || sr.cod_cont || '').trim().toUpperCase();
-          if ((srCode && targetCodes.has(srCode)) || sr.Identidad === editingId) {
+          if (targetCodes.size > 0 ? Boolean(srCode && targetCodes.has(srCode)) : sr.Identidad === editingId) {
             return {
               ...sr,
               Contribuyente: contribUnificado,

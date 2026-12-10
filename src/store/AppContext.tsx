@@ -1405,31 +1405,70 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // NOTA CRÍTICA (Item 13): Si el contribuyente tiene múltiples inmuebles (ej: una casa residencial y un comercio con distinta razón social),
       // NO sobrescribir indiscriminadamente el nombre de todos los inmuebles si solo se editó uno o si cada local tiene su propio nombre/RIF.
       const nombreTopCambio = !orig.Contribuyente || String(data.Contribuyente || '').trim().toUpperCase() !== String(orig.Contribuyente || '').trim().toUpperCase();
+      // Códigos URB específicamente editados en esta ficha (para NO pisar notas/metraje/datos de otros inmuebles independientes del mismo RIF)
+      const editedCodesSet = new Set<string>();
+      if (Array.isArray(data.locales)) {
+        data.locales.forEach((l: any) => {
+          const c = String(l?.codigo || '').trim().toUpperCase();
+          if (c) editedCodesSet.add(c);
+        });
+      }
+      if (Array.isArray(data.__inmuebleCodes)) {
+        data.__inmuebleCodes.forEach((c: any) => {
+          const s = String(c || '').trim().toUpperCase();
+          if (s) editedCodesSet.add(s);
+        });
+      }
+      if (Array.isArray(data.__naParentCodes)) {
+        data.__naParentCodes.forEach((c: any) => {
+          const s = String(c || '').trim().toUpperCase();
+          if (s) editedCodesSet.add(s);
+        });
+      }
+      if (data.Inmueble && data.Inmueble !== 'Principal') {
+        editedCodesSet.add(String(data.Inmueble).trim().toUpperCase());
+      }
+      const editedCodes = Array.from(editedCodesSet);
+
       if (Array.isArray(data.locales) && data.locales.length > 0) {
         const baseContactOnly: any = {};
         if (data.Correo && String(data.Correo).includes('@')) baseContactOnly.correo_electronico = String(data.Correo).trim().toLowerCase();
         if (data.Telefono && String(data.Telefono).trim().length >= 7) baseContactOnly.telefono = String(data.Telefono).trim();
-        if (data.clave_portal !== undefined) baseContactOnly.clave_portal = String(data.clave_portal || '').trim() || null;
         if (notaToSave) baseContactOnly.notas = notaToSave;
         if (Object.keys(baseContactOnly).length > 0) {
-          await supabase.from('inmuebles').update(baseContactOnly).or(`identidad.eq.${identidadExacta},identidad.eq.${idClean}`);
+          if (editedCodes.length > 0) {
+            await supabase.from('inmuebles').update(baseContactOnly).in('inmueble', editedCodes);
+          } else {
+            await supabase.from('inmuebles').update(baseContactOnly).or(`identidad.eq.${identidadExacta},identidad.eq.${idClean}`);
+          }
+        }
+        if (data.clave_portal !== undefined) {
+          const claveVal = String(data.clave_portal || '').trim() || null;
+          await supabase.from('inmuebles').update({ clave_portal: claveVal }).or(`identidad.eq.${identidadExacta},identidad.eq.${idClean}`);
         }
       } else {
-        await supabase.from('inmuebles').update(baseNombre).or(`identidad.eq.${identidadExacta},identidad.eq.${idClean}`);
+        if (editedCodes.length > 0) {
+          await supabase.from('inmuebles').update(baseNombre).in('inmueble', editedCodes);
+        } else {
+          await supabase.from('inmuebles').update(baseNombre).or(`identidad.eq.${identidadExacta},identidad.eq.${idClean}`);
+        }
       }
 
-      // Actualizar en cascada para todos los módulos solo cuando el cambio aplica a toda la identidad
-      if (data.Contribuyente && String(data.Contribuyente).trim() !== '' && (!Array.isArray(data.locales) || data.locales.length <= 1)) {
+      // Actualizar en cascada para todos los módulos solo cuando el cambio de nombre realmente ocurrió y aplica a toda la identidad
+      if (nombreTopCambio && data.Contribuyente && String(data.Contribuyente).trim() !== '' && (!Array.isArray(data.locales) || data.locales.length <= 1)) {
         const nuevoNom = String(data.Contribuyente).trim().toUpperCase();
         const orIdent = `identidad.eq.${identidadExacta},identidad.eq.${idClean}`;
-        await Promise.allSettled([
+        const cascadeOps: any[] = [
           supabase.from('facturas').update({ contribuyente: nuevoNom }).or(orIdent),
           supabase.from('servicios_especiales').update({ contribuyente: nuevoNom }).or(orIdent),
           supabase.from('documentos').update({ contribuyente: nuevoNom }).or(orIdent),
           supabase.from('retenciones_iva').update({ contribuyente: nuevoNom }).or(orIdent),
           supabase.from('condominio_unidades').update({ propietario: nuevoNom }).or(orIdent),
-          supabase.from('condominios').update({ nombre: nuevoNom }).or(orIdent),
-        ]);
+        ];
+        if (data.isCondominio) {
+          cascadeOps.push(supabase.from('condominios').update({ nombre: nuevoNom }).or(orIdent));
+        }
+        await Promise.allSettled(cascadeOps);
       }
 
       const nuevaClasificacion = data.Clasificacion || 'Residencial';
