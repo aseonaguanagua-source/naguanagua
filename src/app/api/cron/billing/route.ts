@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
-import { isTerrenoInm } from '@/lib/calculos';
+import { isTerrenoInm, resolverPeriodosPendientesInmueble } from '@/lib/calculos';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -192,14 +192,22 @@ export async function GET(request: Request) {
             actualizoCustom = true;
           }
         } catch {}
-      } else if (mesesActual === 0 && inm.notas && String(inm.notas).includes('PERIODOS_PENDIENTES')) {
-        // Si estaba solvente (0 meses) pero conservaba un tag viejo [PERIODOS_PENDIENTES:...] de meses anteriores ya pagados,
-        // registrar explícitamente el nuevo mes vencido para que no muestre el mes anterior.
+      } else if (inm.notas && String(inm.notas).includes('PERIODOS_PENDIENTES')) {
+        // Si tenía [PERIODOS_PENDIENTES:...] (ya sea solvente o con meses remanentes de un ajuste de deuda parcial),
+        // preservar los períodos pendientes reales actuales y anexar explícitamente el nuevo mes facturado.
+        const baseNotasSinTag = String(inm.notas).replace(/\s*\[PERIODOS_PENDIENTES:[^\]]*\]/gi, '').trim();
+        const activosPrevios = mesesActual > 0
+          ? resolverPeriodosPendientesInmueble(inm, mesesActual, undefined, new Date(`${caracas.dateStr}T12:00:00-04:00`))
+          : [];
+        const listaActualizada = Array.from(new Set([...activosPrevios, periodoNuevo])).sort();
+        const nuevasNotasTag = baseNotasSinTag
+          ? `${baseNotasSinTag}\n[PERIODOS_PENDIENTES:${listaActualizada.join(',')}]`
+          : `[PERIODOS_PENDIENTES:${listaActualizada.join(',')}]`;
         inmueblesConCustomNotas.push({
           id: inm.id,
-          nuevoMeses,
+          nuevoMeses: Math.max(nuevoMeses, listaActualizada.length),
           nuevaDeudaMmv,
-          nuevasNotas: `${String(inm.notas).trim()}\n[PERIODOS_PENDIENTES:${periodoNuevo}]`
+          nuevasNotas: nuevasNotasTag
         });
         actualizoCustom = true;
       }

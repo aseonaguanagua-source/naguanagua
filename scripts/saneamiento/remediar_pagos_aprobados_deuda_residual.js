@@ -9,6 +9,9 @@ const supabase = createClient(
 );
 
 async function main() {
+  throw new Error(
+    'SCRIPT DESHABILITADO PERMANENTEMENTE: este script del 17/10/2026 restaba recibos históricos de pagos ya aprobados en Caja provocando doble descuento de meses_deuda en pagos parciales.'
+  );
   console.log('=== REMEDIACIÓN DE PAGOS APROBADOS Y DEUDA RESIDUAL / PADRES N/A ===');
 
   // 1. Obtener todos los pagos aprobados

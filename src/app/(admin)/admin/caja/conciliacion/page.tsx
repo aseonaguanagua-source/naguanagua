@@ -10,7 +10,7 @@ import { logAudit } from '@/lib/audit';
 import AdminRetenciones from '@/components/AdminRetenciones';
 import ConciliacionDiariaPanel from '@/components/ConciliacionDiariaPanel';
 import { LISTA_BANCOS, normalizarBancoOficial } from '@/lib/bancos';
-import { calcularMensualidad, isResidencialInm, cleanClasificacionActividad } from '@/lib/calculos';
+import { calcularMensualidad, isResidencialInm, cleanClasificacionActividad, actualizarNotasPeriodosTrasPago } from '@/lib/calculos';
 import { desglosarPago } from '@/lib/desglosePago';
 import { FILTROS_MODULO, FiltroModulo, OR_CONDOMINIOS, infoCondominioPago, pasaFiltroModulo, rifsCondominios, useCondominiosLigero } from '@/lib/condominios/pagosCondominio';
 import { actualizarPago } from '@/lib/actualizarPago';
@@ -1959,7 +1959,14 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               }
 
               if (recibos.includes('RECIB-DEUDA') && !esAbonoParcialConcil) {
-                await supabase.from('inmuebles').update({ deuda_mmv: 0, deuda_congelada_bs: 0, multa_bs: 0, meses_deuda: 0 }).eq('id', inm.id);
+                const notasLimpiasConcil = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, 0);
+                await supabase.from('inmuebles').update({
+                  deuda_mmv: 0,
+                  deuda_congelada_bs: 0,
+                  multa_bs: 0,
+                  meses_deuda: 0,
+                  ...(notasLimpiasConcil !== undefined ? { notas: notasLimpiasConcil } : {}),
+                }).eq('id', inm.id);
                 if (inmCod) {
                   await supabase.from('condominio_unidades').update({ aseo_pendiente_desde: null, multa_meses: 0 }).ilike('inmueble', inmCod);
                 }
@@ -1987,11 +1994,13 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                 const m = parseFloat(String(inm.multa_bs || 0));
                 const nuevaDeudaMMV = nuevoMeses === 0 ? 0 : parseFloat(((d * nuevoMeses) / (numMesesInm || 1)).toFixed(6));
                 const nuevaMultaBs = nuevoMeses === 0 ? 0 : parseFloat(((m * nuevoMeses) / (numMesesInm || 1)).toFixed(2));
+                const notasRestConcil = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, nuevoMeses, histRefsThisInm);
                 await supabase.from('inmuebles').update({
                   meses_deuda: nuevoMeses,
                   deuda_mmv: nuevaDeudaMMV,
                   multa_bs: nuevaMultaBs,
-                  ...(nuevoMeses === 0 ? { deuda_congelada_bs: 0 } : {})
+                  ...(nuevoMeses === 0 ? { deuda_congelada_bs: 0 } : {}),
+                  ...(notasRestConcil !== undefined ? { notas: notasRestConcil } : {}),
                 }).eq('id', inm.id);
                 if (inmCod) {
                   const { pendienteDesdeParaMeses, avanzarPendiente, mesesPendientes } = await import('@/lib/condominios/motor');

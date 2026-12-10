@@ -11,7 +11,7 @@ import { getIdentidadVariantsExact, sanitizarDireccionFiscal } from '@/lib/forma
 import { ReciboImprimible } from '@/components/ReciboImprimible';
 import { ModalComprobante } from '@/components/caja/ModalComprobante';
 import { logAudit } from '@/lib/audit';
-import { calcularMensualidad, getFO, getFAR, isResidencialInm, isTerrenoInm, isCondominioPagoIndividual, isMesExoneradoMulta, cleanClasificacionActividad, resolverPeriodosPendientesInmueble, fechasIsoPeriodosPendientesInmueble, extraerPeriodosPendientesDeNotas } from '@/lib/calculos';
+import { calcularMensualidad, getFO, getFAR, isResidencialInm, isTerrenoInm, isCondominioPagoIndividual, isMesExoneradoMulta, cleanClasificacionActividad, resolverPeriodosPendientesInmueble, fechasIsoPeriodosPendientesInmueble, extraerPeriodosPendientesDeNotas, actualizarNotasPeriodosTrasPago } from '@/lib/calculos';
 import { getUserInmuebles, getCajeroId, isSameLocal, clusterInmueblesByLocal, getShortAddress, sanitizeNAParentLinks } from '@/lib/cajaHelpers';
 import { acreditarSaldoFavor, descontarSaldoFavor } from '@/lib/saldoFavor';
 import { useCajaCalculations } from './hooks/useCajaCalculations';
@@ -3215,16 +3215,25 @@ export default function CajaPage() {
           totalGrupo = conceptosGrupo.reduce((s: number, c: any) => s + c.total, 0);
         }
 
-        // Si no es abono y hay un solo grupo, garantizar que totalGrupo coincida exactamente con montoReal
-        if (!esAbono && grupos.length === 1 && montoReal > 0) {
-          if (Math.abs(totalGrupo - montoReal) <= 0.05) {
-            if (totalGrupo !== montoReal && conceptosGrupo.length > 0) {
-              const diffCent = Math.round((montoReal - totalGrupo) * 100) / 100;
+        // Si no es abono y hay un solo grupo, garantizar que totalGrupo y sus componentes coincidan al céntimo con el monto bruto cobrado
+        const montoBrutoObjetivoRecibo = Math.round((montoReal + (realMontoRetencionIVA || 0) + (descuentoSaldoFavor || 0)) * 100) / 100;
+        if (!esAbono && grupos.length === 1 && montoBrutoObjetivoRecibo > 0) {
+          if (Math.abs(totalGrupo - montoBrutoObjetivoRecibo) <= 0.05) {
+            if (totalGrupo !== montoBrutoObjetivoRecibo && conceptosGrupo.length > 0) {
+              const diffCent = Math.round((montoBrutoObjetivoRecibo - totalGrupo) * 100) / 100;
               const lastC = conceptosGrupo[conceptosGrupo.length - 1];
               lastC.total = Math.round((lastC.total + diffCent) * 100) / 100;
               lastC.precioUnit = lastC.total;
+              const descLast = String(lastC.descripcion || '').toUpperCase();
+              if (descLast.includes('MULTA')) {
+                sumaMulta = Math.round((sumaMulta + diffCent) * 100) / 100;
+              } else if (descLast.includes('IVA')) {
+                sumaIva = Math.round((sumaIva + diffCent) * 100) / 100;
+              } else {
+                sumaBase = Math.round((sumaBase + diffCent) * 100) / 100;
+              }
             }
-            totalGrupo = montoReal;
+            totalGrupo = montoBrutoObjetivoRecibo;
           }
         }
 
@@ -3995,11 +4004,13 @@ export default function CajaPage() {
               const tieneConvActivoInm = /Convenio de Pago\s+CONV-/i.test(String(inm.notas || '')) && !/Anulado/i.test(String(inm.notas || ''));
               const preservarCongeladaConv = tieneConvActivoInm && !selectedRecibos.includes('RECIB-DEUDA');
               if (selectedRecibos.includes('RECIB-DEUDA') || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
+                const notasLimpias = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, 0);
                 await supabase.from('inmuebles').update({
                   deuda_mmv: 0,
                   ...(!preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {}),
                   multa_bs: 0,
                   meses_deuda: 0,
+                  ...(notasLimpias !== undefined ? { notas: notasLimpias } : {}),
                 }).eq('id', inm.id);
               } else if (histRefsThisInm.length > 0) {
                 const nuevoMeses = Math.max(0, numMesesInm - histRefsThisInm.length);
@@ -4007,25 +4018,14 @@ export default function CajaPage() {
                 const m = parseFloat(String(inm.multa_bs || 0));
                 const nuevaDeudaMMV = nuevoMeses === 0 ? 0 : parseFloat(((d * nuevoMeses) / (numMesesInm || 1)).toFixed(6));
                 const nuevaMultaBs = nuevoMeses === 0 ? 0 : parseFloat(((m * nuevoMeses) / (numMesesInm || 1)).toFixed(2));
+                const notasRestantes = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, nuevoMeses, histRefsThisInm);
                 const updPartial: any = {
                   meses_deuda: nuevoMeses,
                   deuda_mmv: nuevaDeudaMMV,
                   multa_bs: nuevaMultaBs,
-                  ...(nuevoMeses === 0 && !preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {})
+                  ...(nuevoMeses === 0 && !preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {}),
+                  ...(notasRestantes !== undefined ? { notas: notasRestantes } : {}),
                 };
-                const perGuardados = extraerPeriodosPendientesDeNotas(inm.notas);
-                if (perGuardados && perGuardados.length > 0) {
-                  const pagadosSet = new Set(
-                    histRefsThisInm
-                      .map(refH => {
-                        const fRec = recibos.find((r: any) => r.referencia === refH);
-                        return fRec?.emision ? String(fRec.emision).slice(0, 7) : '';
-                      })
-                      .filter(Boolean)
-                  );
-                  const restantes = perGuardados.filter(k => !pagadosSet.has(k));
-                  updPartial.notas = `${String(inm.notas || '').trim()}\n[PERIODOS_PENDIENTES:${restantes.join(',')}]`;
-                }
                 await supabase.from('inmuebles').update(updPartial).eq('id', inm.id);
               }
             }
@@ -4110,11 +4110,13 @@ export default function CajaPage() {
                   const tieneConvActivoInm = /Convenio de Pago\s+CONV-/i.test(String(inm.notas || '')) && !/Anulado/i.test(String(inm.notas || ''));
                   const preservarCongeladaConv = tieneConvActivoInm && !selectedRecibos.includes('RECIB-DEUDA');
                   if (selectedRecibos.includes('RECIB-DEUDA') || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
+                    const notasLimpias = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, 0);
                     await supabase.from('inmuebles').update({
                       deuda_mmv: 0,
                       ...(!preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {}),
                       multa_bs: 0,
                       meses_deuda: 0,
+                      ...(notasLimpias !== undefined ? { notas: notasLimpias } : {}),
                     }).eq('id', inm.id);
                   } else if (histRefsThisInm.length > 0) {
                     const nuevoMeses = Math.max(0, numMesesInm - histRefsThisInm.length);
@@ -4122,11 +4124,13 @@ export default function CajaPage() {
                     const m = parseFloat(String(inm.multa_bs || 0));
                     const nuevaDeudaMMV = nuevoMeses === 0 ? 0 : parseFloat(((d * nuevoMeses) / (numMesesInm || 1)).toFixed(6));
                     const nuevaMultaBs = nuevoMeses === 0 ? 0 : parseFloat(((m * nuevoMeses) / (numMesesInm || 1)).toFixed(2));
+                    const notasRestantes = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, nuevoMeses, histRefsThisInm);
                     await supabase.from('inmuebles').update({
                       meses_deuda: nuevoMeses,
                       deuda_mmv: nuevaDeudaMMV,
                       multa_bs: nuevaMultaBs,
-                      ...(nuevoMeses === 0 && !preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {})
+                      ...(nuevoMeses === 0 && !preservarCongeladaConv ? { deuda_congelada_bs: 0 } : {}),
+                      ...(notasRestantes !== undefined ? { notas: notasRestantes } : {}),
                     }).eq('id', inm.id);
                   }
                 }
@@ -4180,18 +4184,44 @@ export default function CajaPage() {
         // ── LIMPIAR / REDUCIR DEUDA CONDOMINIO ──
         if (isCondominio) {
           if (condominioModo === 'Local' && selectedHijos.length > 0 && !esAbonoDebito) {
+            const { data: hijosLiveBD } = await supabase
+              .from('inmuebles')
+              .select('id, inmueble, meses_deuda, deuda_mmv, multa_bs, mmv_mes, notas')
+              .in('id', selectedHijos);
+            const hijosLiveMap = new Map<string, any>((hijosLiveBD || []).map((h: any) => [h.id, h]));
             for (const hijoId of selectedHijos) {
-              const hijo = condominioHijos.find((h: any) => h.id === hijoId);
-              const mesesTotales = Math.max(1, parseInt(hijo?.meses_deuda || '1'));
-              const mesesPagados = hijosMesesAPagar[hijoId] ?? mesesTotales;
+              const hijoMem = condominioHijos.find((h: any) => h.id === hijoId);
+              const hijoLive = hijosLiveMap.get(hijoId) || hijoMem;
+              const mesesMem = Math.max(1, parseInt(hijoMem?.meses_deuda || '1'));
+              const mesesTotales = Math.max(0, parseInt(String(hijoLive?.meses_deuda ?? mesesMem)));
+              const mesesPagados = hijosMesesAPagar[hijoId] ?? mesesMem;
               const mesesRestantes = Math.max(0, mesesTotales - mesesPagados);
+              const notasUpd = actualizarNotasPeriodosTrasPago(hijoLive?.notas, hijoLive, mesesTotales, mesesRestantes);
               if (mesesRestantes === 0) {
-                await supabase.from('inmuebles').update({ deuda_mmv: 0, deuda_congelada_bs: 0, multa_bs: 0, meses_deuda: 0 }).eq('id', hijoId);
-                if (hijo?.inmueble) {
-                  await supabase.from('condominio_unidades').update({ multa_meses: 0, aseo_pendiente_desde: null }).ilike('inmueble', hijo.inmueble);
+                await supabase.from('inmuebles').update({
+                  deuda_mmv: 0,
+                  deuda_congelada_bs: 0,
+                  multa_bs: 0,
+                  meses_deuda: 0,
+                  ...(notasUpd !== undefined ? { notas: notasUpd } : {}),
+                }).eq('id', hijoId);
+                if (hijoLive?.inmueble) {
+                  await supabase.from('condominio_unidades').update({ multa_meses: 0, aseo_pendiente_desde: null }).ilike('inmueble', hijoLive.inmueble);
                 }
               } else {
-                await supabase.from('inmuebles').update({ meses_deuda: mesesRestantes }).eq('id', hijoId);
+                const dPrev = parseFloat(String(hijoLive?.deuda_mmv || 0));
+                const mPrev = parseFloat(String(hijoLive?.multa_bs || 0));
+                const mmvH = parseFloat(String(hijoLive?.mmv_mes || 0));
+                const nuevaDeudaMmvH = dPrev > 0
+                  ? parseFloat(((dPrev * mesesRestantes) / (mesesTotales || 1)).toFixed(6))
+                  : parseFloat((mmvH * mesesRestantes).toFixed(6));
+                const nuevaMultaBsH = parseFloat(((mPrev * mesesRestantes) / (mesesTotales || 1)).toFixed(2));
+                await supabase.from('inmuebles').update({
+                  meses_deuda: mesesRestantes,
+                  deuda_mmv: nuevaDeudaMmvH,
+                  multa_bs: nuevaMultaBsH,
+                  ...(notasUpd !== undefined ? { notas: notasUpd } : {}),
+                }).eq('id', hijoId);
               }
             }
           } else if (condominioModo === 'Total' && condominioHijos.length > 0) {

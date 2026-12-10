@@ -1382,11 +1382,18 @@ export async function POST(request: Request) {
     })();
 
     const sfReal = (conRetencion && Math.abs(saldoFavorGenerado - montoRetencionGuardada) < 0.05) ? 0 : saldoFavorGenerado;
-    let montoCobrado = totalEfectivoPagado + montoRetencionGuardada + saldoFavorUsado - sfReal;
+    const brutoRealPagado = r2(totalEfectivoPagado + montoRetencionGuardada + saldoFavorUsado - sfReal);
+    let montoCobrado = brutoRealPagado;
     if (montoFacturaGuardado > 0) {
-      montoCobrado = montoFacturaGuardado;
+      montoCobrado = (!esMixto && excluidosResidenciales === 0 && brutoRealPagado > 0 && Math.abs(brutoRealPagado - montoFacturaGuardado) > 0 && Math.abs(brutoRealPagado - montoFacturaGuardado) <= 0.10)
+        ? brutoRealPagado
+        : montoFacturaGuardado;
     } else if (rcTotalBruto > 0) {
-      montoCobrado = rcTotalBruto;
+      // Si el recibo de caja difiere entre 0,01 y 0,10 Bs respecto al monto bruto realmente cobrado en Caja/Banco
+      // (por redondeo individual de líneas mensuales), priorizar brutoRealPagado para evitar descuadres de céntimos en SENIAT.
+      montoCobrado = (!esMixto && excluidosResidenciales === 0 && brutoRealPagado > 0 && Math.abs(brutoRealPagado - rcTotalBruto) > 0 && Math.abs(brutoRealPagado - rcTotalBruto) <= 0.10)
+        ? brutoRealPagado
+        : rcTotalBruto;
     } else if (conRetencion) {
       const montoNeto = parseFloat(String(detPago.monto_neto_factura || 0));
       if (montoNeto > 0 && montoRetencionGuardada > 0) {

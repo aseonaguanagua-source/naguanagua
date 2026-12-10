@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as sb } from '@/lib/supabaseAdmin';
 import { descontarSaldoFavor, acreditarSaldoFavor, restaurarSaldoFavorAplicado } from '@/lib/saldoFavor';
+import { actualizarNotasPeriodosTrasPago } from '@/lib/calculos';
 
 export const dynamic = 'force-dynamic';
 
@@ -764,7 +765,7 @@ export async function POST(req: Request) {
         if (!esCondo && !cambios.skipServerDebtSync && idVars.length > 0) {
           const { data: inmsPrev } = await sb
             .from('inmuebles')
-            .select('id, inmueble, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs, saldo_favor_bs')
+            .select('id, inmueble, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs, saldo_favor_bs, notas')
             .in('identidad', idVars);
           if (inmsPrev && inmsPrev.length > 0) {
             if (!Array.isArray(d.deuda_previa) || d.deuda_previa.length === 0) {
@@ -817,7 +818,14 @@ export async function POST(req: Request) {
                 const curMeses = Math.max(0, parseInt(String(inm.meses_deuda || 0)));
 
                 if (recibos.includes('RECIB-DEUDA') || (histInm.length >= curMeses && histInm.length > 0)) {
-                  await sb.from('inmuebles').update({ meses_deuda: 0, deuda_mmv: 0, multa_bs: 0, deuda_congelada_bs: 0 }).eq('id', inm.id);
+                  const notasLimpias = actualizarNotasPeriodosTrasPago(inm.notas, inm, curMeses, 0);
+                  await sb.from('inmuebles').update({
+                    meses_deuda: 0,
+                    deuda_mmv: 0,
+                    multa_bs: 0,
+                    deuda_congelada_bs: 0,
+                    ...(notasLimpias !== undefined ? { notas: notasLimpias } : {}),
+                  }).eq('id', inm.id);
                   if (cod) {
                     await sb.from('condominio_unidades').update({ aseo_pendiente_desde: null, multa_meses: 0 }).ilike('inmueble', cod);
                   }
@@ -826,11 +834,13 @@ export async function POST(req: Request) {
                   const dMmv = parseFloat(String(inm.deuda_mmv || 0));
                   const mBs = parseFloat(String(inm.multa_bs || 0));
                   const nuevaMulta = multaInm.length > 0 ? 0 : (nuevoMeses === 0 ? 0 : parseFloat(((mBs * nuevoMeses) / (curMeses || 1)).toFixed(2)));
+                  const notasRest = actualizarNotasPeriodosTrasPago(inm.notas, inm, curMeses, nuevoMeses, histInm);
                   await sb.from('inmuebles').update({
                     meses_deuda: nuevoMeses,
                     deuda_mmv: nuevoMeses === 0 ? 0 : parseFloat(((dMmv * nuevoMeses) / (curMeses || 1)).toFixed(6)),
                     multa_bs: nuevaMulta,
-                    ...(nuevoMeses === 0 ? { deuda_congelada_bs: 0 } : {})
+                    ...(nuevoMeses === 0 ? { deuda_congelada_bs: 0 } : {}),
+                    ...(notasRest !== undefined ? { notas: notasRest } : {}),
                   }).eq('id', inm.id);
                   if (cod) {
                     const { pendienteDesdeParaMeses } = await import('@/lib/condominios/motor');

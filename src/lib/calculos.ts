@@ -998,6 +998,53 @@ export const fechasIsoPeriodosPendientesInmueble = (
   });
 };
 
+/**
+ * Actualiza de forma determinística la etiqueta `[PERIODOS_PENDIENTES:...]` en `inmuebles.notas`
+ * tras un pago parcial o total de meses históricos (`RECIB-HIST-<COD>-M<k>`):
+ * - Si `nuevoMeses <= 0`, elimina cualquier etiqueta `[PERIODOS_PENDIENTES:...]` para que no queden períodos viejos.
+ * - Si `nuevoMeses > 0` y el inmueble tenía `[PERIODOS_PENDIENTES:...]`, conserva exactamente los meses NO pagados.
+ */
+export const actualizarNotasPeriodosTrasPago = (
+  notas: any,
+  inm: any,
+  numMesesAntes: number,
+  nuevoMeses: number,
+  refsPagadas: string[] = [],
+  hoy: Date = new Date()
+): string | undefined => {
+  if (!notas || typeof notas !== 'string' || !notas.includes('[PERIODOS_PENDIENTES:')) {
+    return undefined;
+  }
+  const baseLimpia = notas.replace(/\s*\[PERIODOS_PENDIENTES:[^\]]*\]/gi, '').trim();
+  if (nuevoMeses <= 0) {
+    return baseLimpia;
+  }
+  const activosAntes = resolverPeriodosPendientesInmueble(inm, Math.max(1, numMesesAntes), undefined, hoy);
+  const pagados = new Set<string>();
+  for (const r of refsPagadas) {
+    const str = String(r || '').trim();
+    if (/^\d{4}-\d{2}$/.test(str)) {
+      pagados.add(str);
+      continue;
+    }
+    const m = str.match(/^RECIB-HIST-.+-M(\d+)$/i);
+    if (m) {
+      const idx = parseInt(m[1], 10) - 1;
+      if (idx >= 0 && idx < activosAntes.length) {
+        pagados.add(activosAntes[idx]);
+      }
+    }
+  }
+  let restantes = activosAntes.filter(p => !pagados.has(p));
+  if (restantes.length > nuevoMeses) {
+    restantes = restantes.slice(-nuevoMeses);
+  } else if (restantes.length < nuevoMeses && activosAntes.length >= nuevoMeses) {
+    restantes = activosAntes.slice(-nuevoMeses);
+  }
+  if (restantes.length === 0) return baseLimpia;
+  return baseLimpia ? `${baseLimpia}\n[PERIODOS_PENDIENTES:${restantes.join(',')}]` : `[PERIODOS_PENDIENTES:${restantes.join(',')}]`;
+};
+
 export { calcularDeudaInmueble } from './deudaMensual';
 
 
