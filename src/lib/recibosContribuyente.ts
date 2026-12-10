@@ -207,7 +207,9 @@ export function desgloseReciboCM(r: any, billables: any[], tasa: number, hoy: Da
   let ti = billables.filter(i => i.inmueble && ref.includes(i.inmueble));
   if (!ti.length) ti = billables;
   let base = 0, iva = 0, multa = 0, ivaRetenible = 0;
-  const emision = r?.emision ? new Date(r.emision) : hoy;
+  const emision = r?.emision
+    ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(r.emision).trim()) ? `${String(r.emision).trim()}T12:00:00-04:00` : r.emision)
+    : hoy;
   const md = mesesTranscurridos(emision, hoy);
   ti.forEach(i => {
     const es = isResidencialInm(i);

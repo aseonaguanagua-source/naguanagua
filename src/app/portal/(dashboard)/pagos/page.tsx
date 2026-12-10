@@ -55,11 +55,28 @@ const MESES = [
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
 ];
 
+const parseYearMonthSafe = (dStr?: string): { year: number; monthIdx: number } | null => {
+  if (!dStr) return null;
+  const s = String(dStr).trim();
+  // Si es 'YYYY-MM' o 'YYYY-MM-DD' (o medianoche UTC T00:00), extraer año y mes directo sin desfase UTC-4
+  const mDirect = s.match(/^(\d{4})-(\d{1,2})(?:-\d{1,2}(?:T00:00(?::00(?:\.\d+)?)?(?:Z|\+00:00)?)?)?$/i);
+  if (mDirect) {
+    const yr = parseInt(mDirect[1], 10);
+    const mo = parseInt(mDirect[2], 10) - 1;
+    if (yr > 1900 && mo >= 0 && mo < 12) return { year: yr, monthIdx: mo };
+  }
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    return { year: d.getFullYear(), monthIdx: d.getMonth() };
+  }
+  return null;
+};
+
 const getMonthLabel = (dStr?: string) => {
   if (!dStr) return 'Período';
-  const d = new Date(dStr);
-  if (!isNaN(d.getTime())) {
-    return `${MESES[d.getMonth()]} ${d.getFullYear()}`.toUpperCase();
+  const ym = parseYearMonthSafe(dStr);
+  if (ym) {
+    return `${MESES[ym.monthIdx]} ${ym.year}`.toUpperCase();
   }
   return dStr;
 };
@@ -301,10 +318,9 @@ export default function DondePagarPage() {
           const usAct = (loadedCondoFicha.unidades || []).filter((u: any) => u.estado !== 'Eliminada');
           const padresSet = new Set(usAct.filter((u: any) => u.padre_unidad_id).map((u: any) => u.padre_unidad_id));
           const usEf = usAct.filter((u: any) => !padresSet.has(u.id));
-          const esResC = String(cObj.tipo || '').toUpperCase() === 'RESIDENCIAL';
-          const totalUnidadesCondo = esResC
-            ? Math.max(Number(cObj.cant_declarada) || 0, usEf.length)
-            : (usEf.length || Number(cObj.cant_declarada) || 1);
+          const totalUnidadesCondo = usEf.length > 0
+            ? usEf.length
+            : (Number(cObj.cant_declarada) || 1);
 
           const cleanCondoName = String(cObj.nombre || '').replace(/^\d+\s*-\s*(?=[A-Za-z])/, '').trim();
           const parentInm = allInms.find((i: any) => String(i.inmueble || '').toUpperCase() === String(cObj.codigo || '').toUpperCase()) || {};
@@ -387,8 +403,8 @@ export default function DondePagarPage() {
               identidad: cObj.identidad || portalDoc,
               contribuyente: cleanCondoName,
               inmueble: cObj.codigo,
-              emision: `${pKey}-01`,
-              vencimiento: `${pKey}-01`,
+              emision: `${pKey}-01T12:00:00-04:00`,
+              vencimiento: `${pKey}-01T12:00:00-04:00`,
               monto: String(Math.max(0, totalEfectivo).toFixed(2)),
               base: mObj.base,
               iva: mObj.iva,
@@ -790,9 +806,9 @@ export default function DondePagarPage() {
       c.receipts.forEach((r) => {
         let mKey = '';
         if (r.emision) {
-          const d = new Date(r.emision);
-          if (!isNaN(d.getTime())) {
-            mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+          const ym = parseYearMonthSafe(r.emision);
+          if (ym) {
+            mKey = `${ym.year}-${String(ym.monthIdx + 1).padStart(2, '0')}`;
           } else {
             mKey = String(r.emision).slice(0, 7);
           }
@@ -1519,9 +1535,9 @@ export default function DondePagarPage() {
         }
       }
       if (r.emision) {
-        const dEmi = new Date(r.emision);
-        if (!isNaN(dEmi.getTime())) {
-          const lbl = `${mesesNombresPortal[dEmi.getMonth()]} ${dEmi.getFullYear()}`;
+        const ymEmi = parseYearMonthSafe(r.emision);
+        if (ymEmi) {
+          const lbl = `${mesesNombresPortal[ymEmi.monthIdx]} ${ymEmi.year}`;
           if (!mesesSeleccionadosLabels.includes(lbl)) mesesSeleccionadosLabels.push(lbl);
         }
       }

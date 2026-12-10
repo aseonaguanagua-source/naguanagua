@@ -258,8 +258,8 @@ export default function EstadoCuentaPage() {
                 identidad: cObj.identidad || fullDoc,
                 contribuyente: cleanCondoName,
                 inmueble: cObj.codigo,
-                emision: `${pKey}-01`,
-                vencimiento: `${pKey}-01`,
+                emision: `${pKey}-01T12:00:00-04:00`,
+                vencimiento: `${pKey}-01T12:00:00-04:00`,
                 monto: String(Math.max(0, totalEfectivo).toFixed(2)),
                 base: mObj.base,
                 iva: mObj.iva,
@@ -816,6 +816,13 @@ export default function EstadoCuentaPage() {
     const MESES_ABR = ['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC'];
     const formatPeriodo = (fecha: string | Date | undefined): string => {
       if (!fecha) return 'N/A';
+      if (typeof fecha === 'string') {
+        const mYm = fecha.trim().match(/^(\d{4})-(\d{1,2})(?:-\d{1,2}(?:T00:00(?::00(?:\.\d+)?)?(?:Z|\+00:00)?)?)?$/i);
+        if (mYm) {
+          const m = parseInt(mYm[2], 10);
+          if (m >= 1 && m <= 12) return `${MESES_ABR[m - 1]}-${mYm[1]}`;
+        }
+      }
       const d = typeof fecha === 'string' ? new Date(fecha) : fecha;
       if (!isNaN(d.getTime())) {
         return `${MESES_ABR[d.getMonth()]}-${d.getFullYear()}`;
