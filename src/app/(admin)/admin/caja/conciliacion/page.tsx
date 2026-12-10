@@ -471,6 +471,52 @@ function ModalComprobante({ pago, onClose }: { pago: Pago; onClose: () => void }
   );
 }
 
+function esEstadoInmuebleInactivo(estado: any): boolean {
+  return ['eliminado', 'inactivo', 'baja', 'desactivado'].includes(String(estado || '').trim().toLowerCase());
+}
+
+function extraerCodigoInmueblePago(pago: any, det: any, condoCod?: string | null): string {
+  const d = det || {};
+  const condoClean = String(condoCod || '').trim().toUpperCase();
+  const limpiarPrimero = (raw: any): string => {
+    const first = String(raw || '').split(',')[0].trim().toUpperCase();
+    if (!first || (condoClean && first === condoClean)) return '';
+    return first;
+  };
+  const directos = [
+    d?.condominio?.lineas?.[0]?.inmueble,
+    d?.deuda_previa?.[0]?.inmueble,
+    d?.codigo_inmueble,
+    d?.cod_inmueble,
+    d?.inmueble,
+    pago?.cod_inmueble,
+    pago?.inmueble,
+  ];
+  for (const cand of directos) {
+    const c = limpiarPrimero(cand);
+    if (c) return c;
+  }
+  if (Array.isArray(d?.recibos)) {
+    for (const r of d.recibos) {
+      const m = String(r || '').trim().match(/^(?:RECIB-HIST|CM|MULTA)-([A-Za-z0-9]+?)(?:-M\d+|-\d{2}-\d{4}|-\d{4}-\d{2})?$/i);
+      if (m && m[1]) {
+        const c = m[1].toUpperCase();
+        if (!condoClean || c !== condoClean) return c;
+      }
+    }
+  }
+  if (d?.montos && typeof d.montos === 'object') {
+    for (const k of Object.keys(d.montos)) {
+      const m = String(k || '').trim().match(/^(?:RECIB-HIST|CM|MULTA)-([A-Za-z0-9]+?)(?:-M\d+|-\d{2}-\d{4}|-\d{4}-\d{2})?$/i);
+      if (m && m[1]) {
+        const c = m[1].toUpperCase();
+        if (!condoClean || c !== condoClean) return c;
+      }
+    }
+  }
+  return '';
+}
+
 // ─── MODAL ESTADO DE CUENTA ──────────────────────────────
 function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void }) {
   const [recibos, setFacturas] = useState<any[]>([]);
@@ -485,12 +531,19 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
       try {
         const idLimpio = (pago.identidad || '').replace(/-/g, '').trim();
         const idConGuion = idLimpio.length > 1 ? idLimpio.charAt(0) + '-' + idLimpio.slice(1) : idLimpio;
+        const codInmEsp = extraerCodigoInmueblePago(pago, det, det.condominio?.codigo || det.codigo_condominio);
+        let orEdoFilter = `identidad.eq.${pago.identidad},identidad.eq.${idLimpio},identidad.eq.${idConGuion}`;
+        if (codInmEsp) orEdoFilter += `,inmueble.eq.${codInmEsp}`;
         const { data: inms } = await supabase
           .from('inmuebles')
           .select('*')
-          .or(`identidad.eq.${pago.identidad},identidad.eq.${idLimpio},identidad.eq.${idConGuion}`);
+          .or(orEdoFilter);
 
         if (inms && inms.length > 0) {
+          const inmsOrd = [
+            ...inms.filter((i: any) => !esEstadoInmuebleInactivo(i.estado)),
+            ...inms.filter((i: any) => esEstadoInmuebleInactivo(i.estado)),
+          ];
           // Calcular totales
           // DEUDA TOTAL CALCULADA DE RECIBOS EN LUGAR DE INMUEBLES
           let deudaTotal = 0;
@@ -504,14 +557,16 @@ function ModalEstadoCuenta({ pago, onClose }: { pago: Pago; onClose: () => void 
               deudaTotal = facs.reduce((a, f) => a + (parseFloat(String(f.monto || '0').replace(/[^0-9.]/g, '')) || 0), 0);
             }
           } catch (e) { }
-          const saldoFavor = inms.reduce((a: number, i: any) => a + (parseFloat(i.saldo_favor_bs || '0') || 0), 0);
-          const esCondo = det.modulo === 'condominios' || (pago as any).modulo === 'condominios' || !!det.es_condominio || !!det.condominio;
-          const unidadCod = det.condominio?.lineas?.[0]?.inmueble || det.inmueble || det.cod_inmueble || det.codigo_inmueble;
-          const codInmDet = unidadCod || det.condominio?.codigo || det.codigo_condominio || pago.cod_inmueble;
+          const saldoFavor = inmsOrd.reduce((a: number, i: any) => a + (parseFloat(i.saldo_favor_bs || '0') || 0), 0);
+          const codInmDet = String(codInmEsp || det.condominio?.codigo || det.codigo_condominio || '').trim().toUpperCase();
           const inmPrincipal = codInmDet
-            ? (inms.find((i: any) => i.inmueble === codInmDet || i.cod_cont === codInmDet || i.cod_cont === codInmDet.replace(/-/g, '')) || inms[0])
-            : inms[0];
-          setInmueble({ ...inmPrincipal, _deudaTotal: deudaTotal, _saldoFavor: saldoFavor, _todos: inms });
+            ? (inmsOrd.find((i: any) =>
+                String(i.inmueble || '').trim().toUpperCase() === codInmDet ||
+                String(i.cod_cont || '').trim().toUpperCase() === codInmDet ||
+                String(i.cod_cont || '').replace(/-/g, '').trim().toUpperCase() === codInmDet.replace(/-/g, '')
+              ) || inmsOrd[0])
+            : inmsOrd[0];
+          setInmueble({ ...inmPrincipal, _deudaTotal: deudaTotal, _saldoFavor: saldoFavor, _todos: inmsOrd });
         }
         const { data: facs } = await supabase.from('facturas').select('*')
           .or(`identidad.eq.${pago.identidad},identidad.eq.${idLimpio}`)
@@ -992,7 +1047,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
         const idLimpio = (pago.identidad || '').replace(/-/g, '').trim();
         const idConGuion = idLimpio.length > 1 ? idLimpio.charAt(0) + '-' + idLimpio.slice(1) : idLimpio;
-        const detCod = unidadCod || (det.inmueble !== condoCod ? det.inmueble : null) || (det.cod_inmueble !== condoCod ? det.cod_inmueble : null) || (det.codigo_inmueble !== condoCod ? det.codigo_inmueble : null) || pago.cod_inmueble;
+        const detCod = extraerCodigoInmueblePago(pago, det, condoCod) || String(unidadCod || '').split(',')[0].trim().toUpperCase();
 
         let orFilter = `identidad.eq.${pago.identidad},identidad.eq.${idLimpio},identidad.eq.${idConGuion}`;
         if (detCod) orFilter += `,inmueble.eq.${detCod}`;
@@ -1002,13 +1057,21 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           .select('*')
           .or(orFilter);
 
-        // Buscar el inmueble que coincide con el cod_inmueble del pago si existe
+        // Buscar el inmueble que coincide con el cod_inmueble del pago priorizando activos sobre eliminados
         let inm = null;
         if (inms && inms.length > 0) {
+          const inmsOrd = [
+            ...inms.filter((i: any) => !esEstadoInmuebleInactivo(i.estado)),
+            ...inms.filter((i: any) => esEstadoInmuebleInactivo(i.estado)),
+          ];
           if (detCod) {
-            inm = inms.find((i: any) => i.inmueble === detCod || i.cod_cont === detCod || i.cod_cont === detCod.replace(/-/g, '')) || inms[0];
+            inm = inmsOrd.find((i: any) =>
+              String(i.inmueble || '').trim().toUpperCase() === detCod ||
+              String(i.cod_cont || '').trim().toUpperCase() === detCod ||
+              String(i.cod_cont || '').replace(/-/g, '').trim().toUpperCase() === detCod.replace(/-/g, '')
+            ) || inmsOrd[0];
           } else {
-            inm = inms[0];
+            inm = inmsOrd[0];
           }
         }
 
@@ -2247,7 +2310,13 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           if (esCondo && !esPagoUnidadFac) {
             curDet.contribuyente = curDet.condominio?.nombre || det.condominio?.nombre || curDet.contribuyente || det.contribuyente || pago.identidad;
           } else {
-            curDet.contribuyente = curDet.contribuyente || det.contribuyente || det.recibo_caja?.[0]?.razonSocial || contribInfo?.contribuyente || contribInfo?.Contribuyente || contribInfo?.nombre || pago.contribuyente || pago.identidad;
+            const nombreInmEspecifico = contribInfo?.contribuyente || contribInfo?.Contribuyente || contribInfo?.nombre || '';
+            if (!curDet.historial_edicion_fiscal && nombreInmEspecifico) {
+              curDet.contribuyente = nombreInmEspecifico;
+              curDet.contribuyente_nombre = nombreInmEspecifico;
+            } else {
+              curDet.contribuyente = curDet.contribuyente || det.contribuyente || nombreInmEspecifico || det.recibo_caja?.[0]?.razonSocial || pago.contribuyente || pago.identidad;
+            }
           }
           curDet.identidad = pago.identidad;
           if (fechaTxConciliada) curDet.fecha_transaccion = fechaTxConciliada;
@@ -2892,28 +2961,69 @@ export default function ConciliacionPage() {
   const [loading, setLoading] = useState(false);
   const condos = useCondominiosLigero();
 
-  // Mapa de nombres O(1) para evitar recorrer 50.000 inmuebles en cada fila
-  const nombresPorId = useMemo(() => {
+  // Mapa de nombres por identidad O(1) priorizando inmuebles activos sobre eliminados + detección de RIFs con múltiples razones sociales
+  const { nombresPorId, multiNombresPorId } = useMemo(() => {
     const m = new Map<string, string>();
+    const activeSet = new Set<string>();
+    const distinctByRif = new Map<string, Set<string>>();
     for (const i of inmuebles || []) {
       const k = (i.identidad || '').replace(/-/g, '').toUpperCase();
-      if (k && !m.has(k) && (i.contribuyente || i.nombre)) {
-        m.set(k, i.contribuyente || i.nombre);
+      const nom = String(i.contribuyente || i.nombre || '').trim();
+      if (!k || !nom) continue;
+      const isAct = !esEstadoInmuebleInactivo(i.estado);
+      if (!m.has(k) || (!activeSet.has(k) && isAct)) {
+        m.set(k, nom);
+        if (isAct) activeSet.add(k);
+      }
+      if (!distinctByRif.has(k)) distinctByRif.set(k, new Set<string>());
+      distinctByRif.get(k)!.add(nom.toUpperCase());
+    }
+    const multi = new Set<string>();
+    distinctByRif.forEach((setNoms, rifK) => {
+      if (setNoms.size > 1) multi.add(rifK);
+    });
+    return { nombresPorId: m, multiNombresPorId: multi };
+  }, [inmuebles]);
+
+  // Mapa de inmuebles por código O(1) priorizando activos sobre eliminados
+  const inmueblesPorCodigo = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const i of inmuebles || []) {
+      if (!i.inmueble) continue;
+      const codK = String(i.inmueble).trim().toUpperCase();
+      const prev = m.get(codK);
+      if (!prev || (esEstadoInmuebleInactivo(prev.estado) && !esEstadoInmuebleInactivo(i.estado))) {
+        m.set(codK, i);
       }
     }
     return m;
   }, [inmuebles]);
 
-  // Mapa de inmuebles por código O(1) para resolver código principal padre (ej: N/A) vs desgloses
-  const inmueblesPorCodigo = useMemo(() => {
-    const m = new Map<string, any>();
-    for (const i of inmuebles || []) {
-      if (i.inmueble) {
-        m.set(String(i.inmueble).toUpperCase(), i);
+  const resolverNombreNormalPago = useCallback((pago: any, det: any, condoCod?: string | null): string => {
+    const d = det || {};
+    if (d.historial_edicion_fiscal && d.contribuyente) {
+      return String(d.contribuyente).trim();
+    }
+    const idKey = String(pago?.identidad || d?.identidad || '').replace(/-/g, '').toUpperCase();
+    const codEsp = extraerCodigoInmueblePago(pago, d, condoCod);
+    const inmEsp = codEsp ? inmueblesPorCodigo.get(codEsp) : null;
+    const nombreInmEsp = String(inmEsp?.contribuyente || inmEsp?.nombre || '').trim();
+    const emitidaFiscal = Boolean(d?.factura_digital?.emitida || d?.factura_digital?.numero_control);
+
+    if (nombreInmEsp) {
+      if ((!pago?.contribuyente && !d?.contribuyente) || (multiNombresPorId.has(idKey) && !emitidaFiscal)) {
+        return nombreInmEsp;
       }
     }
-    return m;
-  }, [inmuebles]);
+    return (
+      pago?.contribuyente ||
+      d?.contribuyente ||
+      nombreInmEsp ||
+      d?.recibo_caja?.[0]?.razonSocial ||
+      nombresPorId.get(idKey) ||
+      '---'
+    );
+  }, [inmueblesPorCodigo, multiNombresPorId, nombresPorId]);
 
   const [filtros, setFiltros] = useState<Filtros>({
     desde: (() => {
@@ -3007,9 +3117,11 @@ export default function ConciliacionPage() {
               (c.identidad || '').toLowerCase().includes(term.toLowerCase()))
             .map((c: any) => c.identidad)
             .filter(Boolean);
+          const termLower = term.toLowerCase();
           const inmsMatching = (inmuebles || [])
-            .filter((i: any) => (i.inmueble || '').toLowerCase().includes(term.toLowerCase()) ||
-              (i.cod_cont || '').toLowerCase().includes(term.toLowerCase()))
+            .filter((i: any) => (i.inmueble || '').toLowerCase().includes(termLower) ||
+              (i.cod_cont || '').toLowerCase().includes(termLower) ||
+              (i.contribuyente || i.nombre || '').toLowerCase().includes(termLower))
             .map((i: any) => i.identidad)
             .filter(Boolean);
           const allMatchingIds = Array.from(new Set([...rifsMatching, ...inmsMatching, ...extraMatchingIds]));
@@ -3130,7 +3242,12 @@ export default function ConciliacionPage() {
             det.factura_digital?.numero_control,
             det.factura_digital?.numero_documento,
           ].filter(Boolean).join(' ').toLowerCase();
-          const cont = (det.contribuyente || det.contribuyente_nombre || p.contribuyente || '').toLowerCase();
+          const cont = [
+            det.contribuyente,
+            det.contribuyente_nombre,
+            p.contribuyente,
+            resolverNombreNormalPago(p, det, condo?.codigo || det.condominio?.codigo),
+          ].filter(Boolean).join(' ').toLowerCase();
           const recibosStr = Array.isArray(det.recibos) ? det.recibos.join(' ').toLowerCase() : '';
           const refsAgregadas = [
             ...(Array.isArray(det.pagos_agregados) ? det.pagos_agregados.map((x: any) => x?.referencia || '') : []),
@@ -3326,8 +3443,7 @@ export default function ConciliacionPage() {
               (!!idCondoLimpio && !!idPagoLimpio && idPagoLimpio !== idCondoLimpio)
             );
 
-            const idKey = (pago.identidad || '').replace(/-/g, '').toUpperCase();
-            const nombreNormal = pago.contribuyente || det.contribuyente || det.recibo_caja?.[0]?.razonSocial || nombresPorId.get(idKey) || '---';
+            const nombreNormal = resolverNombreNormalPago(pago, det, condoCod);
 
             if (esCondo && !esPagoUnidadIndividual) {
               return (

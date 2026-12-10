@@ -255,15 +255,23 @@ export async function POST(request: Request) {
 
       let deudaPrevia = Array.isArray(body.deuda_previa) && body.deuda_previa.length > 0 ? body.deuda_previa : null;
       let inmsInfoMeta: any[] = [];
-      if (codigosInm.length > 0) {
+      const codigosBodyFallback = String(body.cod_inmueble || body.codigo_inmueble || '')
+        .split(',')
+        .map((s: string) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const codigosLookupInm = Array.from(new Set([...codigosInm, ...codigosBodyFallback]));
+      if (codigosLookupInm.length > 0) {
         const { data: inmsSnap } = await supabase
           .from('inmuebles')
-          .select('id, inmueble, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs, saldo_favor_bs, padre_id, direccion, mmv_mes')
-          .in('inmueble', codigosInm);
+          .select('id, inmueble, contribuyente, estado, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs, saldo_favor_bs, padre_id, direccion, mmv_mes')
+          .in('inmueble', codigosLookupInm);
         if (inmsSnap && inmsSnap.length > 0) {
           inmsInfoMeta = inmsSnap;
-          if (!deudaPrevia) {
-            deudaPrevia = inmsSnap.map((i: any) => ({
+          if (!deudaPrevia && codigosInm.length > 0) {
+            const setCodsRecibos = new Set(codigosInm);
+            const snapRecibos = inmsSnap.filter((i: any) => setCodsRecibos.has(String(i.inmueble || '').trim().toUpperCase()));
+            const baseSnap = snapRecibos.length > 0 ? snapRecibos : inmsSnap;
+            deudaPrevia = baseSnap.map((i: any) => ({
               id: i.id,
               inmueble: i.inmueble,
               meses_deuda: Number(i.meses_deuda) || 0,
@@ -278,6 +286,30 @@ export async function POST(request: Request) {
       const tasaBcvReportada = parseFloat(String(body.tasa_bcv || body.tasa_bcv_aplicada || 0)) || 0;
       const montosReportados = body.montos && typeof body.montos === 'object' ? body.montos : undefined;
       const codInmuebleStr = String(body.cod_inmueble || Object.keys(notasCreditoPorInmueble).join(', ') || codigosInm.join(', ') || '').trim() || undefined;
+      const primaryCodInm = (codInmuebleStr ? codInmuebleStr.split(',')[0].trim().toUpperCase() : '') || codigosLookupInm[0] || '';
+      const esInmInactivo = (est: any) => ['eliminado', 'inactivo', 'baja', 'desactivado'].includes(String(est || '').trim().toLowerCase());
+      const candidatosInmNombre = [
+        ...inmsInfoMeta.filter((i: any) => !esInmInactivo(i.estado)),
+        ...inmsInfoMeta.filter((i: any) => esInmInactivo(i.estado)),
+      ];
+      const inmMatchPrimary = primaryCodInm
+        ? candidatosInmNombre.find((i: any) => String(i?.inmueble || '').trim().toUpperCase() === primaryCodInm)
+        : null;
+      let nombreContribPorInm = String(
+        inmMatchPrimary?.contribuyente ||
+        candidatosInmNombre[0]?.contribuyente ||
+        body.contribuyente ||
+        body.contribuyente_nombre ||
+        ''
+      ).trim();
+      if (!nombreContribPorInm) {
+        const { data: contFallback } = await supabase
+          .from('contribuyentes')
+          .select('nombre')
+          .eq('identidad', cleanIdentidad)
+          .maybeSingle();
+        if (contFallback?.nombre) nombreContribPorInm = String(contFallback.nombre).trim();
+      }
       const sumMontosSeleccionados = montosReportados && typeof montosReportados === 'object'
         ? Math.round(
             Object.entries(montosReportados)
@@ -347,6 +379,7 @@ export async function POST(request: Request) {
 
       const baseDetallesCommon: Record<string, any> = {
         origen: 'Portal Web (Soy Contribuyente)',
+        ...(nombreContribPorInm ? { contribuyente: nombreContribPorInm, contribuyente_nombre: nombreContribPorInm } : {}),
         recibos: finalRecibos,
         recibosIds: facturaIds,
         conveniosIds: convenioIds,
@@ -474,6 +507,12 @@ export async function POST(request: Request) {
                 estado: 'Por Verificar',
                 detalles: {
                   ...baseDetallesCommon,
+                  ...(String(g.inmObj?.contribuyente || nombreContribPorInm || '').trim()
+                    ? {
+                        contribuyente: String(g.inmObj?.contribuyente || nombreContribPorInm).trim(),
+                        contribuyente_nombre: String(g.inmObj?.contribuyente || nombreContribPorInm).trim(),
+                      }
+                    : {}),
                   cod_inmueble: g.codInmueble,
                   codigo_inmueble: g.codInmueble,
                   direccion: g.inmObj?.direccion || undefined,

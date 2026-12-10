@@ -292,9 +292,23 @@ export const generarCuadreCajaPDF = (
   let startY = curResY + 20;
 
   const cMap = new Map<string, any>();
+  const cByCodeMap = new Map<string, any>();
   contribuyentes.forEach(c => {
     const raw = c.Identidad || c.identidad;
-    if (raw) cMap.set(String(raw).toUpperCase().replace(/[-.\s]/g, ''), c);
+    const isElim = ['eliminado', 'inactivo', 'baja', 'desactivado'].includes(String(c.Estado || c.estado || '').trim().toLowerCase());
+    if (raw) {
+      const kId = String(raw).toUpperCase().replace(/[-.\s]/g, '');
+      const prev = cMap.get(kId);
+      const prevElim = prev && ['eliminado', 'inactivo', 'baja', 'desactivado'].includes(String(prev.Estado || prev.estado || '').trim().toLowerCase());
+      if (!prev || (prevElim && !isElim)) cMap.set(kId, c);
+    }
+    const rawCod = String(c.CodCont || c.cod_cont || c.inmueble || '').trim();
+    if (rawCod) {
+      rawCod.split(',').forEach((part: string) => {
+        const ck = part.trim().toUpperCase();
+        if (ck && (!cByCodeMap.has(ck) || !isElim)) cByCodeMap.set(ck, c);
+      });
+    }
   });
 
   const getDet = (p: any): any => {
@@ -360,17 +374,43 @@ export const generarCuadreCajaPDF = (
     return String(d?.lote || '0390').trim() || '0390';
   };
 
+  const getCodigoPagoCuadre = (p: any, d: any): string => {
+    const cand = [
+      d?.condominio?.lineas?.[0]?.inmueble,
+      d?.codigo_inmueble,
+      d?.cod_inmueble,
+      d?.inmueble,
+      p?.cod_inmueble,
+      p?.inmueble,
+    ];
+    for (const raw of cand) {
+      const first = String(raw || '').split(',')[0].trim().toUpperCase();
+      if (first) return first;
+    }
+    if (Array.isArray(d?.recibos)) {
+      for (const r of d.recibos) {
+        const m = String(r || '').match(/^(?:RECIB-HIST|CM|MULTA)-([A-Za-z0-9]+?)(?:-M\d+|-\d{2}-\d{4}|-\d{4}-\d{2})?$/i);
+        if (m && m[1]) return m[1].toUpperCase();
+      }
+    }
+    return '';
+  };
+
   const getNombreContribuyente = (p: any, c: any) => {
     const d = getDet(p);
     const rc0 = Array.isArray(d?.recibo_caja) ? d.recibo_caja[0] : d?.recibo_caja;
+    const codEsp = getCodigoPagoCuadre(p, d);
+    const cEsp = codEsp ? cByCodeMap.get(codEsp) : null;
     return (
-      c?.Contribuyente ||
-      c?.contribuyente ||
+      cEsp?.Contribuyente ||
+      cEsp?.contribuyente ||
       p?.contribuyente ||
       d?.contribuyente ||
       d?.contribuyente_nombre ||
       rc0?.razonSocial ||
       d?.factura_digital?.razon_social ||
+      c?.Contribuyente ||
+      c?.contribuyente ||
       d?.condominio?.nombre ||
       p?.identidad ||
       'N/A'
@@ -390,8 +430,10 @@ export const generarCuadreCajaPDF = (
     doc.text(title, pageWidth / 2, startY, { align: 'center' });
     
     const body = dataItems.map(p => {
+      const d = getDet(p);
+      const codEsp = getCodigoPagoCuadre(p, d);
       const idClean = String(p.identidad || '').toUpperCase().replace(/[-.\s]/g, '');
-      const cInfo = cMap.get(idClean) || {};
+      const cInfo = (codEsp ? cByCodeMap.get(codEsp) : null) || cMap.get(idClean) || {};
       return rowMapper(p, cInfo);
     });
 

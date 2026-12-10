@@ -635,9 +635,23 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
   // Inmuebles de los pagos (para el desglose fiscal)
   const inmMap = await cargarInmMapPagos(ventas);
 
-  const nombreDe = (id: string, det: any) => {
+  const nombreDe = (id: string, det: any, p?: any) => {
+    const cods = codigosDePago(det, p);
+    const cod0 = cods[0] ? String(cods[0]).trim().toUpperCase() : '';
+    const inm = cod0 ? inmMap.get(cod0) : null;
+    const detNombre =
+      (det?.contribuyente_nombre && det.contribuyente_nombre !== id ? det.contribuyente_nombre : '') ||
+      (det?.contribuyente && det.contribuyente !== id ? det.contribuyente : '');
+    const fdRazon = det?.factura_digital?.razon_social && det.factura_digital.razon_social !== id ? det.factura_digital.razon_social : '';
     const c = contribuyentes.find((x: any) => cleanId(x.Identidad || x.identidad) === cleanId(id));
-    const raw = c?.Contribuyente || det.contribuyente_nombre || det.recibo_caja?.[0]?.razonSocial || (det.contribuyente && det.contribuyente !== id ? det.contribuyente : '') || id;
+    const raw =
+      (det?.historial_edicion_fiscal && detNombre ? detNombre : '') ||
+      fdRazon ||
+      inm?.contribuyente ||
+      detNombre ||
+      det?.recibo_caja?.[0]?.razonSocial ||
+      c?.Contribuyente ||
+      id;
     return String(raw || '').replace(/^\d+\s*-\s*(?=[A-Za-z])/, '').trim();
   };
 
@@ -838,7 +852,7 @@ export const generarLibroVentas = async (pagosFiltrados: any[], contribuyentes: 
     const fechaCompRet = esAnulada ? '' : fechaCompRetFinal;
 
     const vals: any[] = [
-      i + 1, fechaEmisionDoc(p, det), p.identidad || '', nombreDe(p.identidad, det), '', nroDoc, fd.numero_control || '',
+      i + 1, fechaEmisionDoc(p, det), p.identidad || '', nombreDe(p.identidad, det, p), '', nroDoc, fd.numero_control || '',
       '', nroNotaCredito, tipoTransac, nroDocAfectado, totalVentas, exentoVentas, 0,
       baseC, 0.16, ivaC,
       baseN, 0.16, ivaN,

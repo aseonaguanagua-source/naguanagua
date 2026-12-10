@@ -211,11 +211,19 @@ export async function generarTotalPuntosVenta(pagos: any[], fechaInicio: string,
   });
   if (!deb.length) { alert('No hay pagos por punto de venta en el rango.'); return; }
   const inmMap = await cargarInmMapPagos(deb);
-  const nombreDe = (id: string, det: any, p: any) => {
+  const nombreDe = (id: string, det: any, p: any, cod?: string) => {
+    const codClean = String(cod || '').trim().toUpperCase();
+    const inm = codClean ? inmMap.get(codClean) : null;
+    const detNombre =
+      (det?.contribuyente_nombre && det.contribuyente_nombre !== id ? det.contribuyente_nombre : '') ||
+      (det?.contribuyente && det.contribuyente !== id ? det.contribuyente : '');
     const raw =
+      (det?.historial_edicion_fiscal && detNombre ? detNombre : '') ||
+      inm?.contribuyente ||
+      detNombre ||
+      det?.recibo_caja?.[0]?.razonSocial ||
+      p?.contribuyente ||
       contribuyentes.find((x: any) => cleanId(x.Identidad || x.identidad) === cleanId(id))?.Contribuyente ||
-      det.recibo_caja?.[0]?.razonSocial ||
-      p.contribuyente ||
       id;
     return String(raw || '').replace(/^\d+\s*-\s*(?=[A-Za-z])/, '').trim();
   };
@@ -352,7 +360,7 @@ export async function generarTotalPuntosVenta(pagos: any[], fechaInicio: string,
           nroDoc,
           codPrincipal,
           p.identidad || '',
-          nombreDe(p.identidad, det, p),
+          nombreDe(p.identidad, det, p, codPrincipal || codPrincipalRaw),
           montoAseo,
           mt.iva > 0 ? 16 : 0,
           mt.iva,

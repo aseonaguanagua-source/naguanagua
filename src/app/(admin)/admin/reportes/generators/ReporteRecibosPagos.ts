@@ -234,18 +234,28 @@ export async function obtenerRecibosPagosUnificados(
       return String(p._nombreOficial).replace(/^\d+\s*-\s*(?=[A-Za-z])/, '').trim();
     }
     const cid = cleanId(id);
-    const c = (contribuyentes || []).find((x: any) => cleanId(x.Identidad || x.identidad) === cid);
-    const cnd = condoByIdentidad.get(cid);
-    const inm = inmByIdentidad.get(cid);
+    const codEsp = p ? resolverCodigo(p, det) : '-';
+    const inmPorCod = codEsp && codEsp !== '-' ? inmMap.get(String(codEsp).trim().toUpperCase()) : null;
+    const cPorCod = codEsp && codEsp !== '-'
+      ? (contribuyentes || []).find((x: any) => String(x.CodCont || x.cod_cont || x.inmueble || '').trim().toUpperCase() === codEsp)
+      : null;
+    const c = cPorCod || (contribuyentes || []).find((x: any) => cleanId(x.Identidad || x.identidad) === cid);
+    const cnd = (codEsp && codEsp !== '-' ? condoByCodigo.get(codEsp) : null) || condoByIdentidad.get(cid);
+    const inm = inmPorCod || inmByIdentidad.get(cid);
+    const detNombre =
+      (det?.contribuyente_nombre && det.contribuyente_nombre !== id ? det.contribuyente_nombre : '') ||
+      (det?.contribuyente && det.contribuyente !== id ? det.contribuyente : '');
     const raw =
+      inmPorCod?.contribuyente ||
+      cPorCod?.Contribuyente ||
+      cPorCod?.contribuyente ||
+      detNombre ||
+      det?.recibo_caja?.[0]?.razonSocial ||
       c?.Contribuyente ||
       c?.contribuyente ||
       cnd?.nombre ||
       inm?.contribuyente ||
-      det.contribuyente_nombre ||
-      det.condominio?.nombre ||
-      det.recibo_caja?.[0]?.razonSocial ||
-      (det.contribuyente && det.contribuyente !== id ? det.contribuyente : '') ||
+      det?.condominio?.nombre ||
       id;
     return String(raw || '').replace(/^\d+\s*-\s*(?=[A-Za-z])/, '').trim();
   };
