@@ -2,6 +2,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { parseMontoVE } from '@/lib/parseMontoVE';
 import { supabase } from '@/lib/supabase';
+import { fetchAllPaginated } from '@/lib/supabasePaginate';
+import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
 import {
   FileText, CheckCircle2, XCircle, Clock, Eye, Send,
   ChevronLeft, AlertCircle, User2, Calendar, Hash, DollarSign,
@@ -150,14 +152,14 @@ export default function AdminRetenciones() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    let q = supabase.from('retenciones_iva').select('*').order('created_at', { ascending: false });
-    if (filtroEstado !== 'Todos') q = q.eq('estado', filtroEstado);
-    const { data } = await q;
-    const arr = data || [];
+    const arr = await fetchAllPaginated((from, to) => {
+      let q = supabase.from('retenciones_iva').select('*').order('created_at', { ascending: false }).order('id', { ascending: true });
+      if (filtroEstado !== 'Todos') q = q.eq('estado', filtroEstado);
+      return q.range(from, to);
+    });
 
-    // Cargar también las retenciones cobradas directamente en Caja (que no están en retenciones_iva)
-    let pq = supabase.from('pagos_reportados').select('id, created_at, identidad, detalles').order('created_at', { ascending: false }).limit(2000);
-    const { data: pagos } = await pq;
+    // Cargar también las retenciones cobradas directamente en Caja (íntegro y ligero vía endpoint servidor)
+    const pagos = await cargarPagosReporteCompleto().catch(() => [] as any[]);
     
     // Auto-vincular retenciones_iva que no tengan factura_url o factura_control con su pago emitido
     if (pagos) {

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
+import { fetchAllPaginated } from '@/lib/supabasePaginate';
 import { enviarFacturaConCopiaInterna } from '@/lib/facturaMailer';
 import { parseDet, correoContribuyente } from '@/lib/retencionFlujo';
 import { extraerCodigoInmueble } from '@/lib/documentoPago';
@@ -76,17 +77,18 @@ export async function GET(request: Request) {
       });
     }
 
-    // 1. Consultar pagos aprobados/conciliados recientes (y si hay búsqueda q, incluir los del contribuyente)
-    let pagosRaw: any[] = [];
-    const { data: recentPagos, error: errPagos } = await supabase
-      .from('pagos_reportados')
-      .select('id, identidad, monto, banco, referencia, tipo, estado, modulo, grupo_pago, created_at, detalles')
-      .eq('estado', 'Aprobado')
-      .order('created_at', { ascending: false })
-      .limit(2500);
-
-    if (errPagos) throw errPagos;
-    pagosRaw = recentPagos || [];
+    // 1. Consultar pagos aprobados/conciliados recientes paginados sin corte silencioso en 1000
+    const pagosRaw: any[] = await fetchAllPaginated(
+      (from, to) =>
+        supabase
+          .from('pagos_reportados')
+          .select('id, identidad, monto, banco, referencia, tipo, estado, modulo, grupo_pago, created_at, detalles')
+          .eq('estado', 'Aprobado')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to),
+      { maxPages: 4, throwOnError: true }
+    );
 
     if (q.length >= 2 && queryIdents.size > 0) {
       const existingIds = new Set(pagosRaw.map((p: any) => p.id));

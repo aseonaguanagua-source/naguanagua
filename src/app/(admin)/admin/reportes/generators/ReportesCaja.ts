@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { supabase } from '@/lib/supabase';
+import { fetchAllPaginated } from '@/lib/supabasePaginate';
 import { parseDet, montosPago, cargarInmMapPagos, codigosDePago, resolverCodigoPrincipalInm } from './LibroVentas';
 import { obtenerNroReciboWeb } from './ReporteRecibosPagos';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
@@ -746,10 +747,19 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
   const mapaDocsAudit = new Map<string, string>();
 
   try {
-    const [{ data: auditRows }, { data: condos }, { data: retRows }] = await Promise.all([
-      supabase.from('auditoria').select('*').or('accion.ilike.%factura%,accion.ilike.%comprobante%').limit(5000),
-      supabase.from('condominios').select('codigo, identidad, nombre, tipo').limit(5000),
-      supabase.from('retenciones_iva').select('factura_control, codigo_retencion').limit(5000),
+    const [auditRows, condos, retRows] = await Promise.all([
+      fetchAllPaginated(
+        (from, to) => supabase.from('auditoria').select('id, accion, detalles, created_at').or('accion.ilike.%factura%,accion.ilike.%comprobante%').order('id', { ascending: true }).range(from, to),
+        { maxPages: 10 }
+      ),
+      fetchAllPaginated(
+        (from, to) => supabase.from('condominios').select('codigo, identidad, nombre, tipo').order('codigo', { ascending: true }).range(from, to),
+        { maxPages: 5 }
+      ),
+      fetchAllPaginated(
+        (from, to) => supabase.from('retenciones_iva').select('id, factura_control, codigo_retencion').order('id', { ascending: true }).range(from, to),
+        { maxPages: 10 }
+      ),
     ]);
 
     (condos || []).forEach((c: any) => {

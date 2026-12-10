@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import { supabase } from '@/lib/supabase';
+import { fetchAllPaginated } from '@/lib/supabasePaginate';
 import { logos } from '@/lib/logosBase64';
 
 const BORDE: Partial<ExcelJS.Borders> = {
@@ -105,12 +106,17 @@ export async function generarReporteServiciosExcel(opts: GenerarReporteServicios
       }
       // Si por algún motivo un servicio fue pagado bajo otra identidad, complementar con los pagos recientes que tengan servicios
       const seenIds = new Set(fetchedPagos.map((p: any) => p.id));
-      const { data: pRecent } = await supabase
-        .from('pagos_reportados')
-        .select('id, identidad, referencia, monto, estado, created_at, detalles')
-        .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
-        .order('created_at', { ascending: false })
-        .limit(1500);
+      const pRecent = await fetchAllPaginated(
+        (from, to) =>
+          supabase
+            .from('pagos_reportados')
+            .select('id, identidad, referencia, monto, estado, created_at, detalles')
+            .not('estado', 'in', '(Rechazado,Reversado,Condonado,Anulado)')
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to),
+        { maxPages: 3 }
+      );
       (pRecent || []).forEach((p: any) => {
         if (!seenIds.has(p.id)) {
           seenIds.add(p.id);

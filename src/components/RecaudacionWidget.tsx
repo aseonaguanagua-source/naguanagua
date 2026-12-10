@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
+import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
 import { TrendingUp, FileSpreadsheet, Calendar, RefreshCw, Filter, Building, Home, Briefcase } from 'lucide-react';
 import { formatBs } from '@/lib/formatCurrency';
 import { exportToExcelWithLogos } from '@/lib/excelExport';
@@ -103,28 +104,8 @@ export default function RecaudacionWidget() {
     setIsLoading(true);
     const range = getRange(periodo, desde, hasta);
     try {
-      const all: any[] = [];
-      const seenIds = new Set<string>();
-      let from = 0;
-      const PAGE = 1000;
-      while (true) {
-        const { data, error } = await supabase
-          .from('pagos_reportados')
-          .select('id, identidad, monto, tipo, estado, referencia, banco, created_at, detalles')
-          .eq('estado', 'Aprobado')
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: true })
-          .range(from, from + PAGE - 1);
-        if (error || !data || data.length === 0) break;
-        for (const row of data as any[]) {
-          const k = String(row?.id || '');
-          if (k && seenIds.has(k)) continue;
-          if (k) seenIds.add(k);
-          all.push(row);
-        }
-        if (data.length < PAGE) break;
-        from += PAGE;
-      }
+      const rawAll = await cargarPagosReporteCompleto();
+      const all: any[] = rawAll.filter((row: any) => String(row?.estado || '') === 'Aprobado');
 
       const pagoPorId = new Map<string, any>();
       all.forEach(p => { if (p?.id) pagoPorId.set(String(p.id), p); });

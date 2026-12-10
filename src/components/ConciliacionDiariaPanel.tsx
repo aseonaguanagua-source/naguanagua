@@ -16,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
 import { useAppContext } from '@/store/AppContext';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { aplicarMontoReporte } from '@/app/(admin)/admin/reportes/montoReporte';
@@ -307,22 +308,9 @@ export default function ConciliacionDiariaPanel({
       setCierresPos(loadedPos);
       setConsolidadoOverrides(loadedCons);
 
-      // 3. Cargar todos los pagos reportados frescos
-      const fresh: any[] = [];
-      let from = 0;
-      const PAGE = 1000;
-      while (true) {
-        const { data, error } = await supabase
-          .from('pagos_reportados')
-          .select('*')
-          .not('estado', 'in', '(Reversado,Condonado)')
-          .order('created_at', { ascending: false })
-          .range(from, from + PAGE - 1);
-        if (error || !data || data.length === 0) break;
-        fresh.push(...data);
-        if (data.length < PAGE) break;
-        from += PAGE;
-      }
+      // 3. Cargar todos los pagos reportados de forma íntegra y ligera (sin base64) vía endpoint servidor
+      const allPagos = await cargarPagosReporteCompleto();
+      const fresh = allPagos.filter((p: any) => !['Reversado', 'Condonado'].includes(String(p?.estado || '')));
       setRawPagos(fresh.map((p: any) => aplicarMontoReporte(p)));
     } catch (e) {
       console.error('Error cargando datos de conciliación diaria:', e);

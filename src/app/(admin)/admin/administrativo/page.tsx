@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import { useAppContext } from '@/store/AppContext';
 import { supabase } from '@/lib/supabase';
+import { fetchAllPaginated } from '@/lib/supabasePaginate';
 
 function parseMonto(val: string | number | undefined): number {
   if (val === undefined || val === null) return 0;
@@ -55,21 +56,15 @@ export default function DashboardAdministrativo() {
       const data = await res.json();
       setTcmmv(data.tcmmv || 1);
       
-      const allPagos: any[] = [];
-      let from = 0;
-      const PAGE = 1000;
-      while (true) {
-        const { data: chunk, error } = await supabase
-          .from('pagos_reportados')
-          .select('id, identidad, monto, tipo, estado, created_at')
-          .eq('estado', 'Aprobado')
-          .order('created_at', { ascending: false })
-          .range(from, from + PAGE - 1);
-        if (error || !chunk || chunk.length === 0) break;
-        allPagos.push(...chunk);
-        if (chunk.length < PAGE) break;
-        from += PAGE;
-      }
+      const allPagos = await fetchAllPaginated(
+        (from, to) =>
+          supabase
+            .from('pagos_reportados')
+            .select('id, identidad, monto, tipo, estado, created_at')
+            .eq('estado', 'Aprobado')
+            .order('id', { ascending: true })
+            .range(from, to)
+      );
       setPagosReportados(allPagos);
     } catch (error) {
       console.error(error);

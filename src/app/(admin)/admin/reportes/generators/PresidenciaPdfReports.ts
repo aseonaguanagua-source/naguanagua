@@ -4,6 +4,7 @@ import { logos } from '@/lib/logosBase64';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { isResidencialInm } from '@/lib/calculos';
 import { supabase } from '@/lib/supabase';
+import { fetchAllPaginated } from '@/lib/supabasePaginate';
 import { descargarPdfBlob } from './PdfReports';
 import { parseDet, montosPago, cargarInmMapPagos, codigosDePago, resolverCodigoPrincipalInm, fechaEmisionDoc } from './LibroVentas';
 import { obtenerNroReciboWeb, obtenerRecibosPagosUnificados } from './ReporteRecibosPagos';
@@ -366,22 +367,18 @@ export async function generarLibroVentasPDF(
     try {
       const desdeIso = new Date(`${fIni}T00:00:00.000-04:00`).toISOString();
       const hastaIso = new Date(`${fFin}T23:59:59.999-04:00`).toISOString();
-      const fetched: any[] = [];
-      let from = 0;
-      const step = 1000;
-      while (true) {
-        const { data: chunk, error } = await supabase
-          .from('pagos_reportados')
-          .select('*')
-          .gte('created_at', desdeIso)
-          .lte('created_at', hastaIso)
-          .order('created_at', { ascending: true })
-          .range(from, from + step - 1);
-        if (error || !chunk || chunk.length === 0) break;
-        fetched.push(...chunk);
-        if (chunk.length < step) break;
-        from += step;
-      }
+      const fetched: any[] = await fetchAllPaginated(
+        (from, to) =>
+          supabase
+            .from('pagos_reportados')
+            .select('*')
+            .gte('created_at', desdeIso)
+            .lte('created_at', hastaIso)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to),
+        { throwOnError: true }
+      );
       if (fetched.length > 0) {
         basePagos = fetched.filter(
           (p) => !['Reversado', 'Condonado'].includes(String(p.estado || ''))

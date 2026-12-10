@@ -1,6 +1,7 @@
 'use client';
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
+import { fetchAllPaginated } from '@/lib/supabasePaginate';
 import economicActivitiesBase from "@/lib/economicActivitiesBase.json";
 
 import { ordenanzaData } from '@/data/ordenanza';
@@ -441,7 +442,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         apiBcv
       ] = await Promise.all([
         fetch('/api/admin/pre-registros', { cache: 'no-store' }).then(r => r.json()).then(j => ({ data: j?.data || [] })).catch(() => ({ data: [] as any[] })),
-        supabase.from('documentos').select('*').limit(2000),
+        fetchAllPaginated((from, to) => supabase.from('documentos').select('*').order('id', { ascending: true }).range(from, to), { maxPages: 10 }).then(data => ({ data })),
         supabase.from('certificados').select('*').limit(2000),
         supabase.from('reclamos').select('*').limit(2000),
         fetch('/api/admin/convenios', { cache: 'no-store' }).then(r => r.json()).then(j => ({ data: j?.data || [] })).catch(() => ({ data: [] as any[] })),
