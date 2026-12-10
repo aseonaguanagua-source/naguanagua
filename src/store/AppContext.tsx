@@ -1974,6 +1974,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!/^[VJGEP]-\d{5,10}$/.test(identidad)) throw new Error(`Identidad inválida: "${data.Identidad}".`);
 
       // ── Bloqueo de fichas duplicadas ──
+      let existeEnContribuyentes = false;
       {
         const numero = identidad.split('-')[1].replace(/^0+/, '');
         const formas = Array.from(new Set([numero, numero.padStart(8, '0'), numero.padStart(9, '0')]));
@@ -1983,6 +1984,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const otroPrefijo = (existentes || []).find((c: any) => c.identidad[0] !== identidad[0]);
         if (mismoPrefijo) {
           identidad = mismoPrefijo.identidad; // misma persona con otro formato (ceros / guion): usar la ficha existente
+          existeEnContribuyentes = true;
         } else if (otroPrefijo && !data.__confirmarOtroPrefijo) {
           throw new Error(`Ya existe la ficha ${otroPrefijo.identidad} (${otroPrefijo.nombre}) con el mismo número. ` +
             `Búsquela en Contribuyentes y agregue el inmueble allí, o corrija el prefijo, para no crear una ficha duplicada.`);
@@ -2017,10 +2019,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .eq('identidad', identidad)
         .order('created_at', { ascending: true });
 
-      const reutilizables = (inmsPrevios || []).filter((r: any) => {
-        const est = String(r.estado || '').trim().toLowerCase();
-        return ['eliminado', 'inactivo', 'baja', 'desactivado'].includes(est);
-      });
+      const reutilizables = data.__permitirInmuebleIndependienteMismoRif
+        ? []
+        : (inmsPrevios || []).filter((r: any) => {
+            const est = String(r.estado || '').trim().toLowerCase();
+            return ['eliminado', 'inactivo', 'baja', 'desactivado'].includes(est);
+          });
 
       const faltantes = Math.max(0, unidades.length - reutilizables.length);
       const codigosNuevos = faltantes > 0 ? await siguientesCodigosInmueble(faltantes) : [];
@@ -2030,7 +2034,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const act = actividadDeLocal(u);
         const mmv = isTerrenoInm(act) ? 0 : calcularMmvMes({ ...u, actividad: act }, ordenanzasConfig);
         if (u.uso !== 'Residencial' && !isTerrenoInm(act) && !(mmv > 0)) throw new Error(`No hay tarifa en la ordenanza para la actividad "${act || '(vacía)'}".`);
-        if (u.uso === 'Residencial' && !(mmv > 0)) throw new Error(`No hay tarifa en la ordenanza para "${act || '(vacío)'}".`);
+        if (u.uso === 'Residencial' && !isTerrenoInm(act) && !(mmv > 0)) throw new Error(`No hay tarifa en la ordenanza para "${act || '(vacío)'}".`);
         const prevMeses = Number(reutilizables[idx]?.meses_deuda) || 0;
         const mesesActivos = isTerrenoInm(act) ? 0 : (prevMeses > 0 ? prevMeses : 1);
         return {
@@ -2055,16 +2059,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       });
 
-      // 1. Contribuyente (requerido por la FK inmuebles_identidad_fkey) — si falla, NO seguir
-      const { error: errContrib } = await supabase.from('contribuyentes').upsert([{
-        identidad,
-        nombre: data.Contribuyente,
-        telefono: data.Telefono,
-        email: data.Correo,
-        direccion: data.Direccion,
-        observaciones: data.Notas_Adicionales || data.Nota || ''
-      }], { onConflict: 'identidad' });
-      if (errContrib) throw new Error('No se pudo registrar el contribuyente: ' + errContrib.message);
+      // 1. Contribuyente (requerido por la FK inmuebles_identidad_fkey) — si falla, NO seguir.
+      // Si la identidad ya existe en contribuyentes (ej. tiene un condominio u otro inmueble previo),
+      // NO sobrescribimos su ficha maestra (nombre, teléfono, correo, observaciones) para no dañar el registro existente.
+      if (!existeEnContribuyentes) {
+        const { error: errContrib } = await supabase.from('contribuyentes').upsert([{
+          identidad,
+          nombre: data.Contribuyente,
+          telefono: data.Telefono,
+          email: data.Correo,
+          direccion: data.Direccion,
+          observaciones: data.Notas_Adicionales || data.Nota || ''
+        }], { onConflict: 'identidad' });
+        if (errContrib) throw new Error('No se pudo registrar el contribuyente: ' + errContrib.message);
+      }
 
       // 2. Inmuebles / actividades (upsert por inmueble para reactivar si venía eliminado de condominio)
       const { error } = await supabase.from('inmuebles').upsert(rowsToUpsert, { onConflict: 'inmueble' });
@@ -2092,7 +2100,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       await refreshUserData(identidad).catch(() => {});
-      await addAuditLog('NUEVO_CONTRIBUYENTE', `Se registró un nuevo contribuyente: ${data.Contribuyente} (Identidad: ${identidad}) | Inmuebles: ${rowsToUpsert.map(r => `${r.inmueble} ${r.actividad_principal} (${r.mmv_mes} MMV)`).join('; ')}`);
+      await addAuditLog('NUEVO_CONTRIBUYENTE', `${existeEnContribuyentes ? 'Se registró un nuevo inmueble independiente para el contribuyente existente' : 'Se registró un nuevo contribuyente'}: ${data.Contribuyente} (Identidad: ${identidad}) | Inmuebles: ${rowsToUpsert.map(r => `${r.inmueble} ${r.actividad_principal} (${r.mmv_mes} MMV)`).join('; ')}`);
       return identidad;
     } catch (e) {
       console.error("Error adding contribuyente to Supabase:", e);

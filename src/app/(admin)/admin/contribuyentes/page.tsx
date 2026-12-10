@@ -3453,7 +3453,7 @@ function ContribuyentesPageContent() {
         const tipoId = (formData.TipoIdentidad || 'V').toUpperCase();
         const digits = String(formData.Identidad || '').replace(/[^0-9]/g, '');
         const idCompleta = `${tipoId}-${digits}`;
-        const yaExiste = contribuyentes.some((c: any) => {
+        const existentesMismoRif = contribuyentes.filter((c: any) => {
           const mismoRif = String(c.Identidad || '').toUpperCase().replace(/-/g, '') === idCompleta.replace(/-/g, '');
           if (!mismoRif) return false;
           const est = String(c.Estado || '').trim().toLowerCase();
@@ -3461,10 +3461,20 @@ function ContribuyentesPageContent() {
           if (c.isCondoChild || c.condominio_padre_id) return false;
           return true;
         });
+        const yaExiste = existentesMismoRif.length > 0;
         if (yaExiste) {
-          alert(`El contribuyente ${idCompleta} ya está registrado. Búsquelo y use "Editar" para agregarle actividades.`);
-          setIsSaving(false);
-          return;
+          const esCondoExistente = existentesMismoRif.some((c: any) => Boolean(c.isCondominio || c.es_condominio));
+          const resumenExistente = existentesMismoRif
+            .slice(0, 3)
+            .map((c: any) => `${c.Contribuyente || 'Sin nombre'}${c.inmueble || c.CodCont ? ` (${c.inmueble || c.CodCont})` : ''}`)
+            .join(', ');
+          const msgConfirm = esCondoExistente
+            ? `El RIF/Cédula ${idCompleta} ya tiene un condominio/ficha registrada: ${resumenExistente}.\n\n¿Desea registrar un NUEVO INMUEBLE INDEPENDIENTE (ej. terreno, local o sucursal aparte) bajo este mismo RIF sin modificar los datos del condominio existente?\n\n• Aceptar: crear nuevo inmueble independiente con código URB propio.\n• Cancelar: volver atrás.`
+            : `El RIF/Cédula ${idCompleta} ya está registrado (${resumenExistente}).\n\n¿Desea registrar un NUEVO INMUEBLE INDEPENDIENTE (ej. terreno, local o sucursal aparte) bajo este mismo RIF?\n\n• Aceptar: crear inmueble independiente con código URB propio.\n• Cancelar: volver atrás (si solo deseaba agregar actividades al mismo local, use "Editar").`;
+          if (!window.confirm(msgConfirm)) {
+            setIsSaving(false);
+            return;
+          }
         }
         const esResNew = formData.Clasificacion === 'Residencial';
         const actPrincipalNew = esResNew ? (formData.TipoResidencia || ordenanzaData.tiposResidenciales[0].label) : (formData.ActividadComercial || todasLasActividades[0].label);
@@ -3506,6 +3516,7 @@ function ContribuyentesPageContent() {
           ...dataToSave,
           Identidad: idCompleta,
           TipoIdentidad: tipoId,
+          __permitirInmuebleIndependienteMismoRif: yaExiste,
         });
 
         // Guardar también respaldo del expediente digitalizado en documentos (estado Aprobado) y en observaciones del contribuyente
