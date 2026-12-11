@@ -1558,6 +1558,32 @@ export async function POST(request: Request) {
     }
     await supabase.from('pagos_reportados').update({ estado: estadoPreservadoFinal, detalles: nuevosDetalles }).eq('id', pagoId);
 
+    // Propagar anulada=true y nota_credito a pagos hermanos/integrados que compartan la misma factura fiscal
+    try {
+      const numDocAnulado = String(nuevosDetalles.factura_digital?.numero_documento || facturaAfectada || '').trim();
+      if (numDocAnulado) {
+        const { data: hermanos } = await supabase
+          .from('pagos_reportados')
+          .select('id, detalles')
+          .eq('detalles->factura_digital->>numero_documento', numDocAnulado)
+          .neq('id', pagoId);
+        for (const h of hermanos || []) {
+          const hDet = typeof h.detalles === 'string' ? (() => { try { return JSON.parse(h.detalles); } catch { return {}; } })() : { ...(h.detalles || {}) };
+          const hFd = { ...(hDet.factura_digital || {}) };
+          if (!hFd.anulada || !hFd.nota_credito) {
+            hFd.anulada = true;
+            if (nuevosDetalles.factura_digital?.nota_credito) {
+              hFd.nota_credito = nuevosDetalles.factura_digital.nota_credito;
+            }
+            hDet.factura_digital = hFd;
+            await supabase.from('pagos_reportados').update({ detalles: hDet }).eq('id', h.id);
+          }
+        }
+      }
+    } catch (eProp) {
+      console.warn('Error propagando anulación a pagos hermanos:', eProp);
+    }
+
     // Enviar notificación de anulación por correo al contribuyente y copia al archivo fiscal
     if (enviarCorreo) {
       const emailFinal = (correoDestino || detPago.factura_digital?.correo_utilizado || detPago.correo || propRef?.correo_electronico || '').trim();
