@@ -374,15 +374,39 @@ export const generarCuadreCajaPDF = (
     return String(d?.lote || '0390').trim() || '0390';
   };
 
+  const cleanIdLocal = (s: any) => String(s || '').replace(/[-.\s]/g, '').toUpperCase();
+
+  const esPagoANombreCondominio = (p: any, d: any): boolean => {
+    if (!d?.condominio?.nombre) return false;
+    const factA = String(d?.condominio?.factura_a || '').trim().toLowerCase();
+    if (factA === 'contribuyente') return false;
+    if (factA === 'condominio') return true;
+    const idPago = cleanIdLocal(p?.identidad || d?.identidad || '');
+    const idCondo = cleanIdLocal(d?.condominio?.identidad || '');
+    if (idPago && idCondo && idPago === idCondo) return true;
+    if (Array.isArray(d?.condominio?.lineas) && d.condominio.lineas.length > 1) return true;
+    return false;
+  };
+
   const getCodigoPagoCuadre = (p: any, d: any): string => {
-    const cand = [
-      d?.condominio?.lineas?.[0]?.inmueble,
-      d?.codigo_inmueble,
-      d?.cod_inmueble,
-      d?.inmueble,
-      p?.cod_inmueble,
-      p?.inmueble,
-    ];
+    const esCondoNombre = esPagoANombreCondominio(p, d);
+    const cand = esCondoNombre
+      ? [
+          d?.condominio?.codigo,
+          d?.codigo_inmueble,
+          d?.cod_inmueble,
+          d?.inmueble,
+          p?.cod_inmueble,
+          p?.inmueble,
+        ]
+      : [
+          d?.condominio?.lineas?.[0]?.inmueble,
+          d?.codigo_inmueble,
+          d?.cod_inmueble,
+          d?.inmueble,
+          p?.cod_inmueble,
+          p?.inmueble,
+        ];
     for (const raw of cand) {
       const first = String(raw || '').split(',')[0].trim().toUpperCase();
       if (first) return first;
@@ -399,9 +423,15 @@ export const generarCuadreCajaPDF = (
   const getNombreContribuyente = (p: any, c: any) => {
     const d = getDet(p);
     const rc0 = Array.isArray(d?.recibo_caja) ? d.recibo_caja[0] : d?.recibo_caja;
+    const esCondoNombre = esPagoANombreCondominio(p, d);
     const codEsp = getCodigoPagoCuadre(p, d);
-    const cEsp = codEsp ? cByCodeMap.get(codEsp) : null;
+    const cEspRaw = codEsp ? cByCodeMap.get(codEsp) : null;
+    const idPagoClean = cleanIdLocal(p?.identidad || d?.identidad || '');
+    const idEspClean = cleanIdLocal(cEspRaw?.Identidad || cEspRaw?.identidad || '');
+    // Nunca usar el nombre de un local/inquilino si su RIF no coincide con el RIF del pago (ej. pago de condominio)
+    const cEsp = cEspRaw && (!idPagoClean || !idEspClean || idEspClean === idPagoClean) ? cEspRaw : null;
     const nombre = String(
+      (esCondoNombre ? d?.condominio?.nombre : '') ||
       cEsp?.Contribuyente ||
       cEsp?.contribuyente ||
       p?.contribuyente ||
