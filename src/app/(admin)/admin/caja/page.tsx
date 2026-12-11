@@ -1973,7 +1973,7 @@ export default function CajaPage() {
         const mRet = parseFloat(String(detObj.monto_retencion_iva || detObj.retencion_iva || 0)) || 0;
         const mSaldo = parseFloat(String(detObj.saldo_usado || detObj.descuento_saldo_favor || 0)) || 0;
         const mObjetivo = parseFloat(String(detObj.total_seleccionado || detObj.monto_factura || 0)) || 0;
-        if (mObjetivo > 0 && (mPagado + mRet + mSaldo) >= mObjetivo - 0.50) return false;
+        if (mObjetivo > 0 && (mPagado + mRet + mSaldo) >= mObjetivo - 0.009) return false;
 
         // Si existe un pago completo posterior (es_abono !== true) del mismo contribuyente/inmueble, el abono ya fue liquidado
         const pTime = new Date(detObj.fecha_conciliado || detObj.recibo_caja_at || p.created_at || 0).getTime();
@@ -2771,7 +2771,7 @@ export default function CajaPage() {
       if (isNaN(transferido) || transferido <= 0) return alert("Debe ingresar un monto transferido válido.");
       
       const diffTransferido = Math.round((transferido - finalTotal) * 100) / 100;
-      if (diffTransferido < -1.00) {
+      if (diffTransferido < -0.009) {
         esAbono = true;
         montoReal = transferido;
       } else if (diffTransferido > 0.05) {
@@ -2793,7 +2793,7 @@ export default function CajaPage() {
       if (montoDebito && parseLocalFloat(montoDebito) > 0) {
         montoReal = parseLocalFloat(montoDebito);
         const diffDeb = Math.round((montoReal - finalTotal) * 100) / 100;
-        if (diffDeb < -1.00) {
+        if (diffDeb < -0.009) {
           esAbono = true;
         } else if (diffDeb > 0.05) {
           saldoAFavorNuevo = diffDeb;
@@ -3403,7 +3403,7 @@ export default function CajaPage() {
       // Detect abono: montoDebito provided and < finalTotal, o marcado como abono/pago multiple
       const debVal = montoDebito ? parseLocalFloat(montoDebito) : 0;
       const diffDebito = debVal > 0 ? (confirmPayload.finalTotal - debVal) : 0;
-      const esAbonoParcial = (diffDebito > 1.00) || !!confirmPayload.esAbono || (montoReal < confirmPayload.finalTotal - 1.00);
+      const esAbonoParcial = (diffDebito > 0.009) || !!confirmPayload.esAbono || (montoReal < confirmPayload.finalTotal - 0.009);
       const esAbonoDebito = esAbonoParcial;
 
       if (isAutoAprobado) {
