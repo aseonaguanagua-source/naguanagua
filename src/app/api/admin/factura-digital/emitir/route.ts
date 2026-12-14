@@ -246,7 +246,25 @@ export async function POST(request: Request) {
       const totalCubierto = r2(montoBancarioCubierto + (sumaPagosHermanos > 0 || sumPaGuardados > montoPropioPago ? 0 : abonoPrevioDescontado) + sfUsadoEnPago + retEstimada);
       const diferenciaFaltante = r2(objetivoFactura - totalCubierto);
 
-      if (objetivoFactura > 0 && montoPropioPago > 0 && diferenciaFaltante > 1.00) {
+      let tieneCongeladaPendienteEmitir = false;
+      if (objetivoFactura > 0 && montoPropioPago > 0 && diferenciaFaltante > 0.009 && diferenciaFaltante <= 1.00) {
+        const codEmitCheck = String(dm?.codigo_inmueble || dm?.cod_inmueble || '').trim().toUpperCase();
+        const identEmitCheck = String(pm?.identidad || identidad || '').trim();
+        let qCong = supabase
+          .from('inmuebles')
+          .select('id, deuda_congelada_bs')
+          .gt('deuda_congelada_bs', 0.009)
+          .neq('estado', 'Eliminado');
+        if (codEmitCheck) {
+          qCong = qCong.eq('inmueble', codEmitCheck);
+        } else if (identEmitCheck) {
+          qCong = qCong.eq('identidad', identEmitCheck);
+        }
+        const { data: inmsCongEmit } = await qCong.limit(1);
+        tieneCongeladaPendienteEmitir = Boolean(inmsCongEmit && inmsCongEmit.length > 0);
+      }
+
+      if (objetivoFactura > 0 && montoPropioPago > 0 && (diferenciaFaltante > 1.00 || tieneCongeladaPendienteEmitir)) {
         const fmt = (n: number) => n.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const msgFaltante = `No se puede emitir la factura fiscal porque el pago tiene una diferencia faltante por cubrir de Bs. ${fmt(diferenciaFaltante)} (Total factura: Bs. ${fmt(objetivoFactura)} vs. Monto pagado/cubierto: Bs. ${fmt(totalCubierto)}). El contribuyente debe cancelar la diferencia antes de facturar.`;
         if (dryRun) {

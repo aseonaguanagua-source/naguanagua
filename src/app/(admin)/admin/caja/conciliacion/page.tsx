@@ -1849,6 +1849,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           if (mHist && mHist[1]) propertyCodesFromRefs.add(mHist[1].toUpperCase());
           const mMulta = r.match(/MULTA-([A-Z0-9_-]+?)(?:-M?\d+)?$/i);
           if (mMulta && mMulta[1]) propertyCodesFromRefs.add(mMulta[1].toUpperCase());
+          const mDeuda = r.match(/^RECIB-DEUDA-(.+)$/i);
+          if (mDeuda && mDeuda[1]) propertyCodesFromRefs.add(mDeuda[1].trim().toUpperCase());
         });
         addSplitCodesRef(det.cod_inmueble);
         addSplitCodesRef(det.codigo_inmueble);
@@ -1924,7 +1926,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           }
         }
 
-        if (recibos.includes('RECIB-DEUDA') || histRefsConcil.length > 0 || multaRefsConcil.length > 0 || (facs && facs.length > 0)) {
+        const hasAnyRecibDeudaConcil = recibos.some((r: string) => r === 'RECIB-DEUDA' || /^RECIB-DEUDA-/i.test(String(r || '')));
+        if (hasAnyRecibDeudaConcil || histRefsConcil.length > 0 || multaRefsConcil.length > 0 || (facs && facs.length > 0)) {
           const { data: inmList2 } = await supabase
             .from('inmuebles')
             .select('*')
@@ -1938,7 +1941,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               const histRefsThisInm = histRefsConcil.filter((r: string) => r.toUpperCase().includes(`-${inmCod}-`));
               const multaRefsThisInm = multaRefsConcil.filter((r: string) => r.toUpperCase().includes(`MULTA-${inmCod}`));
               const facsThisInm = (facs || []).filter((f: any) => (f.inmueble && String(f.inmueble).toUpperCase() === inmCod));
-              return histRefsThisInm.length > 0 || multaRefsThisInm.length > 0 || facsThisInm.length > 0 || recibos.includes('RECIB-DEUDA') || propertyCodesFromRefs.has(inmCod);
+              return histRefsThisInm.length > 0 || multaRefsThisInm.length > 0 || facsThisInm.length > 0 || recibos.includes('RECIB-DEUDA') || recibos.some((r: string) => String(r || '').toUpperCase() === `RECIB-DEUDA-${inmCod}`) || propertyCodesFromRefs.has(inmCod);
             });
 
             const listFinal = inmsToProcess.length > 0 ? inmsToProcess : inmList2;
@@ -1958,7 +1961,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                 await supabase.from('inmuebles').update({ multa_bs: 0, deuda_congelada_bs: 0 }).eq('id', inm.id);
               }
 
-              if (recibos.includes('RECIB-DEUDA') && !esAbonoParcialConcil) {
+              const hasRecibDeudaThisInmConcil = recibos.includes('RECIB-DEUDA') || Boolean(inmCod && recibos.some((r: string) => String(r || '').toUpperCase() === `RECIB-DEUDA-${inmCod}`));
+              if (hasRecibDeudaThisInmConcil && !esAbonoParcialConcil) {
                 const notasLimpiasConcil = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, 0);
                 await supabase.from('inmuebles').update({
                   deuda_mmv: 0,
@@ -1969,6 +1973,24 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                 }).eq('id', inm.id);
                 if (inmCod) {
                   await supabase.from('condominio_unidades').update({ aseo_pendiente_desde: null, multa_meses: 0 }).ilike('inmueble', inmCod);
+                }
+                if (det?.pago_principal_id) {
+                  try {
+                    const { data: prinRow } = await supabase
+                      .from('pagos_reportados')
+                      .select('id, monto, detalles')
+                      .eq('id', det.pago_principal_id)
+                      .maybeSingle();
+                    if (prinRow) {
+                      const prinDet = parseDetalles(prinRow.detalles);
+                      if (Array.isArray(prinDet.formasPago) && prinDet.formasPago.length === 1 && Number(prinDet.formasPago[0]?.monto || 0) > Number(prinRow.monto || 0) + 0.009) {
+                        prinDet.formasPago = [{ ...prinDet.formasPago[0], monto: Number(prinRow.monto) }];
+                      }
+                      prinDet.abono_completado = true;
+                      prinDet.completado_con_pago_id = pago.id;
+                      await supabase.from('pagos_reportados').update({ detalles: prinDet }).eq('id', prinRow.id);
+                    }
+                  } catch (_) {}
                 }
               } else if (!esAbonoParcialConcil && (histRefsThisInm.length > 0 || facsThisInm.length > 0)) {
                 const mesesPagados = histRefsThisInm.length > 0 ? histRefsThisInm.length : facsThisInm.length;
@@ -2075,7 +2097,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             }
 
             // Si el contribuyente ya no tiene meses pendientes en ningún inmueble, marcar cualquier factura pendiente como Pagado
-            if (recibos.some((r: string) => r.startsWith('RECIB-HIST-') || r.startsWith('dummy-hist-') || r === 'RECIB-DEUDA')) {
+            if (recibos.some((r: string) => r.startsWith('RECIB-HIST-') || r.startsWith('dummy-hist-') || r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-'))) {
               const { data: allUserInms } = await supabase
                 .from('inmuebles')
                 .select('meses_deuda, deuda_mmv')

@@ -57,11 +57,182 @@ const extraerCodigoInmuebleRef = (ref: string): string | null => {
   if (mHist) return mHist[1].trim().toUpperCase();
   const mMulta = ref.match(/^MULTA-(.+?)(?:-M\d+)?$/i);
   if (mMulta) return mMulta[1].trim().toUpperCase();
+  const mDeuda = ref.match(/^RECIB-DEUDA-(.+)$/i);
+  if (mDeuda) return mDeuda[1].trim().toUpperCase();
   const mCm = ref.match(/^CM-([A-Z0-9_-]+)/i);
   if (mCm) return mCm[1].trim().toUpperCase();
   const p = ref.split('-');
   if (p.length >= 3 && p[0] === 'RECIB') return p[2].trim().toUpperCase();
   return null;
+};
+
+const formatPorcentajeFaltante = (faltante: number, totalMes: number): string => {
+  if (!(totalMes > 0) || !(faltante > 0)) return '0,00%';
+  const pct = (faltante / totalMes) * 100;
+  if (pct > 0 && pct < 0.01) {
+    return `${pct.toLocaleString('es-VE', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}%`;
+  }
+  return `${pct.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+};
+
+const resolverPeriodoReciboDeuda = (
+  inm: any,
+  congeladaBs: number,
+  pagosHist: any[],
+  tasaActual: number,
+  now: Date
+): {
+  emisionIso: string;
+  periodoLabel: string;
+  montoTotalMes: number;
+  montoAbonadoMes: number;
+  porcentajeFaltante: string;
+} => {
+  const MESES_CAP = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const MESES_MAP: Record<string, number> = {
+    enero: 0, febrero: 1, marzo: 2, abril: 3, mayo: 4, junio: 5,
+    julio: 6, agosto: 7, septiembre: 8, setiembre: 8, octubre: 9, noviembre: 10, diciembre: 11,
+  };
+  const inmCod = String(inm?.inmueble || '').trim().toUpperCase();
+
+  const parsePeriodoTexto = (raw: any, preserveClean = false): { emisionIso: string; periodoLabel: string } | null => {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    const norm = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const re = /\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\s+(?:de\s+)?(20\d{2})\b/gi;
+    let m: RegExpExecArray | null;
+    let lastMatch: { mIdx: number; year: number } | null = null;
+    while ((m = re.exec(norm)) !== null) {
+      const mIdx = MESES_MAP[m[1].toLowerCase()];
+      const year = parseInt(m[2], 10);
+      if (mIdx !== undefined && !isNaN(year)) {
+        lastMatch = { mIdx, year };
+      }
+    }
+    if (!lastMatch) return null;
+    const emisionIso = new Date(lastMatch.year, lastMatch.mIdx, 1, 12, 0, 0).toISOString();
+    let periodoLabel = `${MESES_CAP[lastMatch.mIdx]} ${lastMatch.year}`;
+    if (preserveClean && s.length <= 60) {
+      periodoLabel = s === s.toUpperCase() ? `${MESES_CAP[lastMatch.mIdx]} ${lastMatch.year}` : s;
+    }
+    return { emisionIso, periodoLabel };
+  };
+
+  const extraerInfoDePago = (p: any) => {
+    let det: any = p?.detalles || {};
+    if (typeof det === 'string') {
+      try { det = JSON.parse(det); } catch { det = {}; }
+    }
+    const obj = Number(det?.total_seleccionado || det?.monto_factura || det?.montoTotal || 0) || 0;
+    const pag = Number(p?.monto || 0) || 0;
+
+    let per =
+      parsePeriodoTexto(det?.periodos_pagados, true) ||
+      parsePeriodoTexto(det?.periodos, true) ||
+      parsePeriodoTexto(Array.isArray(det?.recibo_caja) ? det.recibo_caja[0]?.periodo : '', true) ||
+      parsePeriodoTexto(Array.isArray(det?.recibo_caja) ? det.recibo_caja[0]?.conceptos?.[0]?.descripcion : '', false) ||
+      parsePeriodoTexto(Array.isArray(det?.conceptos) ? det.conceptos[0]?.descripcion : '', false) ||
+      parsePeriodoTexto(det?.concepto, false);
+
+    if (!per && Array.isArray(det?.recibos)) {
+      for (const r of det.recibos) {
+        const cm = String(r || '').match(/-(\d{2})-(20\d{2})$/);
+        if (cm) {
+          const mNum = parseInt(cm[1], 10);
+          const yr = parseInt(cm[2], 10);
+          if (mNum >= 1 && mNum <= 12) {
+            per = {
+              emisionIso: new Date(yr, mNum - 1, 1, 12, 0, 0).toISOString(),
+              periodoLabel: `${MESES_CAP[mNum - 1]} ${yr}`,
+            };
+          }
+        }
+      }
+    }
+    return { det, obj, pag, per };
+  };
+
+  const candidatos = (pagosHist || []).map(p => ({ p, ...extraerInfoDePago(p) })).filter(({ det }) => {
+    if (det?.anulado || det?.factura_digital?.anulada || det?.tipo_registro_multi === 'DIFERENCIA') return false;
+    if (!inmCod) return true;
+    const codsPago = new Set<string>();
+    const addCod = (v: any) => {
+      const c = String(v || '').trim().toUpperCase();
+      if (c) codsPago.add(c);
+    };
+    addCod(det?.codigo_inmueble);
+    addCod(det?.cod_inmueble);
+    addCod(det?.inmueble);
+    if (Array.isArray(det?.recibo_caja) && det.recibo_caja[0]?.codContribuyente) {
+      addCod(det.recibo_caja[0].codContribuyente);
+    }
+    if (Array.isArray(det?.recibos)) {
+      det.recibos.forEach((r: any) => {
+        const c = extraerCodigoInmuebleRef(String(r || ''));
+        if (c) codsPago.add(c);
+      });
+    }
+    if (codsPago.size === 0) return true;
+    return codsPago.has(inmCod);
+  });
+
+  const matchExacto = candidatos.find(c => {
+    const sf = c.obj - c.pag;
+    return c.per && c.obj > 0 && c.pag > 0 && sf > 0.009 && Math.abs(sf - congeladaBs) <= 0.10;
+  });
+  const matchCorto = matchExacto || candidatos.find(c => {
+    const sf = c.obj - c.pag;
+    return c.per && c.obj > 0 && c.pag > 0 && sf > 0.009;
+  });
+
+  let resolvedPer = matchCorto?.per || null;
+  if (!resolvedPer) {
+    const notasPers = extraerPeriodosPendientesDeNotas(inm?.notas);
+    if (notasPers && notasPers.length > 0) {
+      const lastYm = notasPers[notasPers.length - 1];
+      const [yStr, mStr] = lastYm.split('-');
+      const y = parseInt(yStr, 10);
+      const m = parseInt(mStr, 10);
+      if (!isNaN(y) && !isNaN(m) && m >= 1 && m <= 12) {
+        resolvedPer = {
+          emisionIso: new Date(y, m - 1, 1, 12, 0, 0).toISOString(),
+          periodoLabel: `${MESES_CAP[m - 1]} ${y}`,
+        };
+      }
+    }
+  }
+  if (!resolvedPer) {
+    const anyWithPer = candidatos.find(c => Boolean(c.per));
+    if (anyWithPer?.per) resolvedPer = anyWithPer.per;
+  }
+  if (!resolvedPer) {
+    const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1, 12, 0, 0);
+    resolvedPer = {
+      emisionIso: prevMonth.toISOString(),
+      periodoLabel: `${MESES_CAP[prevMonth.getMonth()]} ${prevMonth.getFullYear()}`,
+    };
+  }
+
+  let montoTotalMes = 0;
+  if (matchCorto && matchCorto.obj >= congeladaBs) {
+    montoTotalMes = Math.round(matchCorto.obj * 100) / 100;
+  } else {
+    const baseEst = calcularMensualidad(inm, tasaActual || 1);
+    const totEst = Math.round((isResidencialInm(inm) ? baseEst : baseEst * 1.16) * 100) / 100;
+    montoTotalMes = totEst > congeladaBs ? totEst : Math.round(congeladaBs * 100) / 100;
+  }
+  const montoAbonadoMes = (matchCorto && matchCorto.pag > 0)
+    ? Math.round(matchCorto.pag * 100) / 100
+    : Math.max(0, Math.round((montoTotalMes - congeladaBs) * 100) / 100);
+  const porcentajeFaltante = formatPorcentajeFaltante(congeladaBs, montoTotalMes);
+
+  return {
+    emisionIso: resolvedPer.emisionIso,
+    periodoLabel: resolvedPer.periodoLabel,
+    montoTotalMes,
+    montoAbonadoMes,
+    porcentajeFaltante,
+  };
 };
 
 /**
@@ -1603,7 +1774,7 @@ export default function CajaPage() {
             if (identOrsHist.length > 0) {
               const { data: pAprob } = await supabase
                 .from('pagos_reportados')
-                .select('id, identidad, estado, detalles')
+                .select('id, identidad, monto, referencia, grupo_pago, estado, detalles, created_at')
                 .eq('estado', 'Aprobado')
                 .or(identOrsHist.join(','))
                 .order('created_at', { ascending: false })
@@ -1699,18 +1870,24 @@ export default function CajaPage() {
             }
 
             if (numMeses === 0 && congelada > 0.009 && !tieneConvenioNotas) {
+              const tasaRefDeuda = (customBcvRate && !isNaN(parseFloat(customBcvRate))) ? parseFloat(customBcvRate) : (tcmmv || 1);
+              const infoDeuda = resolverPeriodoReciboDeuda(inm, congelada, pagosAprobadosHist, tasaRefDeuda, now);
               combined.push({
                 id: `recib-deuda-${inm.inmueble}`,
                 referencia: `RECIB-DEUDA-${inm.inmueble}`,
                 inmueble: inm.inmueble,
                 identidad: user.Identidad,
                 contribuyente: user.Contribuyente,
-                emision: now.toISOString(),
-                vencimiento: now.toISOString(),
+                emision: infoDeuda.emisionIso,
+                vencimiento: infoDeuda.emisionIso,
+                periodo_origen: infoDeuda.periodoLabel,
+                monto_total_mes: infoDeuda.montoTotalMes,
+                monto_abonado_mes: infoDeuda.montoAbonadoMes,
+                porcentaje_faltante: infoDeuda.porcentajeFaltante,
                 estado: 'Pendiente',
                 monto: congelada.toFixed(2),
-                descripcion: `Diferencia / Saldo Pendiente (${inm.inmueble})`,
-                descripcion_periodo: 'DIFERENCIA PENDIENTE DE PAGO'
+                descripcion: `Servicio de Aseo Urbano (${infoDeuda.periodoLabel}) - Diferencia Restante (${infoDeuda.porcentajeFaltante}) (${inm.inmueble})`,
+                descripcion_periodo: `${infoDeuda.periodoLabel.toUpperCase()} · ABONADO Bs. ${formatBs(infoDeuda.montoAbonadoMes)} DE Bs. ${formatBs(infoDeuda.montoTotalMes)} · FALTA Bs. ${formatBs(congelada)} (${infoDeuda.porcentajeFaltante})`
               });
             }
 
@@ -2943,7 +3120,14 @@ export default function CajaPage() {
         if (ks.length === 1) return getMesRec(ks[0]);
         return `DESDE ${getMesRec(ks[0])} HASTA ${getMesRec(ks[ks.length - 1])} (${ks.length} MESES)`;
       };
-      const periodoDeRefs = (refs: string[]) => periodoDeKeys(refs.filter(r => !/^MULTA-/i.test(r)).map(mesKeyDeRef));
+      const periodoDeRefs = (refs: string[]) => {
+        const nonMulta = refs.filter(r => !/^MULTA-/i.test(r));
+        if (nonMulta.length === 1 && /^RECIB-DEUDA/i.test(nonMulta[0])) {
+          const fDeuda = recibos.find((r: any) => r.referencia === nonMulta[0]);
+          if (fDeuda?.periodo_origen) return String(fDeuda.periodo_origen).toUpperCase();
+        }
+        return periodoDeKeys(nonMulta.map(mesKeyDeRef));
+      };
 
       const formaPagoLabel = paymentMethod === 'TMD' ? 'TMD (TARJETA CRÉDITO MASTER)'
         : paymentMethod === 'TVD' ? 'TVD (TARJETA CRÉDITO VISA)'
@@ -3708,6 +3892,11 @@ export default function CajaPage() {
           : undefined;
 
         const calcularPeriodosPagadosDeRecibos = (refsList: string[]): string | undefined => {
+          const nonMulta = refsList.filter(r => !/^MULTA-/i.test(r));
+          if (nonMulta.length === 1 && /^RECIB-DEUDA/i.test(nonMulta[0])) {
+            const fDeuda = recibos.find((r: any) => r.referencia === nonMulta[0]);
+            if (fDeuda?.periodo_origen) return String(fDeuda.periodo_origen);
+          }
           const MESES_CAP = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
           const yms = new Set<string>();
           for (const ref of refsList) {
@@ -3943,27 +4132,53 @@ export default function CajaPage() {
 
         // Si se cobra una diferencia congelada (RECIB-DEUDA-*), vincularla automáticamente con el pago corto previo
         let grupoDiferenciaLink: string | null = null;
+        let matchCortoDirectoToSync: { id: string; grupo: string; detalles: any } | null = null;
         if (!esAbonoDebito && selectedRecibos.some(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-'))) {
           try {
             const idVarsLink = getIdentidadVariantsExact(foundUser.Identidad);
             const { data: prevPagosLink } = await supabase
               .from('pagos_reportados')
-              .select('id, monto, grupo_pago, detalles, estado')
+              .select('id, monto, referencia, grupo_pago, detalles, estado, created_at')
               .in('identidad', idVarsLink)
               .eq('estado', 'Aprobado')
               .order('created_at', { ascending: false })
-              .limit(15);
+              .limit(25);
+            const codDeudaUpper = String(codInmuebleFinal || '').trim().toUpperCase();
             const matchCorto = (prevPagosLink || []).find((pPrev: any) => {
               const pDet = typeof pPrev.detalles === 'string' ? (() => { try { return JSON.parse(pPrev.detalles); } catch { return {}; } })() : (pPrev.detalles || {});
-              if (pDet?.anulado || pDet?.factura_digital?.anulada) return false;
-              const obj = Number(pDet?.total_seleccionado || pDet?.monto_factura || 0) || 0;
+              if (pDet?.anulado || pDet?.factura_digital?.anulada || pDet?.tipo_registro_multi === 'DIFERENCIA') return false;
+              const pCod = String(pDet?.codigo_inmueble || pDet?.cod_inmueble || '').trim().toUpperCase();
+              if (codDeudaUpper && pCod && pCod !== codDeudaUpper) return false;
+              const obj = Number(pDet?.total_seleccionado || pDet?.monto_factura || pDet?.montoTotal || 0) || 0;
               const pag = Number(pPrev.monto || 0) || 0;
-              return obj > 0 && pag > 0 && Math.abs((obj - pag) - montoReal) <= 0.05;
+              return obj > 0 && pag > 0 && Math.abs((obj - pag) - montoReal) <= 0.10;
             });
             if (matchCorto) {
-              (fullDetalles as any).pago_principal_id = matchCorto.id;
-              (fullDetalles as any).tipo_registro_multi = 'DIFERENCIA';
-              grupoDiferenciaLink = matchCorto.grupo_pago || matchCorto.id;
+              const matchCortoDet = typeof matchCorto.detalles === 'string'
+                ? (() => { try { return JSON.parse(matchCorto.detalles); } catch { return {}; } })()
+                : { ...(matchCorto.detalles || {}) };
+              if (matchCortoDet?.periodos_pagados && selectedRecibos.every(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-'))) {
+                (fullDetalles as any).periodos_pagados = String(matchCortoDet.periodos_pagados).trim();
+              }
+              if (matchCorto.referencia) {
+                (fullDetalles as any).referencia_pago_origen = matchCorto.referencia;
+              }
+              const matchYaEmitioFactura = Boolean(
+                matchCortoDet?.factura_digital?.emitida ||
+                matchCortoDet?.factura_digital?.numero_documento ||
+                matchCortoDet?.factura_digital?.numero_control
+              );
+              if (!matchYaEmitioFactura) {
+                (fullDetalles as any).pago_principal_id = matchCorto.id;
+                (fullDetalles as any).tipo_registro_multi = 'DIFERENCIA';
+                grupoDiferenciaLink = String(matchCorto.grupo_pago || matchCorto.id);
+                if (Array.isArray(matchCortoDet.formasPago) && matchCortoDet.formasPago.length === 1 && Number(matchCortoDet.formasPago[0]?.monto || 0) > Number(matchCorto.monto || 0) + 0.009) {
+                  matchCortoDet.formasPago = [{ ...matchCortoDet.formasPago[0], monto: Number(matchCorto.monto) }];
+                }
+                matchCortoDet.abono_completado = true;
+                matchCortoDet.completado_con_pago_id = pagoId;
+                matchCortoDirectoToSync = { id: matchCorto.id, grupo: grupoDiferenciaLink, detalles: matchCortoDet };
+              }
             }
           } catch (_) {}
         }
@@ -3994,6 +4209,17 @@ export default function CajaPage() {
           throw new Error('No se pudo registrar el pago: ' + insertErr.message);
         }
         ultimoPagoIdRef.current = pagoId;
+        if (matchCortoDirectoToSync) {
+          try {
+            await supabase
+              .from('pagos_reportados')
+              .update({
+                grupo_pago: matchCortoDirectoToSync.grupo,
+                detalles: matchCortoDirectoToSync.detalles,
+              })
+              .eq('id', matchCortoDirectoToSync.id);
+          } catch (_) {}
+        }
         // ── GENERAR COMPROBANTE DE RETENCIÓN DE IVA COMO NOTA DE CRÉDITO ──
         // REGLA: La retención solo se genera/aplica cuando se cubra el pago total del mes (no para abonos parciales)
         if (realMontoRetencionIVA > 0 && !esAbonoDebito) {
@@ -4140,7 +4366,7 @@ export default function CajaPage() {
                 }
               }
               const montoObjTotal = totalConImpuestos > 0 ? totalConImpuestos : totalFacturaBruto;
-              if (montoObjTotal > 0 && hermanosQueComparten.length > 0 && (montoReal + sumaHermanosCaja + (descuentoSaldoFavor || 0)) >= montoObjTotal - 1.00) {
+              if (montoObjTotal > 0 && hermanosQueComparten.length > 0 && (montoReal + sumaHermanosCaja + (descuentoSaldoFavor || 0)) >= montoObjTotal - 0.009) {
                 abonoCompletadoEnCaja = true;
                 for (const hq of hermanosQueComparten) {
                   await supabase.from('pagos_reportados').update({
@@ -4702,6 +4928,11 @@ export default function CajaPage() {
           : undefined;
 
         const periodosRecibosStrT = (() => {
+          const nonMultaT = selectedRecibos.filter(r => !/^MULTA-/i.test(r));
+          if (nonMultaT.length === 1 && /^RECIB-DEUDA/i.test(nonMultaT[0])) {
+            const fDeudaT = recibos.find((r: any) => r.referencia === nonMultaT[0]);
+            if (fDeudaT?.periodo_origen) return String(fDeudaT.periodo_origen);
+          }
           const MESES_CAP = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
           const yms = new Set<string>();
           for (const ref of selectedRecibos) {
@@ -4787,6 +5018,54 @@ export default function CajaPage() {
           omitir_multa_septiembre: omitirMultaSeptiembre || undefined
         };
 
+        // Si se cobra una diferencia congelada (RECIB-DEUDA-*) por transferencia, vincularla con el pago corto previo
+        let grupoDiferenciaLinkT: string | null = null;
+        let matchCortoTransfToSync: { id: string; grupo: string } | null = null;
+        if (!esAbono && selectedRecibos.some(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-'))) {
+          try {
+            const idVarsLinkT = getIdentidadVariantsExact(foundUser.Identidad);
+            const { data: prevPagosLinkT } = await supabase
+              .from('pagos_reportados')
+              .select('id, monto, referencia, grupo_pago, detalles, estado, created_at')
+              .in('identidad', idVarsLinkT)
+              .eq('estado', 'Aprobado')
+              .order('created_at', { ascending: false })
+              .limit(25);
+            const codDeudaUpperT = String(codInmuebleT || '').trim().toUpperCase();
+            const matchCortoT = (prevPagosLinkT || []).find((pPrev: any) => {
+              const pDet = typeof pPrev.detalles === 'string' ? (() => { try { return JSON.parse(pPrev.detalles); } catch { return {}; } })() : (pPrev.detalles || {});
+              if (pDet?.anulado || pDet?.factura_digital?.anulada || pDet?.tipo_registro_multi === 'DIFERENCIA') return false;
+              const pCod = String(pDet?.codigo_inmueble || pDet?.cod_inmueble || '').trim().toUpperCase();
+              if (codDeudaUpperT && pCod && pCod !== codDeudaUpperT) return false;
+              const obj = Number(pDet?.total_seleccionado || pDet?.monto_factura || pDet?.montoTotal || 0) || 0;
+              const pag = Number(pPrev.monto || 0) || 0;
+              return obj > 0 && pag > 0 && Math.abs((obj - pag) - montoReal) <= 0.10;
+            });
+            if (matchCortoT) {
+              const matchCortoDetT = typeof matchCortoT.detalles === 'string'
+                ? (() => { try { return JSON.parse(matchCortoT.detalles); } catch { return {}; } })()
+                : (matchCortoT.detalles || {});
+              if (matchCortoDetT?.periodos_pagados && selectedRecibos.every(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-'))) {
+                detallesTransferenciaObj.periodos_pagados = String(matchCortoDetT.periodos_pagados).trim();
+              }
+              if (matchCortoT.referencia) {
+                detallesTransferenciaObj.referencia_pago_origen = matchCortoT.referencia;
+              }
+              const matchYaEmitioFacturaT = Boolean(
+                matchCortoDetT?.factura_digital?.emitida ||
+                matchCortoDetT?.factura_digital?.numero_documento ||
+                matchCortoDetT?.factura_digital?.numero_control
+              );
+              if (!matchYaEmitioFacturaT) {
+                detallesTransferenciaObj.pago_principal_id = matchCortoT.id;
+                detallesTransferenciaObj.tipo_registro_multi = 'DIFERENCIA';
+                grupoDiferenciaLinkT = String(matchCortoT.grupo_pago || matchCortoT.id);
+                matchCortoTransfToSync = { id: matchCortoT.id, grupo: grupoDiferenciaLinkT };
+              }
+            }
+          } catch (_) {}
+        }
+
         // Si el contribuyente paga múltiples códigos INDEPENDIENTES (sin padre_id compartido) con un solo comprobante,
         // dividir automáticamente en 1 fila por código independiente (ref, ref-2, ref-3) para generar 1 factura por código.
         let rowsToInsertTransf: any[] = [{
@@ -4798,6 +5077,7 @@ export default function CajaPage() {
           tipo: paymentMethod,
           estado: 'Por Verificar',
           created_at: fechaUTC,
+          ...(grupoDiferenciaLinkT ? { grupo_pago: grupoDiferenciaLinkT } : {}),
           detalles: detallesTransferenciaObj
         }];
         if (
@@ -4890,6 +5170,14 @@ export default function CajaPage() {
         
         if (pErr) throw pErr;
         ultimoPagoIdRef.current = pagoIdT;
+        if (matchCortoTransfToSync && rowsToInsertTransf.length === 1) {
+          try {
+            await supabase
+              .from('pagos_reportados')
+              .update({ grupo_pago: matchCortoTransfToSync.grupo })
+              .eq('id', matchCortoTransfToSync.id);
+          } catch (_) {}
+        }
 
         if (!esAbono && abonoPrevioAprobado > 0 && abonosAprobados.length > 0) {
           try {
@@ -7299,62 +7587,143 @@ export default function CajaPage() {
                                 </div>
                               </div>
                             ) : (
-                              group.items.map((r: any) => (
-                                <label key={r.referencia} className={`flex items-center justify-between py-1.5 px-2 border rounded transition-colors ${selectedRecibos.includes(r.referencia) ? 'bg-emerald-50 border-emerald-200 ring-1 ring-emerald-400' : isItemPending(r.referencia) ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-50 border-slate-200 hover:border-slate-300'}`}>
-                                  <div className="flex items-center gap-3">
-                                    <input type="checkbox" checked={selectedRecibos.includes(r.referencia)} disabled={isItemPending(r.referencia)} onChange={() => toggleRecibo(r.referencia)}
-                                      className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
-                                    />
-                                    <div>
-                                      <p className="font-bold text-xs text-slate-700 flex items-center gap-1.5 flex-wrap">
-                                        {r.referencia?.startsWith('RECIB-HIST-') || r.referencia?.startsWith('CM-') ? (
-                                          <>
-                                            <span className="text-emerald-800">Recibo de Aseo</span>
-                                            <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
-                                          </>
+                              (() => {
+                                // Calcular abono parcial acumulado por recibo/mes dentro del grupo cuando existan abonos aprobados
+                                const abonoPorRef = new Map<string, number>();
+                                if (abonosAprobados.length > 0) {
+                                  const poolRefsUpper = new Set(group.items.map((it: any) => String(it.referencia || '').toUpperCase()));
+                                  const groupInmUpper = String(group.items[0]?.inmueble || group.id || '').trim().toUpperCase();
+                                  let saldoAbonoGrupo = 0;
+                                  abonosAprobados.forEach((ap: any) => {
+                                    const detAp = typeof ap.detalles === 'string' ? (() => { try { return JSON.parse(ap.detalles); } catch { return {}; } })() : (ap.detalles || {});
+                                    const recsAp: string[] = Array.isArray(detAp.recibos) ? detAp.recibos.map((x: any) => String(x || '').toUpperCase()) : [];
+                                    const apCod = String(detAp?.codigo_inmueble || detAp?.cod_inmueble || '').trim().toUpperCase();
+                                    const mAp = parseFloat(String(ap.monto || detAp.monto_abonado || 0)) || 0;
+                                    if (!(mAp > 0)) return;
+                                    const matchByRef = recsAp.some(rr => poolRefsUpper.has(rr));
+                                    const matchByCod = Boolean(groupInmUpper && apCod && apCod === groupInmUpper);
+                                    if (!matchByRef && !matchByCod) return;
+                                    if (recsAp.length === 1 && poolRefsUpper.has(recsAp[0])) {
+                                      abonoPorRef.set(recsAp[0], (abonoPorRef.get(recsAp[0]) || 0) + mAp);
+                                    } else {
+                                      saldoAbonoGrupo += mAp;
+                                    }
+                                  });
+                                  if (saldoAbonoGrupo > 0.009) {
+                                    for (const it of group.items) {
+                                      if (saldoAbonoGrupo <= 0.009) break;
+                                      const refUp = String(it.referencia || '').toUpperCase();
+                                      if (/^(?:MULTA|RECIB-DEUDA)/i.test(refUp)) continue;
+                                      const mIt = parseFloat(getReciboMonto(it) || '0') || 0;
+                                      const ya = abonoPorRef.get(refUp) || 0;
+                                      const cap = Math.max(0, mIt - ya);
+                                      if (cap > 0.009) {
+                                        const apl = Math.min(cap, saldoAbonoGrupo);
+                                        abonoPorRef.set(refUp, Math.round((ya + apl) * 100) / 100);
+                                        saldoAbonoGrupo = Math.round((saldoAbonoGrupo - apl) * 100) / 100;
+                                      }
+                                    }
+                                  }
+                                }
+
+                                return group.items.map((r: any) => {
+                                  const refUpper = String(r.referencia || '').toUpperCase();
+                                  const montoMesActual = parseFloat(getReciboMonto(r) || '0') || 0;
+                                  const abonoEnEsteMes = abonoPorRef.get(refUpper) || 0;
+                                  const faltanteEnEsteMes = abonoEnEsteMes > 0.009 ? Math.round((montoMesActual - abonoEnEsteMes) * 100) / 100 : 0;
+                                  const tieneFaltanteParcial = !r.referencia?.startsWith('RECIB-DEUDA') && abonoEnEsteMes > 0.009 && faltanteEnEsteMes > 0.009;
+                                  const pctFaltanteParcial = tieneFaltanteParcial ? formatPorcentajeFaltante(faltanteEnEsteMes, montoMesActual) : '';
+
+                                  return (
+                                    <label key={r.referencia} className={`flex items-center justify-between py-1.5 px-2 border rounded transition-colors ${selectedRecibos.includes(r.referencia) ? 'bg-emerald-50 border-emerald-200 ring-1 ring-emerald-400' : isItemPending(r.referencia) ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-50 border-slate-200 hover:border-slate-300'}`}>
+                                      <div className="flex items-center gap-3">
+                                        <input type="checkbox" checked={selectedRecibos.includes(r.referencia)} disabled={isItemPending(r.referencia)} onChange={() => toggleRecibo(r.referencia)}
+                                          className="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
+                                        />
+                                        <div>
+                                          <p className="font-bold text-xs text-slate-700 flex items-center gap-1.5 flex-wrap">
+                                            {r.referencia?.startsWith('RECIB-HIST-') || r.referencia?.startsWith('CM-') ? (
+                                              <>
+                                                <span className="text-emerald-800">Recibo de Aseo</span>
+                                                <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
+                                                {tieneFaltanteParcial && (
+                                                  <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
+                                                    Falta {pctFaltanteParcial}
+                                                  </span>
+                                                )}
+                                              </>
+                                            ) : r.referencia?.startsWith('RECIB-DEUDA') ? (
+                                              <>
+                                                <span className="text-amber-800">Recibo de Aseo — {r.periodo_origen || formatMonthYear(r.emision)}</span>
+                                                <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
+                                                {r.porcentaje_faltante && (
+                                                  <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
+                                                    Falta {r.porcentaje_faltante}
+                                                  </span>
+                                                )}
+                                              </>
+                                            ) : r.referencia}
+                                          </p>
+                                          <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide flex items-center gap-1 mt-0.5">
+                                            {r.referencia?.startsWith('MULTA-')
+                                              ? (r.descripcion_periodo || `MULTA POR MORA (HASTA ${formatMonthYear(r.emision)})`)
+                                              : r.referencia?.startsWith('RECIB-DEUDA')
+                                              ? (r.descripcion_periodo || `${formatMonthYear(r.emision)} · DIFERENCIA PENDIENTE DE PAGO`)
+                                              : tieneFaltanteParcial
+                                              ? `${formatMonthYear(r.emision)} · ABONADO Bs. ${formatBs(abonoEnEsteMes)} DE Bs. ${formatBs(montoMesActual)} · FALTA Bs. ${formatBs(faltanteEnEsteMes)} (${pctFaltanteParcial})`
+                                              : formatMonthYear(r.emision)}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <div className="text-right flex items-center gap-2">
+                                        {isItemPending(r.referencia) ? (
+                                          <div className="flex items-center gap-1.5">
+                                            <span className="font-bold text-amber-600 text-xs">En Verificación</span>
+                                            {pendingPagoMap.get(r.referencia) && (
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.preventDefault();
+                                                  e.stopPropagation();
+                                                  setModalPagoComp(pendingPagoMap.get(r.referencia));
+                                                }}
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded text-[10px] font-bold cursor-pointer transition-colors shadow-2xs"
+                                                title="Ver comprobante del pago en verificación"
+                                              >
+                                                <Eye className="w-3 h-3" /> Ver Comprobante
+                                              </button>
+                                            )}
+                                          </div>
                                         ) : r.referencia?.startsWith('RECIB-DEUDA') ? (
-                                          <>
-                                            <span className="text-amber-800">Diferencia / Saldo Pendiente</span>
-                                            <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
-                                          </>
-                                        ) : r.referencia}
-                                      </p>
-                                      <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide flex items-center gap-1 mt-0.5">
-                                        {r.referencia?.startsWith('MULTA-')
-                                          ? (r.descripcion_periodo || `MULTA POR MORA (HASTA ${formatMonthYear(r.emision)})`)
-                                          : r.referencia?.startsWith('RECIB-DEUDA')
-                                          ? (r.descripcion_periodo || 'DIFERENCIA PENDIENTE DE PAGO')
-                                          : formatMonthYear(r.emision)}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="text-right flex items-center gap-2">
-                                    {isItemPending(r.referencia) ? (
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="font-bold text-amber-600 text-xs">En Verificación</span>
-                                        {pendingPagoMap.get(r.referencia) && (
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.preventDefault();
-                                              e.stopPropagation();
-                                              setModalPagoComp(pendingPagoMap.get(r.referencia));
-                                            }}
-                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded text-[10px] font-bold cursor-pointer transition-colors shadow-2xs"
-                                            title="Ver comprobante del pago en verificación"
-                                          >
-                                            <Eye className="w-3 h-3" /> Ver Comprobante
-                                          </button>
+                                          <div className="text-right">
+                                            <span className="font-bold text-amber-700 text-xs block">
+                                              Bs. {formatBs(montoMesActual)}
+                                            </span>
+                                            {r.porcentaje_faltante && (
+                                              <span className="text-[10px] font-semibold text-amber-600 block">
+                                                Falta {r.porcentaje_faltante}
+                                              </span>
+                                            )}
+                                          </div>
+                                        ) : tieneFaltanteParcial ? (
+                                          <div className="text-right">
+                                            <span className="font-bold text-amber-700 text-xs block">
+                                              Bs. {formatBs(faltanteEnEsteMes)}
+                                            </span>
+                                            <span className="text-[10px] font-semibold text-slate-500 block">
+                                              Restante ({pctFaltanteParcial}) · Total Bs. {formatBs(montoMesActual)}
+                                            </span>
+                                          </div>
+                                        ) : (
+                                          <span className="font-bold text-emerald-700 text-xs">
+                                            Bs. {formatBs(montoMesActual)}
+                                          </span>
                                         )}
                                       </div>
-                                    ) : (
-                                      <span className="font-bold text-emerald-700 text-xs">
-                                        Bs. {formatBs(parseFloat(getReciboMonto(r) || '0'))}
-                                      </span>
-                                    )}
-                                  </div>
-                                </label>
-                              ))
+                                    </label>
+                                  );
+                                });
+                              })()
                             )}
                           </div>
                         </div>

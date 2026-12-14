@@ -631,6 +631,18 @@ export async function GET(request: Request) {
       }
     });
 
+    const { data: inmsConDeudaCongelada } = await supabase
+      .from('inmuebles')
+      .select('inmueble, identidad, deuda_congelada_bs')
+      .gt('deuda_congelada_bs', 0.009)
+      .neq('estado', 'Eliminado');
+    const codsConCongeladaActiva = new Set<string>();
+    const identsConCongeladaActiva = new Set<string>();
+    (inmsConDeudaCongelada || []).forEach((ic: any) => {
+      if (ic?.inmueble) codsConCongeladaActiva.add(String(ic.inmueble).trim().toUpperCase());
+      if (ic?.identidad) identsConCongeladaActiva.add(normId(ic.identidad));
+    });
+
     const pagos = (rawPagos || []).filter(p => {
       if (p.tipo === 'Retencion de IVA') return false;
       const d = parseDetalles(p.detalles);
@@ -770,13 +782,18 @@ export async function GET(request: Request) {
         p.tipo === 'Abono' ||
         d?.pago_parcial === true ||
         (d?.monto_pendiente !== undefined && parseFloat(String(d.monto_pendiente)) > 0.05) ||
-        (Boolean(d?.recibo_caja?.[0]?.esAbono) && parseFloat(String(d?.recibo_caja?.[0]?.montoPendiente || 0)) > 1.00)
+        (Boolean(d?.recibo_caja?.[0]?.esAbono) && parseFloat(String(d?.recibo_caja?.[0]?.montoPendiente || 0)) > 0.009)
       );
+      const codPagoCheck = String(d?.codigo_inmueble || d?.cod_inmueble || '').trim().toUpperCase();
+      const tieneCongeladaPendienteCaja =
+        (codPagoCheck && codsConCongeladaActiva.has(codPagoCheck)) ||
+        (!codPagoCheck && identsConCongeladaActiva.has(normId(p.identidad)));
+      const tolDiferenciaFac = tieneCongeladaPendienteCaja ? 0.009 : 1.00;
       const faltaDiferenciaReal =
         !yaEmitidaOAnulada &&
         !(tieneReciboDigitalEnviado && !esAbonoExplicito) &&
         montoFacObjetivoP > 0 &&
-        (totalCubiertoPreCheck + retEstimadaCheckP) < (montoFacObjetivoP - 1.00);
+        (totalCubiertoPreCheck + retEstimadaCheckP) < (montoFacObjetivoP - tolDiferenciaFac);
 
       const yaEmitidaOCompletada = (Boolean(d?.factura_digital?.emitida) || d?.abono_completado === true) && !faltaDiferenciaReal;
       if (
@@ -788,7 +805,7 @@ export async function GET(request: Request) {
           p.tipo === 'Abono' ||
           d?.pago_parcial === true ||
           (d?.monto_pendiente !== undefined && parseFloat(String(d.monto_pendiente)) > 0.05) ||
-          (Boolean(d?.recibo_caja?.[0]?.esAbono) && parseFloat(String(d?.recibo_caja?.[0]?.montoPendiente || 0)) > 1.00)
+          (Boolean(d?.recibo_caja?.[0]?.esAbono) && parseFloat(String(d?.recibo_caja?.[0]?.montoPendiente || 0)) > 0.009)
         )
       ) {
         return false;
