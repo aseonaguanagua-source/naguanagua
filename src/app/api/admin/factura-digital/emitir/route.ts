@@ -1169,7 +1169,12 @@ export async function POST(request: Request) {
       rcDiffMultaEmit > 0.05 ||
       (!tieneBanderaSinMultaEmit && multaHistItemsEmit > 0.05);
 
-    const inmActiveExonerado = !esPagoExclusivoMulta && !tieneMultaCobradaReal && activeProps.length > 0 && activeProps.every((p: any) =>
+    const codsInRecibosEmit = new Set((recibos || []).map(extraerCodigoInmueble).filter(Boolean).map((c: any) => String(c).toUpperCase()));
+    const propsFacturadosEmit = codsInRecibosEmit.size > 0
+      ? activeProps.filter((p: any) => codsInRecibosEmit.has(String(p?.inmueble || '').toUpperCase()))
+      : activeProps;
+    const propsExonCheck = propsFacturadosEmit.length > 0 ? propsFacturadosEmit : activeProps;
+    const inmActiveExonerado = !esPagoExclusivoMulta && !tieneMultaCobradaReal && propsExonCheck.length > 0 && propsExonCheck.every((p: any) =>
       isExoneradoTotalMultas(p?.notas) || (Number(p?.multa_bs || 0) <= 0 && String(p?.notas || '').includes('EXONERACIÓN DE MULTAS') && !String(p?.notas || '').includes('[EXONERADO:'))
     );
     const esSoloAseoDet = !esPagoExclusivoMulta && !tieneMultaCobradaReal && Boolean(
@@ -1298,7 +1303,17 @@ export async function POST(request: Request) {
         CodigoCIIU:              "0198",
         CodigoPLU:               "ASEO001",
         IndicadorBienoServicio:  "2",
-        Descripcion:             ((concepto && String(concepto).trim()) || (detPago?.concepto && String(detPago.concepto).trim()) || `Servicio de Aseo Urbano${periodoGlobal ? ` - Período ${periodoGlobal}` : ''}`).slice(0, 250),
+        Descripcion:             (() => {
+          const baseDesc = (concepto && String(concepto).trim()) || (detPago?.concepto && String(detPago.concepto).trim());
+          if (baseDesc) return baseDesc.slice(0, 250);
+          const actsSel = (detPago?.es_seleccion_actividades && Array.isArray(detPago?.actividades_seleccionadas))
+            ? detPago.actividades_seleccionadas
+                .filter((a: any) => a && (a.actividad || a.codigo))
+                .map((a: any) => `${String(a.actividad || 'Actividad').trim()}${a.codigo ? ` (${String(a.codigo).trim()})` : ''}`)
+            : [];
+          const etiquetaActs = actsSel.length > 0 ? ` · Actividades: ${actsSel.join(', ')}` : '';
+          return `Servicio de Aseo Urbano${periodoGlobal ? ` - Período ${periodoGlobal}` : ''}${etiquetaActs}`.slice(0, 250);
+        })(),
         Cantidad:                "1",
         UnidadMedida:            "NIU",
         PrecioUnitario:          baseGravada.toFixed(2),

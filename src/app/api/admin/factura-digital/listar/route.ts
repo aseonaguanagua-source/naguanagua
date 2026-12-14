@@ -1634,6 +1634,8 @@ export async function GET(request: Request) {
           created_at: pago.created_at,
           cajero: det.cajero || '',
           recibos: det.recibos || [],
+          esSeleccionActividades: Boolean(det.es_seleccion_actividades),
+          actividadesSeleccionadas: Array.isArray(det.actividades_seleccionadas) ? det.actividades_seleccionadas : undefined,
           // Condominio: a quién va la factura (al condominio o a cada dueño) y si es parte de un pago repartido
           condominio: infoCondo(pago, det),
           // Clasificación del documento

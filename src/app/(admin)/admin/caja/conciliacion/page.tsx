@@ -10,7 +10,7 @@ import { logAudit } from '@/lib/audit';
 import AdminRetenciones from '@/components/AdminRetenciones';
 import ConciliacionDiariaPanel from '@/components/ConciliacionDiariaPanel';
 import { LISTA_BANCOS, normalizarBancoOficial } from '@/lib/bancos';
-import { calcularMensualidad, isResidencialInm, cleanClasificacionActividad, actualizarNotasPeriodosTrasPago } from '@/lib/calculos';
+import { calcularMensualidad, isResidencialInm, cleanClasificacionActividad, actualizarNotasPeriodosTrasPago , isTerrenoInm } from '@/lib/calculos';
 import { desglosarPago } from '@/lib/desglosePago';
 import { FILTROS_MODULO, FiltroModulo, OR_CONDOMINIOS, infoCondominioPago, pasaFiltroModulo, rifsCondominios, useCondominiosLigero } from '@/lib/condominios/pagosCondominio';
 import { actualizarPago } from '@/lib/actualizarPago';
@@ -1945,6 +1945,37 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             });
 
             const listFinal = inmsToProcess.length > 0 ? inmsToProcess : inmList2;
+
+            // Materializar deuda de contenedor N/A hacia sus actividades hijas si todas estaban en 0 en BD,
+            // para que al conciliar un subconjunto de actividades no se pierda la deuda de las actividades no pagadas.
+            if (!esAbonoParcialConcil) {
+              const pCodesMatConcil = Array.from(new Set(listFinal.map((i: any) => i.padre_id || i.condominio_padre_id).filter(Boolean)));
+              for (const pC of pCodesMatConcil) {
+                const { data: pRow } = await supabase.from('inmuebles').select('id, meses_deuda').eq('inmueble', pC).maybeSingle();
+                const mPad = Math.max(0, parseInt(String(pRow?.meses_deuda || 0), 10) || 0);
+                if (mPad > 0) {
+                  const { data: cRows } = await supabase
+                    .from('inmuebles')
+                    .select('id, inmueble, meses_deuda, mmv_mes, actividad_principal, tipo, clasificacion')
+                    .or(`padre_id.eq.${pC},condominio_padre_id.eq.${pC}`)
+                    .neq('estado', 'Eliminado');
+                  const cActivos = (cRows || []).filter((c: any) => !isTerrenoInm(c) && (c.actividad_principal || '').trim().toUpperCase() !== 'N/A');
+                  const todosEnCero = cActivos.length > 0 && cActivos.every((c: any) => (parseInt(String(c.meses_deuda || 0), 10) || 0) === 0);
+                  if (todosEnCero) {
+                    for (const ch of cActivos) {
+                      const chMmv = parseFloat(String(ch.mmv_mes || 0)) || 0;
+                      const chDeudaMmv = Math.round(chMmv * mPad * 1000000) / 1000000;
+                      await supabase.from('inmuebles').update({ meses_deuda: mPad, deuda_mmv: chDeudaMmv }).eq('id', ch.id);
+                      const inMem = listFinal.find((u: any) => u.id === ch.id);
+                      if (inMem) {
+                        inMem.meses_deuda = mPad;
+                        inMem.deuda_mmv = chDeudaMmv;
+                      }
+                    }
+                  }
+                }
+              }
+            }
 
             for (let idx = 0; idx < listFinal.length; idx++) {
               const inm = listFinal[idx];

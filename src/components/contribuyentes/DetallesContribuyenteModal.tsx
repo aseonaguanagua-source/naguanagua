@@ -1131,20 +1131,31 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
       let multaMes = 0;
 
       if (isNAParent && hijos && hijos.length > 0) {
-        // EXACTO COMO EN CAJA: Suma de las cuotas redondeadas individuales de cada actividad comercial
+        // EXACTO COMO EN CAJA: cada actividad hija aporta según sus propios meses_deuda (si ya fue pagada, suma 0)
+        const mesesPadreOrig = Math.max(0, parseInt(String(inm.meses_deuda || '0'), 10) || 0);
+        const anyHijoConDeudaPropia = hijos.some((h: any) => (parseInt(String(h.meses_deuda || '0'), 10) || 0) > 0);
         hijos.forEach((h: any) => {
+          if (isTerrenoInm(h)) return;
+          const hMeses = anyHijoConDeudaPropia
+            ? Math.max(0, parseInt(String(h.meses_deuda || '0'), 10) || 0)
+            : mesesPadreOrig;
+          if (hMeses <= 0) return;
           const hRes = isResidencialInm(h);
+          const hEsExon = esExon || isExoneradoTotalMultas(h.notas);
+          const hCantExon = getMesesExoneradosCount(h.notas);
+          const hMesesConMulta = hEsExon ? 0 : Math.max(0, hMeses - 1 - hCantExon);
           const hBase = Math.round(calcularMensualidad(h, tasaEfectiva) * 100) / 100;
           const hIva = hRes ? 0 : Math.round((hBase * 0.16) * 100) / 100;
           const hMora = hRes ? 0.10 : 0.12;
-          const hMulta = esExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
-          baseMes += hBase;
-          ivaMes += hIva;
+          const hMulta = hEsExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
+          totalBase += Math.round((hBase * hMeses) * 100) / 100;
+          totalIva += Math.round((hIva * hMeses) * 100) / 100;
           if (!hRes && (h.agente_retencion === true || String(h.agente_retencion) === 'true')) {
-            ivaMesRetencionable += hIva;
+            totalIvaRetencionable += Math.round((hIva * hMeses) * 100) / 100;
           }
-          multaMes += hMulta;
+          totalMultas += Math.round((hMulta * hMesesConMulta) * 100) / 100;
         });
+        return;
       } else {
         const rawBase = isNAParent 
           ? calcularMensualidad({ ...inm, mmv_mes: mmvTotal, cant_inmuebles: 1, isNAParent: true }, tasaEfectiva) 
@@ -1220,12 +1231,20 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
       let ivaMes = 0;
       let multaMes = 0;
       if (isNAParent && hijos && hijos.length > 0) {
+        const mesesPadreOrig = Math.max(0, parseInt(String(inm.meses_deuda || '0'), 10) || 0);
+        const anyHijoConDeudaPropia = hijos.some((h: any) => (parseInt(String(h.meses_deuda || '0'), 10) || 0) > 0);
         hijos.forEach((h: any) => {
+          if (isTerrenoInm(h)) return;
+          const hMeses = anyHijoConDeudaPropia
+            ? Math.max(0, parseInt(String(h.meses_deuda || '0'), 10) || 0)
+            : mesesPadreOrig;
+          if (hMeses <= 0) return;
           const hRes = isResidencialInm(h);
+          const hEsExon = esExon || isExoneradoTotalMultas(h.notas);
           const hBase = Math.round(calcularMensualidad(h, tasaEfectiva) * 100) / 100;
           const hIva = hRes ? 0 : Math.round((hBase * 0.16) * 100) / 100;
           const hMora = hRes ? 0.10 : 0.12;
-          const hMulta = esExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
+          const hMulta = hEsExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
           baseMes += hBase;
           ivaMes += hIva;
           multaMes += hMulta;

@@ -25,6 +25,7 @@ interface UseCajaSelectionParams {
   selectedTalaPoda: string[];
   setSelectedTalaPoda: (refs: string[]) => void;
   isItemPending: (ref: string) => boolean;
+  allowIndividualActivitySelection?: boolean;
 }
 
 export function useCajaSelection({
@@ -42,6 +43,7 @@ export function useCajaSelection({
   selectedTalaPoda,
   setSelectedTalaPoda,
   isItemPending,
+  allowIndividualActivitySelection = false,
 }: UseCajaSelectionParams) {
 
   // ─── Orden estable de recibos (useMemo — evita re-sort en cada render) ────────
@@ -59,7 +61,8 @@ export function useCajaSelection({
 
   // ─── toggleRecibo ──────────────────────────────────────────────────────────────
   const toggleRecibo = useCallback(
-    (ref: string) => {
+    (ref: string, forceIndividualActivity?: boolean) => {
+      const individualMode = Boolean(forceIndividualActivity || allowIndividualActivitySelection);
       const userInms = getUserInmuebles(freshInmuebles, condominioHijos, inmuebles, foundUser);
 
       const currentR = recibos.find((r: any) => r.referencia === ref);
@@ -85,7 +88,7 @@ export function useCajaSelection({
       const clustersMap = clusterInmueblesByLocal(billableInms);
       const clusterInfo = currentInmId ? clustersMap.get(currentInmId) : null;
 
-      if (clusterInfo && clusterInfo.count > 1) {
+      if (!individualMode && clusterInfo && clusterInfo.count > 1) {
         const peerInmCodes = billableInms
           .filter(
             (i: any) =>
@@ -207,6 +210,7 @@ export function useCajaSelection({
       selectedRecibos,
       setSelectedRecibos,
       isItemPending,
+      allowIndividualActivitySelection,
     ]
   );
 
