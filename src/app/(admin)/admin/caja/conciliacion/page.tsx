@@ -2910,11 +2910,17 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               )}
 
               {/* Diferencia pendiente cuando el pago es parcial o quedan otros inmuebles con deuda activa */}
-              {estatus === 'Aprobado' && montoConciliadoNum > 0 && (Math.max(montoConciliadoNum, montoReportadoNum) + saldoFavorUsado) < deudaTotalContrib - 0.05 && !esMultiPago && (
+              {(() => {
+                const montoComplementosAprobados = pagosVinculados
+                  .filter((pv: any) => pv.id !== pago.id && pv.estado === 'Aprobado' && !String(pv.tipo || '').toLowerCase().includes('retencion'))
+                  .reduce((acc: number, pv: any) => acc + (parseFloat(String(pv.monto || '0')) || 0), 0);
+                const totalCubiertoConComp = Math.max(montoConciliadoNum, montoReportadoNum) + saldoFavorUsado + montoComplementosAprobados;
+                if (!(estatus === 'Aprobado' && montoConciliadoNum > 0 && totalCubiertoConComp < deudaTotalContrib - 0.05 && !esMultiPago)) return null;
+                return (
                 <div className="border-t pt-2 mt-1">
                   <div className="flex justify-between text-sm">
                     <span className="text-amber-700 font-bold">⚠️ Deuda Restante (Pendiente de Pago)</span>
-                    <span className="text-amber-700 font-bold">- {fmt(deudaTotalContrib - (Math.max(montoConciliadoNum, montoReportadoNum) + saldoFavorUsado))}</span>
+                    <span className="text-amber-700 font-bold">- {fmt(deudaTotalContrib - totalCubiertoConComp)}</span>
                   </div>
                   {det.nota_cambio_tasa && (
                     <p className="text-xs text-amber-700 mt-1 bg-amber-50 border border-amber-200 rounded px-2 py-1">
@@ -2923,7 +2929,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                   )}
                   <p className="text-xs text-slate-500 mt-1">El contribuyente tiene recibos adicionales o inmuebles pendientes no incluidos en este pago.</p>
                 </div>
-              )}
+                );
+              })()}
               {estatus === 'Aprobado' && det.nota_cambio_tasa && Math.max(montoConciliadoNum, montoReportadoNum) >= deudaTotalContrib - 0.05 && (
                 <p className="text-xs text-amber-700 mt-2 bg-amber-50 border border-amber-200 rounded px-2 py-1">
                   ⚠️ Ajuste por cambio de tasa BCV: {det.nota_cambio_tasa}. Tasa aplicada: {det.tasa_bcv_aplicada || det.tasa_bcv} Bs/$.

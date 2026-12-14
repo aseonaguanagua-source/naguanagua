@@ -1662,7 +1662,8 @@ export default function CajaPage() {
             const recibosFormales = combined.filter((r: any) => 
               (r.referencia || '').includes(inm.inmueble) && 
               !r.referencia?.startsWith('RECIB-HIST-') && 
-              !r.referencia?.startsWith('MULTA-')
+              !r.referencia?.startsWith('MULTA-') &&
+              !r.referencia?.startsWith('RECIB-DEUDA')
             ).length;
             
             // Si el inmueble tiene meses_deuda registrado, usar estrictamente meses.
@@ -1695,6 +1696,22 @@ export default function CajaPage() {
                   descripcion_periodo: `MULTA POR MORA (${formatMonthYear(targetDate.toISOString())})`
                 });
               }
+            }
+
+            if (numMeses === 0 && congelada > 0.009 && !tieneConvenioNotas) {
+              combined.push({
+                id: `recib-deuda-${inm.inmueble}`,
+                referencia: `RECIB-DEUDA-${inm.inmueble}`,
+                inmueble: inm.inmueble,
+                identidad: user.Identidad,
+                contribuyente: user.Contribuyente,
+                emision: now.toISOString(),
+                vencimiento: now.toISOString(),
+                estado: 'Pendiente',
+                monto: congelada.toFixed(2),
+                descripcion: `Diferencia / Saldo Pendiente (${inm.inmueble})`,
+                descripcion_periodo: 'DIFERENCIA PENDIENTE DE PAGO'
+              });
             }
 
             if (numMeses > 0) {
@@ -2428,7 +2445,7 @@ export default function CajaPage() {
           coincideRecibo ||
           coincideInm ||
           (isCondominio && (condominioModo === 'Total' || selectedHijos.length > 0)) ||
-          (recsAbono.length === 0 && !apCod && selectedRecibos.includes('RECIB-DEUDA'));
+          (recsAbono.length === 0 && !apCod && selectedRecibos.some(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-')));
         if (coincide) {
           totalAbonoPrevio = Math.round((totalAbonoPrevio + (parseFloat(ap.monto || detObj.monto_abonado || '0') || 0)) * 100) / 100;
         }
@@ -3407,7 +3424,7 @@ export default function CajaPage() {
       const esAbonoDebito = esAbonoParcial;
 
       if (isAutoAprobado) {
-        const formalRefs = selectedRecibos.filter(r => !r.startsWith('RECIB-HIST-') && !r.startsWith('MULTA-') && r !== 'RECIB-DEUDA');
+        const formalRefs = selectedRecibos.filter(r => !r.startsWith('RECIB-HIST-') && !r.startsWith('MULTA-') && r !== 'RECIB-DEUDA' && !r.startsWith('RECIB-DEUDA-'));
         if (!esAbonoDebito) {
           // === PAGO COMPLETO: marcar todas las recibos formales como Pagado ===
           if (formalRefs.length > 0) {
@@ -3924,6 +3941,33 @@ export default function CajaPage() {
           });
         };
 
+        // Si se cobra una diferencia congelada (RECIB-DEUDA-*), vincularla automáticamente con el pago corto previo
+        let grupoDiferenciaLink: string | null = null;
+        if (!esAbonoDebito && selectedRecibos.some(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-'))) {
+          try {
+            const idVarsLink = getIdentidadVariantsExact(foundUser.Identidad);
+            const { data: prevPagosLink } = await supabase
+              .from('pagos_reportados')
+              .select('id, monto, grupo_pago, detalles, estado')
+              .in('identidad', idVarsLink)
+              .eq('estado', 'Aprobado')
+              .order('created_at', { ascending: false })
+              .limit(15);
+            const matchCorto = (prevPagosLink || []).find((pPrev: any) => {
+              const pDet = typeof pPrev.detalles === 'string' ? (() => { try { return JSON.parse(pPrev.detalles); } catch { return {}; } })() : (pPrev.detalles || {});
+              if (pDet?.anulado || pDet?.factura_digital?.anulada) return false;
+              const obj = Number(pDet?.total_seleccionado || pDet?.monto_factura || 0) || 0;
+              const pag = Number(pPrev.monto || 0) || 0;
+              return obj > 0 && pag > 0 && Math.abs((obj - pag) - montoReal) <= 0.05;
+            });
+            if (matchCorto) {
+              (fullDetalles as any).pago_principal_id = matchCorto.id;
+              (fullDetalles as any).tipo_registro_multi = 'DIFERENCIA';
+              grupoDiferenciaLink = matchCorto.grupo_pago || matchCorto.id;
+            }
+          } catch (_) {}
+        }
+
         const rowsToInsertDirecto = buildRowsDivisionIndependientes({
           baseId: pagoId,
           baseRef: refEfectiva,
@@ -3936,6 +3980,10 @@ export default function CajaPage() {
           pagosPreviosLen: pagosAgregadosPrevios.length,
           recibosList: digitalRecibos,
         });
+
+        if (grupoDiferenciaLink && rowsToInsertDirecto.length === 1) {
+          (rowsToInsertDirecto[0] as any).grupo_pago = grupoDiferenciaLink;
+        }
 
         let { error: insertErr } = await supabase.from('pagos_reportados').insert(rowsToInsertDirecto);
         if (insertErr && (insertErr.code === '23505' || String(insertErr.message).includes('referencia_key') || String(insertErr.message).includes('duplicate'))) {
@@ -3970,12 +4018,14 @@ export default function CajaPage() {
 
         // ── LIMPIAR O REDUCIR DEUDA DE INMUEBLES (RECIB-HIST-* o RECIB-DEUDA) ──
         const histRefs = selectedRecibos.filter(r => r.startsWith('RECIB-HIST-'));
-        if (selectedRecibos.includes('RECIB-DEUDA') || histRefs.length > 0 || esAbonoDebito) {
+        const recibDeudaRefs = selectedRecibos.filter(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-'));
+        if (recibDeudaRefs.length > 0 || histRefs.length > 0 || esAbonoDebito) {
           // Leer la deuda ACTUAL de la BD (no la cargada en pantalla): en un pago múltiple el comprobante
           // anterior ya redujo la deuda, y usar datos viejos hacía que el siguiente no se aplicara bien.
-          const propCodesInRefs = histRefs
-            .map(r => extraerCodigoInmuebleRef(r) || '')
-            .filter(Boolean);
+          const propCodesInRefs = [
+            ...histRefs.map(r => extraerCodigoInmuebleRef(r) || ''),
+            ...recibDeudaRefs.map(r => r.startsWith('RECIB-DEUDA-') ? r.slice('RECIB-DEUDA-'.length) : '')
+          ].filter(Boolean);
           const idVarsBD = getIdentidadVariantsExact(foundUser.Identidad);
           const orClausesBD = [
             ...idVarsBD.map(v => `identidad.eq.${v}`),
@@ -4002,8 +4052,10 @@ export default function CajaPage() {
               const histRefsThisInm = histRefs.filter(r => r.includes(`-${inm.inmueble || inm.codigo}-`));
               const numMesesInm = Math.max(0, parseInt(String(inm.meses_deuda || 0)));
               const tieneConvActivoInm = /Convenio de Pago\s+CONV-/i.test(String(inm.notas || '')) && !/Anulado/i.test(String(inm.notas || ''));
-              const preservarCongeladaConv = tieneConvActivoInm && !selectedRecibos.includes('RECIB-DEUDA');
-              if (selectedRecibos.includes('RECIB-DEUDA') || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
+              const codThisUpper = String(inm.inmueble || inm.codigo || '').trim().toUpperCase();
+              const hasRecibDeudaThisInm = selectedRecibos.some(r => r === 'RECIB-DEUDA' || (codThisUpper && r.toUpperCase() === `RECIB-DEUDA-${codThisUpper}`));
+              const preservarCongeladaConv = tieneConvActivoInm && !hasRecibDeudaThisInm;
+              if (hasRecibDeudaThisInm || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
                 const notasLimpias = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, 0);
                 await supabase.from('inmuebles').update({
                   deuda_mmv: 0,
@@ -4108,8 +4160,10 @@ export default function CajaPage() {
                   const histRefsThisInm = histRefs.filter(r => r.includes(`-${inm.inmueble || inm.codigo}-`));
                   const numMesesInm = Math.max(0, parseInt(String(inm.meses_deuda || 0)));
                   const tieneConvActivoInm = /Convenio de Pago\s+CONV-/i.test(String(inm.notas || '')) && !/Anulado/i.test(String(inm.notas || ''));
-                  const preservarCongeladaConv = tieneConvActivoInm && !selectedRecibos.includes('RECIB-DEUDA');
-                  if (selectedRecibos.includes('RECIB-DEUDA') || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
+                  const codThisUpper = String(inm.inmueble || inm.codigo || '').trim().toUpperCase();
+                  const hasRecibDeudaThisInm = selectedRecibos.some(r => r === 'RECIB-DEUDA' || (codThisUpper && r.toUpperCase() === `RECIB-DEUDA-${codThisUpper}`));
+                  const preservarCongeladaConv = tieneConvActivoInm && !hasRecibDeudaThisInm;
+                  if (hasRecibDeudaThisInm || (histRefsThisInm.length >= numMesesInm && (numMesesInm > 0 || histRefsThisInm.length > 0))) {
                     const notasLimpias = actualizarNotasPeriodosTrasPago(inm.notas, inm, numMesesInm, 0);
                     await supabase.from('inmuebles').update({
                       deuda_mmv: 0,
@@ -4153,8 +4207,8 @@ export default function CajaPage() {
                   .neq('estado', 'Eliminado');
                 const maxChildMonths = Math.max(0, ...(currentChildren || []).map((c: any) => parseInt(String(c.meses_deuda || 0))));
                 const sumDeudaMmv = Math.round((currentChildren || []).reduce((s: number, c: any) => s + parseFloat(String(c.deuda_mmv || 0)), 0) * 10000) / 10000;
-                if (maxChildMonths === 0 || selectedRecibos.includes('RECIB-DEUDA')) {
-                  await supabase.from('inmuebles').update({ deuda_mmv: 0, deuda_congelada_bs: 0, multa_bs: 0, meses_deuda: 0, saldo_favor_bs: 0 }).eq('id', parentInm.id);
+                if (maxChildMonths === 0 || recibDeudaRefs.length > 0) {
+                  await supabase.from('inmuebles').update({ deuda_mmv: 0, deuda_congelada_bs: 0, multa_bs: 0, meses_deuda: 0 }).eq('id', parentInm.id);
                 } else {
                   await supabase.from('inmuebles').update({ meses_deuda: maxChildMonths, deuda_mmv: sumDeudaMmv }).eq('id', parentInm.id);
                 }
@@ -7104,8 +7158,9 @@ export default function CajaPage() {
                         let isVirtualMonth = false;
 
                         const isMultaRec = String(r.referencia || '').startsWith('MULTA-');
+                        const isDeudaRec = String(r.referencia || '').startsWith('RECIB-DEUDA');
                         // REGLA CLAVE: Las actividades económicas extras se unen a un local SOLO si tienen misma cédula/RIF Y misma dirección (las multas administrativas no son mensualidades)
-                        if (hasMultipleActivitiesInThisLocal && monthKey && !isMultaRec) {
+                        if (hasMultipleActivitiesInThisLocal && monthKey && !isMultaRec && !isDeudaRec) {
                           groupId = `LOCAL-${localId}-MES-${monthKey}`;
                           isVirtualMonth = true;
                         }
@@ -7257,11 +7312,18 @@ export default function CajaPage() {
                                             <span className="text-emerald-800">Recibo de Aseo</span>
                                             <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
                                           </>
+                                        ) : r.referencia?.startsWith('RECIB-DEUDA') ? (
+                                          <>
+                                            <span className="text-amber-800">Diferencia / Saldo Pendiente</span>
+                                            <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
+                                          </>
                                         ) : r.referencia}
                                       </p>
                                       <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide flex items-center gap-1 mt-0.5">
                                         {r.referencia?.startsWith('MULTA-')
                                           ? (r.descripcion_periodo || `MULTA POR MORA (HASTA ${formatMonthYear(r.emision)})`)
+                                          : r.referencia?.startsWith('RECIB-DEUDA')
+                                          ? (r.descripcion_periodo || 'DIFERENCIA PENDIENTE DE PAGO')
                                           : formatMonthYear(r.emision)}
                                       </p>
                                     </div>
