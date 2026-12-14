@@ -339,7 +339,15 @@ export async function obtenerRecibosPagosUnificados(
         return false;
       }
 
-      const grp = String(p.grupo_pago || det.grupo_pago || '').trim();
+      const rawGrpId = typeof p.grupo_pago === 'string' && p.grupo_pago.trim()
+        ? p.grupo_pago.trim()
+        : (typeof det.grupo_pago === 'string'
+            ? det.grupo_pago.trim()
+            : String(det.grupo_pago?.id || '').trim());
+      const gpPartes = typeof det.grupo_pago === 'object' && det.grupo_pago ? Number(det.grupo_pago.partes || 0) : 0;
+      const gpParte = typeof det.grupo_pago === 'object' && det.grupo_pago ? Number(det.grupo_pago.parte || 0) : 0;
+      const esSplitPorInmueble = gpPartes > 1 && !det.pago_principal_id && !det.es_pago_adicional;
+      const grp = rawGrpId ? (esSplitPorInmueble ? `${rawGrpId}::parte_${gpParte || p.id}` : rawGrpId) : '';
       if (grp) {
         if (vistosGrupoPago.has(grp)) return false;
         vistosGrupoPago.add(grp);

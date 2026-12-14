@@ -342,7 +342,17 @@ export async function generarTotalPuntosVenta(pagos: any[], fechaInicio: string,
           : (esSoloMulta ? 0 : (aseoCondoLineas > 0 ? Math.min(mt.exento || Number(p.monto) || 0, aseoCondoLineas) : mt.exento));
         const codigosList = codigosDePago(det, p);
         const codPrincipalRaw = codigosList[0] || det.codigo_inmueble || det.cod_inmueble || p.inmueble || '';
-        const codPrincipal = resolverCodigoPrincipalInm(codPrincipalRaw, inmMap);
+        const codigosPrincipalesUnicos = Array.from(
+          new Set(
+            codigosList
+              .map((c: string) => resolverCodigoPrincipalInm(c, inmMap))
+              .filter(Boolean)
+          )
+        );
+        const codPrincipalLookup = codigosPrincipalesUnicos[0] || resolverCodigoPrincipalInm(codPrincipalRaw, inmMap);
+        const codPrincipal = codigosPrincipalesUnicos.length > 0
+          ? codigosPrincipalesUnicos.join(', ')
+          : codPrincipalLookup;
         const mPagado = r2(Number(p.monto) || 0);
         const isCred = esCreditoPunto(p, det);
         const formaPagoLim = isCred ? 'Crédito' : 'Débito';
@@ -361,7 +371,7 @@ export async function generarTotalPuntosVenta(pagos: any[], fechaInicio: string,
           nroDoc,
           codPrincipal,
           p.identidad || '',
-          nombreDe(p.identidad, det, p, codPrincipal || codPrincipalRaw),
+          nombreDe(p.identidad, det, p, codPrincipalLookup || codPrincipalRaw),
           montoAseo,
           mt.iva > 0 ? 16 : 0,
           mt.iva,
@@ -1238,7 +1248,17 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
           contribuyentes.find((x: any) => cleanId(x.Identidad || x.identidad) === cid)?.CodCont ||
           inmByIdentidad.get(cid)?.inmueble ||
           '';
-        const codPrincipal = resolverCodigoPrincipalInm(codPrincipalRaw, inmMap);
+        const codigosPrincipalesUnicos = Array.from(
+          new Set(
+            codigosList
+              .map((c: string) => resolverCodigoPrincipalInm(c, inmMap))
+              .filter(Boolean)
+          )
+        );
+        const codPrincipalLookup = codigosPrincipalesUnicos[0] || resolverCodigoPrincipalInm(codPrincipalRaw, inmMap);
+        const codPrincipal = codigosPrincipalesUnicos.length > 0
+          ? codigosPrincipalesUnicos.join(', ')
+          : codPrincipalLookup;
 
         const aseoCondoLineas = Array.isArray(det?.condominio?.lineas)
           ? r2(det.condominio.lineas.reduce((acc: number, l: any) => acc + (Number(l?.aseoBs) || 0), 0))
@@ -1250,7 +1270,7 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
         const bancoEmisor = paMatch?.banco || fpMatch?.banco || det.banco || p.banco || '';
         const vals: any[] = [
           dmy(fPagoDisplay || fPago), bancoEmisor, bDestLabel, refTexto, p.tipo || 'Transferencia', mPagado, dmy(fFactura || fechaVE(p.created_at)),
-          nroDoc, codPrincipal, nombreDe(p.identidad, det, codPrincipal || codPrincipalRaw),
+          nroDoc, codPrincipal, nombreDe(p.identidad, det, codPrincipalLookup || codPrincipalRaw),
           cajero,
           montoAseoBan, mt.iva > 0 ? 16 : 0, mt.iva, mt.ret, r2(nc), mt.exento,
         ];

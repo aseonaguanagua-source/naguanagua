@@ -197,6 +197,52 @@ function formatContribuyente(p: any, contribMap?: Map<string, string>, det?: any
   return id || nom || '-';
 }
 
+function getCodigoInmuebleCuadre(p: any, det?: any): string {
+  const d = det || parseDet(p);
+  const cleanId = (s: any) => String(s || '').replace(/[-.\s]/g, '').toUpperCase();
+  const esCondoNombre = Boolean(
+    d?.condominio?.nombre &&
+    String(d?.condominio?.factura_a || '').trim().toLowerCase() !== 'contribuyente' &&
+    (
+      String(d?.condominio?.factura_a || '').trim().toLowerCase() === 'condominio' ||
+      (cleanId(p?.identidad || d?.identidad) && cleanId(p?.identidad || d?.identidad) === cleanId(d?.condominio?.identidad)) ||
+      (Array.isArray(d?.condominio?.lineas) && d.condominio.lineas.length > 1)
+    )
+  );
+  if (esCondoNombre) {
+    const first = String(d?.condominio?.codigo || d?.codigo_inmueble || d?.cod_inmueble || p?.cod_inmueble || p?.inmueble || '')
+      .split(',')[0].trim().toUpperCase();
+    if (first) return first;
+  }
+  const codes: string[] = [];
+  const seen = new Set<string>();
+  const addRaw = (raw: any) => {
+    if (!raw) return;
+    String(raw).split(',').forEach((part) => {
+      const c = part.trim().toUpperCase();
+      if (c && !seen.has(c)) {
+        seen.add(c);
+        codes.push(c);
+      }
+    });
+  };
+  [
+    d?.codigo_inmueble,
+    d?.cod_inmueble,
+    p?.cod_inmueble,
+    p?.inmueble,
+    d?.inmueble,
+    ...(Array.isArray(d?.condominio?.lineas) ? d.condominio.lineas.map((l: any) => l?.inmueble) : []),
+  ].forEach(addRaw);
+  if (codes.length === 0 && Array.isArray(d?.recibos)) {
+    for (const r of d.recibos) {
+      const m = String(r || '').match(/^(?:RECIB-HIST|RECIB-DEUDA|CM|MULTA)-(.+?)(?:-M\d+|-\d{2}-\d{4}|-\d{4}-\d{2})$/i);
+      if (m && m[1]) addRaw(m[1]);
+    }
+  }
+  return codes.length > 0 ? codes.join(', ') : '-';
+}
+
 function coincideBusqueda(p: any, term: string, contribMap?: Map<string, string>): boolean {
   if (!term || !term.trim()) return true;
   const q = term.trim().toLowerCase();
@@ -269,7 +315,7 @@ function coincideBusqueda(p: any, term: string, contribMap?: Map<string, string>
   if (tipo.includes(q) || estado.includes(q)) return true;
 
   // 10. Código de Inmueble
-  const codInm = String(det.cod_inmueble || '').toLowerCase();
+  const codInm = `${det.cod_inmueble || ''} ${det.codigo_inmueble || ''} ${getCodigoInmuebleCuadre(p, det)}`.toLowerCase();
   if (codInm && (codInm.includes(q) || (qClean && codInm.replace(/[^a-z0-9]/gi, '').includes(qClean)))) return true;
 
   return false;
@@ -534,68 +580,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
       return true;
     });
 
-    // Agrupar en UNA sola fila de Cuadre de Caja los pagos que provienen de un mismo comprobante físico/voucher
-    // dividido automáticamente por código de inmueble (detalles.grupo_pago = { id, parte, partes, monto_total }).
-    // Así Conciliación y Facturación conservan sus filas por inmueble, pero Cuadre de Caja muestra 1 solo voucher con el monto total.
-    const groupedOut: any[] = [];
-    const splitGroups = new Map<string, { idx: number; items: any[] }>();
-    for (const p of filtrados) {
-      const det = parseDet(p);
-      const gp = det?.grupo_pago;
-      const gpId = gp && typeof gp === 'object' && gp.id ? String(gp.id).trim() : '';
-      const gpPartes = gp && typeof gp === 'object' ? Number(gp.partes || 0) : 0;
-      if (gpId && gpPartes > 1) {
-        const key = `${gpId}|${String(p.tipo || '').toUpperCase().trim()}`;
-        const existing = splitGroups.get(key);
-        if (existing) {
-          existing.items.push(p);
-        } else {
-          const pos = groupedOut.length;
-          groupedOut.push(p);
-          splitGroups.set(key, { idx: pos, items: [p] });
-        }
-      } else {
-        groupedOut.push(p);
-      }
-    }
-
-    splitGroups.forEach(({ idx, items }) => {
-      if (items.length <= 1) return;
-      // Ordenar para tomar la parte 1 (la referencia base sin sufijo -2/-3) como fila principal
-      const sorted = [...items].sort((a, b) => {
-        const pa = Number(parseDet(a)?.grupo_pago?.parte || 99);
-        const pb = Number(parseDet(b)?.grupo_pago?.parte || 99);
-        return pa - pb;
-      });
-      const base = sorted[0];
-      const baseDet = parseDet(base);
-      const sumMonto = Math.round(sorted.reduce((s, x) => s + (parseFloat(x.monto) || 0), 0) * 100) / 100;
-      const sumTransf = Math.round(sorted.reduce((s, x) => s + obtenerMontoTransfCuadre(x), 0) * 100) / 100;
-      const refBase = String(base.referencia || '').replace(/-\d+$/, '').trim() || base.referencia;
-      const recibosCombinados = Array.from(new Set(
-        sorted.flatMap((x) => {
-          const d = parseDet(x);
-          return Array.isArray(d?.recibos) ? d.recibos : [];
-        })
-      ));
-      const newDet = {
-        ...baseDet,
-        referencia: refBase,
-        recibos: recibosCombinados.length > 0 ? recibosCombinados : baseDet.recibos,
-        ...(isTransfPago(base) ? { monto_conciliado: sumTransf } : {}),
-        _es_comprobante_agrupado: true,
-        _partes_agrupadas: sorted.length,
-        _partes_ids: sorted.map((x) => x.id),
-      };
-      groupedOut[idx] = {
-        ...base,
-        referencia: refBase,
-        monto: sumMonto,
-        detalles: newDet,
-      };
-    });
-
-    return groupedOut;
+    return filtrados;
   };
 
   const pagosFiltrados = useMemo(() => {
@@ -644,7 +629,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
-              <tr>{['#', 'Fecha/Hora', 'Fecha Bco', 'Tipo', 'Fecha Libro', 'Cajero', 'Contribuyente', 'Recibo', 'Banco Emisor', 'Referencia', 'Banco Destino', 'Monto']
+              <tr>{['#', 'Fecha/Hora', 'Fecha Bco', 'Tipo', 'Fecha Libro', 'Cajero', 'Contribuyente', 'Código', 'Recibo', 'Banco Emisor', 'Referencia', 'Banco Destino', 'Monto']
                 .map(h => <th key={h} style={S.th}>{h}</th>)}</tr>
             </thead>
             <tbody>
@@ -662,6 +647,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                     <td style={S.td}>{fmtDate(obtenerFechaEfectivaCuadre(p, det).toISOString())}</td>
                     <td style={S.td}>{det.cajero || det.analista || det.caja || '-'}</td>
                     <td style={{ ...S.td, color: '#2a5298' }}>{formatContribuyente(p, contribMap, det)}</td>
+                    <td style={{ ...S.td, fontWeight: 700, color: '#0f172a' }}>{getCodigoInmuebleCuadre(p, det)}</td>
                     <td style={S.td}>{getNumeroRecibo(p, det)}</td>
                     <td style={S.td}>{p.banco || '-'}</td>
                     <td style={S.td}>{limpiarReferenciaPago(p, det) || '-'}</td>
@@ -685,7 +671,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={11} style={{ ...S.tf, color: themeColor }}>Subtotal {titulo}: {items.length} item(s)</td>
+                <td colSpan={12} style={{ ...S.tf, color: themeColor }}>Subtotal {titulo}: {items.length} item(s)</td>
                 <td style={{ ...S.tf, textAlign: 'right', color: themeColor, fontWeight: 900 }}>Bs {fmtBs(subtotalMonto)}</td>
               </tr>
             </tfoot>
@@ -905,7 +891,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Recibo', 'Banco', 'Aprobación / Ref', 'Lote', 'Monto']
+                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Código', 'Recibo', 'Banco', 'Aprobación / Ref', 'Lote', 'Monto']
                     .map(h => <th key={h} style={S.th}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
@@ -918,6 +904,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                         <td style={{ ...S.td, fontWeight: 700, color: '#1e40af' }}>{p.tipo}</td>
                         <td style={S.td}>{det.cajero || det.analista || det.caja || '-'}</td>
                         <td style={{ ...S.td, color: '#2a5298' }}>{formatContribuyente(p, contribMap, det)}</td>
+                        <td style={{ ...S.td, fontWeight: 700, color: '#0f172a' }}>{getCodigoInmuebleCuadre(p, det)}</td>
                         <td style={S.td}>{getNumeroRecibo(p, det)}</td>
                         <td style={S.td}>{p.banco || '-'}</td>
                         <td style={S.td}>{getAprobacion(p, det)}</td>
@@ -929,7 +916,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={9} style={S.tf}>Total Items Crédito: {creditos.length}</td>
+                    <td colSpan={10} style={S.tf}>Total Items Crédito: {creditos.length}</td>
                     <td style={{ ...S.tf, textAlign: 'right', color: '#1e40af' }}>Total Crédito: {fmtBs(totalCredito)}</td>
                   </tr>
                 </tfoot>
@@ -977,7 +964,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Recibo', 'Banco', 'Aprobacion', 'Lote', 'Monto']
+                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Código', 'Recibo', 'Banco', 'Aprobacion', 'Lote', 'Monto']
                     .map(h => <th key={h} style={S.th}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
@@ -990,6 +977,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                         <td style={{ ...S.td, fontWeight: 700 }}>{p.tipo}</td>
                         <td style={S.td}>{det.cajero || det.analista || det.caja || '-'}</td>
                         <td style={{ ...S.td, color: '#2a5298' }}>{formatContribuyente(p, contribMap, det)}</td>
+                        <td style={{ ...S.td, fontWeight: 700, color: '#0f172a' }}>{getCodigoInmuebleCuadre(p, det)}</td>
                         <td style={S.td}>{getNumeroRecibo(p, det)}</td>
                         <td style={S.td}>{p.banco || '-'}</td>
                         <td style={S.td}>{getAprobacion(p, det)}</td>
@@ -1001,7 +989,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={9} style={S.tf}>Total Items: {debitos.length}</td>
+                    <td colSpan={10} style={S.tf}>Total Items: {debitos.length}</td>
                     <td style={{ ...S.tf, textAlign: 'right' }}>Total Debito: {fmtBs(totalDebito)}</td>
                   </tr>
                 </tfoot>
@@ -1017,7 +1005,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Recibo / Factura', 'Referencia / Comprobante', 'Estado', 'Monto']
+                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Código', 'Recibo / Factura', 'Referencia / Comprobante', 'Estado', 'Monto']
                     .map(h => <th key={h} style={S.th}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
@@ -1030,6 +1018,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                         <td style={{ ...S.td, fontWeight: 700, color: '#6d28d9' }}>{p.tipo}</td>
                         <td style={S.td}>{det.cajero || det.analista || det.caja || '-'}</td>
                         <td style={{ ...S.td, color: '#2a5298' }}>{formatContribuyente(p, contribMap, det)}</td>
+                        <td style={{ ...S.td, fontWeight: 700, color: '#0f172a' }}>{getCodigoInmuebleCuadre(p, det)}</td>
                         <td style={S.td}>{getNumeroRecibo(p, det)}</td>
                         <td style={S.td}>{limpiarReferenciaPago(p, det) || '-'}</td>
                         <td style={S.td}><span style={{ color: '#16a34a', fontWeight: 700 }}>{p.estado || 'Aprobado'}</span></td>
@@ -1040,7 +1029,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={8} style={{ ...S.tf, color: '#6d28d9' }}>Total Saldo a Favor / Nota de Crédito: {saldosAFavor.length}</td>
+                    <td colSpan={9} style={{ ...S.tf, color: '#6d28d9' }}>Total Saldo a Favor / Nota de Crédito: {saldosAFavor.length}</td>
                     <td style={{ ...S.tf, textAlign: 'right', color: '#6d28d9', fontWeight: 900 }}>Bs {fmtBs(totalSaldo)}</td>
                   </tr>
                 </tfoot>
@@ -1054,7 +1043,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Comprobante', 'Estado', 'Monto Retenido']
+                  <tr>{['#', 'Fecha/Hora', 'Tipo', 'Cajero', 'Contribuyente', 'Código', 'Comprobante', 'Estado', 'Monto Retenido']
                     .map(h => <th key={h} style={S.th}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
@@ -1067,6 +1056,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                         <td style={{ ...S.td, fontWeight: 700, color: '#475569' }}>{p.tipo}</td>
                         <td style={S.td}>{det.cajero || det.analista || det.caja || '-'}</td>
                         <td style={{ ...S.td, color: '#2a5298' }}>{formatContribuyente(p, contribMap, det)}</td>
+                        <td style={{ ...S.td, fontWeight: 700, color: '#0f172a' }}>{getCodigoInmuebleCuadre(p, det)}</td>
                         <td style={S.td}>{limpiarReferenciaPago(p, det) || '-'}</td>
                         <td style={S.td}><span style={{ color: '#16a34a', fontWeight: 700 }}>{p.estado || 'Aprobado'}</span></td>
                         <CeldaMonto p={p} valor={parseFloat(p.monto) || 0} />
@@ -1076,7 +1066,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={7} style={S.tf}>Total Comprobantes: {retenciones.length} (Informativo, no suma a caja)</td>
+                    <td colSpan={8} style={S.tf}>Total Comprobantes: {retenciones.length} (Informativo, no suma a caja)</td>
                     <td style={{ ...S.tf, textAlign: 'right', color: '#475569' }}>Total Retención: {fmtBs(totalRetenciones)}</td>
                   </tr>
                 </tfoot>

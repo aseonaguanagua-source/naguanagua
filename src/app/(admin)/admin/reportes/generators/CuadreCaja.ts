@@ -420,6 +420,41 @@ export const generarCuadreCajaPDF = (
     return '';
   };
 
+  const getCodigosDisplayCuadre = (p: any, d: any): string => {
+    const esCondoNombre = esPagoANombreCondominio(p, d);
+    if (esCondoNombre) {
+      const first = String(d?.condominio?.codigo || getCodigoPagoCuadre(p, d) || '').split(',')[0].trim().toUpperCase();
+      return first || '-';
+    }
+    const codes: string[] = [];
+    const seen = new Set<string>();
+    const addRaw = (raw: any) => {
+      if (!raw) return;
+      String(raw).split(',').forEach((part) => {
+        const c = part.trim().toUpperCase();
+        if (c && !seen.has(c)) {
+          seen.add(c);
+          codes.push(c);
+        }
+      });
+    };
+    [
+      d?.codigo_inmueble,
+      d?.cod_inmueble,
+      d?.inmueble,
+      p?.cod_inmueble,
+      p?.inmueble,
+      ...(Array.isArray(d?.condominio?.lineas) ? d.condominio.lineas.map((l: any) => l?.inmueble) : []),
+    ].forEach(addRaw);
+    if (codes.length === 0 && Array.isArray(d?.recibos)) {
+      for (const r of d.recibos) {
+        const m = String(r || '').match(/^(?:RECIB-HIST|RECIB-DEUDA|CM|MULTA)-(.+?)(?:-M\d+|-\d{2}-\d{4}|-\d{4}-\d{2})$/i);
+        if (m && m[1]) addRaw(m[1]);
+      }
+    }
+    return codes.length > 0 ? codes.join(', ') : '-';
+  };
+
   const getNombreContribuyente = (p: any, c: any) => {
     const d = getDet(p);
     const rc0 = Array.isArray(d?.recibo_caja) ? d.recibo_caja[0] : d?.recibo_caja;
@@ -547,21 +582,22 @@ export const generarCuadreCajaPDF = (
 
   const posColStyles: Record<number, any> = {
     0: { cellWidth: 18, halign: 'center' },
-    1: { cellWidth: 56 },
-    2: { cellWidth: 44 },
-    3: { cellWidth: 46 },
-    4: { cellWidth: 144 },
-    5: { cellWidth: 54 },
-    6: { cellWidth: 66 },
-    7: { cellWidth: 46 },
-    8: { cellWidth: 26, halign: 'center' },
-    9: { cellWidth: 52, halign: 'right' },
+    1: { cellWidth: 54 },
+    2: { cellWidth: 42 },
+    3: { cellWidth: 44 },
+    4: { cellWidth: 112 },
+    5: { cellWidth: 46 },
+    6: { cellWidth: 48 },
+    7: { cellWidth: 64 },
+    8: { cellWidth: 46 },
+    9: { cellWidth: 26, halign: 'center' },
+    10: { cellWidth: 52, halign: 'right' },
   };
 
   drawSubTable(
     "TRANSACCIONES CON TARJETA DE DEBITO",
     debitos,
-    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
+    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "CÓDIGO", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
     (p, c, idx) => {
       const det = getDet(p);
       return [
@@ -570,6 +606,7 @@ export const generarCuadreCajaPDF = (
         getTipoOperacionLabel(p, 'Débito'),
         getCajeroPago(p, det),
         getNombreContribuyente(p, c),
+        getCodigosDisplayCuadre(p, det),
         getNumeroRecibo(p, det),
         p.banco || p.banco_origen || 'N/A',
         getAprobacion(p, det),
@@ -585,7 +622,7 @@ export const generarCuadreCajaPDF = (
   drawSubTable(
     "TRANSACCIONES CON TARJETA DE CREDITO (TMD / TVD)",
     creditos,
-    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
+    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "CÓDIGO", "RECIBO", "BANCO", "APROBACION", "LOTE", "MONTO"],
     (p, c, idx) => {
       const det = getDet(p);
       return [
@@ -594,6 +631,7 @@ export const generarCuadreCajaPDF = (
         getTipoOperacionLabel(p, 'Crédito'),
         getCajeroPago(p, det),
         getNombreContribuyente(p, c),
+        getCodigosDisplayCuadre(p, det),
         getNumeroRecibo(p, det),
         p.banco || p.banco_origen || 'N/A',
         getAprobacion(p, det),
@@ -625,6 +663,7 @@ export const generarCuadreCajaPDF = (
       fechaLibroLabel,
       getCajeroPago(p, det),
       getNombreContribuyente(p, c),
+      getCodigosDisplayCuadre(p, det),
       getNumeroRecibo(p, det),
       String(p.banco_origen || p.banco || 'N/A').trim(),
       limpiarRef(p, det) || 'N/A',
@@ -633,21 +672,22 @@ export const generarCuadreCajaPDF = (
     ];
   };
 
-  // Columnas idénticas a la vista en pantalla de Cuadre de Caja (12 columnas, suma exacta = 552 pt = Letter 612 - márgenes 30+30)
-  const colsTransf = ["#", "FECHA/HORA", "F. BCO", "TIPO", "F. LIBRO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "BANCO EMISOR", "REFERENCIA", "BCO DEST.", "MONTO"];
+  // Columnas idénticas a la vista en pantalla de Cuadre de Caja (13 columnas, suma exacta = 552 pt = Letter 612 - márgenes 30+30)
+  const colsTransf = ["#", "FECHA/HORA", "F. BCO", "TIPO", "F. LIBRO", "CAJERO", "CONTRIBUYENTE", "CÓDIGO", "RECIBO", "BANCO EMISOR", "REFERENCIA", "BCO DEST.", "MONTO"];
   const transfColStyles: Record<number, any> = {
-    0: { cellWidth: 16, halign: 'center' },
-    1: { cellWidth: 46 },
-    2: { cellWidth: 38 },
-    3: { cellWidth: 48 },
-    4: { cellWidth: 38 },
-    5: { cellWidth: 38 },
-    6: { cellWidth: 104 },
-    7: { cellWidth: 44 },
-    8: { cellWidth: 44 },
-    9: { cellWidth: 42 },
-    10: { cellWidth: 42, halign: 'center' },
-    11: { cellWidth: 52, halign: 'right' },
+    0: { cellWidth: 15, halign: 'center' },
+    1: { cellWidth: 44 },
+    2: { cellWidth: 36 },
+    3: { cellWidth: 44 },
+    4: { cellWidth: 36 },
+    5: { cellWidth: 36 },
+    6: { cellWidth: 86 },
+    7: { cellWidth: 43 },
+    8: { cellWidth: 40 },
+    9: { cellWidth: 40 },
+    10: { cellWidth: 42 },
+    11: { cellWidth: 38, halign: 'center' },
+    12: { cellWidth: 52, halign: 'right' },
   };
 
   // Transferencias Banesco
@@ -722,7 +762,7 @@ export const generarCuadreCajaPDF = (
   drawSubTable(
     "DEPÓSITOS BANCARIOS",
     depositos,
-    ["#", "FECHA/HORA", "F. BCO", "TIPO", "CAJERO", "CONTRIBUYENTE", "BANCO ORIGEN", "REFERENCIA", "BCO DEST.", "MONTO"],
+    ["#", "FECHA/HORA", "F. BCO", "TIPO", "CAJERO", "CONTRIBUYENTE", "CÓDIGO", "BANCO ORIGEN", "REFERENCIA", "BCO DEST.", "MONTO"],
     (p, c, idx) => {
       const det = getDet(p);
       return [
@@ -732,6 +772,7 @@ export const generarCuadreCajaPDF = (
         getTipoOperacionLabel(p, 'Depósito'),
         getCajeroPago(p, det),
         getNombreContribuyente(p, c),
+        getCodigosDisplayCuadre(p, det),
         String(p.banco_origen || p.banco || 'N/A').trim(),
         limpiarRef(p, det) || 'N/A',
         String(p.banco_destino || det.banco_destino || 'N/A').trim(),
@@ -745,7 +786,7 @@ export const generarCuadreCajaPDF = (
   drawSubTable(
     "SALDO A FAVOR APLICADO",
     saldosAFavor,
-    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "RECIBO", "MONTO"],
+    ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "CÓDIGO", "RECIBO", "MONTO"],
     (p, c, idx) => {
       const det = getDet(p);
       return [
@@ -754,6 +795,7 @@ export const generarCuadreCajaPDF = (
         getTipoOperacionLabel(p, 'Saldo a Favor'),
         getCajeroPago(p, det),
         getNombreContribuyente(p, c),
+        getCodigosDisplayCuadre(p, det),
         getNumeroRecibo(p, det),
         (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       ];
@@ -766,7 +808,7 @@ export const generarCuadreCajaPDF = (
     drawSubTable(
       "RETENCIONES DE IVA (COMPROBANTES - INFORMATIVO)",
       retenciones,
-      ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "COMPROBANTE", "MONTO"],
+      ["#", "FECHA/HORA", "TIPO", "CAJERO", "CONTRIBUYENTE", "CÓDIGO", "COMPROBANTE", "MONTO"],
       (p, c, idx) => {
         const det = getDet(p);
         return [
@@ -775,6 +817,7 @@ export const generarCuadreCajaPDF = (
           getTipoOperacionLabel(p, 'Retención de IVA'),
           getCajeroPago(p, det),
           getNombreContribuyente(p, c),
+          getCodigosDisplayCuadre(p, det),
           p.referencia || 'N/A',
           (parseFloat(p.monto) || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
         ];
