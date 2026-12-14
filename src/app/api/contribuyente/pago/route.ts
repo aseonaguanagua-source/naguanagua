@@ -285,9 +285,25 @@ export async function POST(request: Request) {
       }
       const tasaBcvReportada = parseFloat(String(body.tasa_bcv || body.tasa_bcv_aplicada || 0)) || 0;
       const montosReportados = body.montos && typeof body.montos === 'object' ? body.montos : undefined;
-      const codInmuebleStr = String(body.cod_inmueble || Object.keys(notasCreditoPorInmueble).join(', ') || codigosInm.join(', ') || '').trim() || undefined;
-      const primaryCodInm = (codInmuebleStr ? codInmuebleStr.split(',')[0].trim().toUpperCase() : '') || codigosLookupInm[0] || '';
       const esInmInactivo = (est: any) => ['eliminado', 'inactivo', 'baja', 'desactivado'].includes(String(est || '').trim().toLowerCase());
+      const padreByCodeMap = new Map<string, string>();
+      inmsInfoMeta
+        .filter((i: any) => !esInmInactivo(i.estado))
+        .forEach((i: any) => {
+          const c = String(i?.inmueble || '').trim().toUpperCase();
+          const p = String(i?.padre_id || '').trim().toUpperCase();
+          if (c && p) padreByCodeMap.set(c, p);
+        });
+      const rawCodStr = String(body.cod_inmueble || Object.keys(notasCreditoPorInmueble).join(', ') || codigosInm.join(', ') || '').trim();
+      const resolvedCodList = Array.from(new Set(
+        rawCodStr
+          .split(',')
+          .map((s: string) => s.trim().toUpperCase())
+          .filter(Boolean)
+          .map((c: string) => padreByCodeMap.get(c) || c)
+      ));
+      const codInmuebleStr = resolvedCodList.join(', ') || undefined;
+      const primaryCodInm = resolvedCodList[0] || codigosLookupInm[0] || '';
       const candidatosInmNombre = [
         ...inmsInfoMeta.filter((i: any) => !esInmInactivo(i.estado)),
         ...inmsInfoMeta.filter((i: any) => esInmInactivo(i.estado)),

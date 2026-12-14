@@ -403,6 +403,7 @@ export async function restaurarSaldoFavorAplicado(
   const targetTokensSet = new Set<string>(baseTargetTokens);
   let huboDocsRelacionados = false;
   let montoRestauradoDocs = 0;
+  const restauradoPorCodigo = new Map<string, number>();
 
   try {
     // Expandir targetTokens con actividades hijas/padre unificadas del mismo local (ej. URB033350 <-> URB007521)
@@ -424,65 +425,88 @@ export async function restaurarSaldoFavorAplicado(
     if (docIdents.length > 0) {
       const { data: docs } = await client
         .from('documentos')
-        .select('id, estado, identidad, detalles')
+        .select('id, estado, identidad, contribuyente, detalles')
         .eq('tipo', 'Nota de Credito')
         .in('estado', ['Aplicada', 'Vigente'])
         .in('identidad', docIdents)
         .order('created_at', { ascending: false });
 
+      const parseMontoVE = (v: any): number => {
+        if (typeof v === 'number') return isFinite(v) ? v : 0;
+        const s = String(v ?? '0').trim();
+        if (!s) return 0;
+        if (s.includes(',') && s.includes('.')) {
+          return parseFloat(s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')) || 0;
+        }
+        if (s.includes(',')) return parseFloat(s.replace(',', '.')) || 0;
+        return parseFloat(s) || 0;
+      };
+
       let porRestaurar = montoNum;
-      for (const doc of docs || []) {
-        if (porRestaurar <= 0.009) break;
-        let det: any = {};
-        try {
-          det = typeof doc.detalles === 'string' ? JSON.parse(doc.detalles) : (doc.detalles || {});
-        } catch {}
+      const touchedDocIds = new Set<string>();
 
-        const docInmRaw = String(det.codigo_inmueble || det.cod_inmueble || '').trim().toUpperCase();
-        const docInmList = Array.isArray(det.codigos_inmuebles) ? det.codigos_inmuebles.map((c: any) => String(c).trim().toUpperCase()) : [];
-        const docTokens = [...new Set([...(docInmRaw ? docInmRaw.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : []), ...docInmList])];
-        if (targetTokens.length > 0 && docTokens.length > 0) {
-          const matches = targetTokens.some(t => docTokens.includes(t)) || docTokens.some(t => targetTokens.includes(t));
-          if (!matches) continue;
-        }
-        // NUNCA restaurar una Nota de Crédito cuyo origen sea una Retención de IVA (solo se restauran notas de crédito reales por excedente/pago)
-        if (String(det.modalidad_origen || '').toLowerCase() === 'retencion_iva') continue;
-        huboDocsRelacionados = true;
+      const processDocsPass = async (requireTokenMatch: boolean) => {
+        for (const doc of docs || []) {
+          if (porRestaurar <= 0.009) break;
+          if (touchedDocIds.has(doc.id)) continue;
+          let det: any = {};
+          try {
+            det = typeof doc.detalles === 'string' ? JSON.parse(doc.detalles) : (doc.detalles || {});
+          } catch {}
 
-        const parseMontoVE = (v: any): number => {
-          if (typeof v === 'number') return isFinite(v) ? v : 0;
-          const s = String(v ?? '0').trim();
-          if (!s) return 0;
-          if (s.includes(',') && s.includes('.')) {
-            return parseFloat(s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')) || 0;
+          const docInmRaw = String(det.codigo_inmueble || det.cod_inmueble || '').trim().toUpperCase();
+          const docInmList = Array.isArray(det.codigos_inmuebles) ? det.codigos_inmuebles.map((c: any) => String(c).trim().toUpperCase()) : [];
+          const docTokens = [...new Set([...(docInmRaw ? docInmRaw.split(/[,;\s]+/).map(t => t.trim()).filter(Boolean) : []), ...docInmList])];
+          const matchesToken = targetTokens.length === 0 || docTokens.length === 0 || targetTokens.some(t => docTokens.includes(t));
+
+          if (requireTokenMatch && !matchesToken) continue;
+          // En la segunda pasada de respaldo, evitar tocar notas exclusivas de otro condominio matriz que no coincida con targetTokens
+          const docAmbito = String(det.ambito || '').trim().toUpperCase();
+          const isTrueCondoDoc = docAmbito === 'CONDOMINIO' && Boolean(det.modalidad_origen || String(doc.contribuyente || '').toUpperCase().includes('CONDOMINIO'));
+          if (!requireTokenMatch && isTrueCondoDoc && !matchesToken) continue;
+
+          // NUNCA restaurar una Nota de Crédito cuyo origen sea una Retención de IVA (solo se restauran notas de crédito reales por excedente/pago)
+          if (String(det.modalidad_origen || '').toLowerCase() === 'retencion_iva') continue;
+          huboDocsRelacionados = true;
+
+          const montoOrig = parseMontoVE(det.monto_original ?? det.monto_bs ?? det.monto ?? '0');
+          const montoActual = doc.estado === 'Aplicada'
+            ? 0
+            : parseMontoVE(det.monto_bs ?? det.monto ?? '0');
+          const capacidadRestaurar = Math.max(0, Math.round((montoOrig - montoActual) * 100) / 100);
+
+          if (doc.estado === 'Aplicada' || capacidadRestaurar > 0.009) {
+            const devolver = capacidadRestaurar > 0.009 ? Math.min(porRestaurar, capacidadRestaurar) : Math.min(porRestaurar, montoOrig || porRestaurar);
+            const nuevoMontoDoc = Math.round((montoActual + devolver) * 100) / 100;
+            porRestaurar = Math.max(0, Math.round((porRestaurar - devolver) * 100) / 100);
+            montoRestauradoDocs = Math.round((montoRestauradoDocs + devolver) * 100) / 100;
+            touchedDocIds.add(doc.id);
+
+            const codKey = docTokens[0] || baseTargetTokens[0] || '__GENERAL__';
+            restauradoPorCodigo.set(codKey, Math.round(((restauradoPorCodigo.get(codKey) || 0) + devolver) * 100) / 100);
+
+            await client
+              .from('documentos')
+              .update({
+                estado: 'Vigente',
+                detalles: JSON.stringify({
+                  ...det,
+                  monto: nuevoMontoDoc.toFixed(2),
+                  monto_bs: nuevoMontoDoc,
+                  restaurada_at: new Date().toISOString(),
+                }),
+              })
+              .eq('id', doc.id);
           }
-          if (s.includes(',')) return parseFloat(s.replace(',', '.')) || 0;
-          return parseFloat(s) || 0;
-        };
-        const montoOrig = parseMontoVE(det.monto_original ?? det.monto_bs ?? det.monto ?? '0');
-        const montoActual = doc.estado === 'Aplicada'
-          ? 0
-          : parseMontoVE(det.monto_bs ?? det.monto ?? '0');
-        const capacidadRestaurar = Math.max(0, Math.round((montoOrig - montoActual) * 100) / 100);
-
-        if (doc.estado === 'Aplicada' || capacidadRestaurar > 0.009) {
-          const devolver = capacidadRestaurar > 0.009 ? Math.min(porRestaurar, capacidadRestaurar) : Math.min(porRestaurar, montoOrig || porRestaurar);
-          const nuevoMontoDoc = Math.round((montoActual + devolver) * 100) / 100;
-          porRestaurar = Math.max(0, Math.round((porRestaurar - devolver) * 100) / 100);
-          montoRestauradoDocs = Math.round((montoRestauradoDocs + devolver) * 100) / 100;
-          await client
-            .from('documentos')
-            .update({
-              estado: 'Vigente',
-              detalles: JSON.stringify({
-                ...det,
-                monto: nuevoMontoDoc.toFixed(2),
-                monto_bs: nuevoMontoDoc,
-                restaurada_at: new Date().toISOString(),
-              }),
-            })
-            .eq('id', doc.id);
         }
+      };
+
+      // Pasada 1: coincidencia estricta con códigos del pago (y sus padres/hijos)
+      await processDocsPass(true);
+      // Pasada 2 (anti-bloqueo): si quedó saldo por restaurar (ej. pago multi-código guardado solo con un código),
+      // rescatar Notas de Crédito del mismo RIF que hayan quedado en Aplicada/parciales.
+      if (porRestaurar > 0.009) {
+        await processDocsPass(false);
       }
     }
   } catch (e) {
@@ -491,7 +515,16 @@ export async function restaurarSaldoFavorAplicado(
 
   const montoEfectivoInmueble = huboDocsRelacionados ? montoRestauradoDocs : montoNum;
   if (!skipInmuebleCredit && montoEfectivoInmueble > 0.009) {
-    return acreditarSaldoFavor(identidad, montoEfectivoInmueble, codigoInmueble, client);
+    if (restauradoPorCodigo.size > 0) {
+      let lastRes: SaldoUpdateResult = { ok: true, nuevoSaldo: montoEfectivoInmueble };
+      for (const [codKey, montoCod] of restauradoPorCodigo.entries()) {
+        if (montoCod > 0.009) {
+          lastRes = await acreditarSaldoFavor(identidad, montoCod, codKey === '__GENERAL__' ? undefined : codKey, client);
+        }
+      }
+      return lastRes;
+    }
+    return acreditarSaldoFavor(identidad, montoEfectivoInmueble, baseTargetTokens[0] || codigoInmueble, client);
   }
   return { ok: true, nuevoSaldo: montoEfectivoInmueble };
 }

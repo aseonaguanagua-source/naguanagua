@@ -390,6 +390,8 @@ export default function CajaPage() {
   const [justificacionBcv, setJustificacionBcv] = useState<string>('');
   const [selectedUcdDate, setSelectedUcdDate] = useState<string>(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas' }).format(new Date()));
   const [useSaldoFavor, setUseSaldoFavor] = useState<boolean>(true);
+  const [dividirFacturasPorCodigo, setDividirFacturasPorCodigo] = useState<boolean>(false);
+  const [notasVigentesCaja, setNotasVigentesCaja] = useState<Array<{ id: string; codigo: string; monto: number }>>([]);
   
   const [isNotaModalOpen, setIsNotaModalOpen] = useState(false);
   const [contribNotas, setContribNotas] = useState<any[]>([]);
@@ -988,6 +990,8 @@ export default function CajaPage() {
     setClaveActividadesError('');
     setEsMultiActividadCondo(false);
     pendingActividadActionRef.current = null;
+    setDividirFacturasPorCodigo(false);
+    setNotasVigentesCaja([]);
     setTotalBs(0);
 
     // Extraer prefijo si fue pegado o escrito en el input (ej: J-075477308 o V075477308) o pasado por parámetro URL
@@ -1586,12 +1590,20 @@ export default function CajaPage() {
               );
             }
 
+            const notasVigentesArr: Array<{ id: string; codigo: string; monto: number }> = [];
+            const padreLookupNC = new Map<string, string>();
+            (activeInmFresh || []).forEach((i: any) => {
+              const c = String(i?.inmueble || '').trim().toUpperCase();
+              const p = String(i?.padre_id || '').trim().toUpperCase();
+              if (c && p) padreLookupNC.set(c, p);
+            });
+
             saldoNotasVigentes = docsNC.reduce((acc: number, d: any) => {
               let det: any = {};
               try { det = typeof d.detalles === 'string' ? JSON.parse(d.detalles) : (d.detalles || {}); } catch {}
               const docAmbito = String(det.ambito || '').trim().toUpperCase();
               const docInmRaw = String(det.codigo_inmueble || '').trim().toUpperCase();
-              const docInmTokens = docInmRaw.split(/\s+/).filter(Boolean);
+              const docInmTokens = docInmRaw.split(/[,;\s]+/).filter(Boolean);
               const matchesOwnCode = docInmTokens.some(t => t === codBuscadoUpper || codigosPropiosUpper.has(t));
               const isTrueCondoNote = docAmbito === 'CONDOMINIO' && Boolean(det.modalidad_origen || String(d.contribuyente || '').toUpperCase().includes('CONDOMINIO'));
               // En Caja individual no mezclar notas que pertenezcan exclusivamente a un Condominio matriz (salvo que apunten al propio código del contribuyente)
@@ -1605,8 +1617,14 @@ export default function CajaPage() {
                 : (strM.includes(',') && strM.includes('.')
                     ? parseFloat(strM.lastIndexOf(',') > strM.lastIndexOf('.') ? strM.replace(/\./g, '').replace(',', '.') : strM.replace(/,/g, '')) || 0
                     : parseFloat(strM.replace(',', '.')) || 0);
+              if (m > 0) {
+                const rawTok = docInmTokens[0] || '';
+                const resolvedCod = rawTok ? (padreLookupNC.get(rawTok) || rawTok) : 'GENERAL';
+                notasVigentesArr.push({ id: d.id, codigo: resolvedCod, monto: Math.round(m * 100) / 100 });
+              }
               return acc + (m > 0 ? m : 0);
             }, 0);
+            setNotasVigentesCaja(notasVigentesArr);
           }
         }
       } catch (eNC) {
@@ -2413,63 +2431,72 @@ export default function CajaPage() {
         const userIdNaked = (user.Identidad || '').replace(/^[VEJPG]-?/i, '').trim().toUpperCase();
         const esMultiplesActividades = distinctIdentidades.size <= 1 && (distinctIdentidades.has(userIdNaked) || distinctIdentidades.size === 0);
 
-        setEsMultiActividadCondo(Boolean(esMultiplesActividades && !isTrueCondoUser));
-
-        // Evaluar qué recibos/hijos ya tienen un pago en verificación para no pre-tildarlos al siguiente cajero
-        const blockedRefsSearch = new Set<string>();
-        const allSearchInmsPool = [...(activeInmFresh || []), ...(hijosData || [])];
-        arrPagosPend.forEach((p: any) => {
-          let detP: any = {};
-          try { detP = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch {}
-          if (detP?.es_abono === true && detP?.abono_completado !== true) return;
-          const refsP: string[] = [
-            ...(Array.isArray(detP?.recibos) ? detP.recibos : []),
-            ...(Array.isArray(detP?.servicios) ? detP.servicios.map((s: any) => typeof s === 'string' ? s : s?.referencia).filter(Boolean) : []),
-            ...(Array.isArray(detP?.tala_poda) ? detP.tala_poda.map((s: any) => typeof s === 'string' ? s : s?.referencia).filter(Boolean) : []),
-          ];
-          const dpPrev: any[] = Array.isArray(detP?.deuda_previa) ? detP.deuda_previa : [];
-          refsP.forEach(ref => {
-            const mH = String(ref).match(/^RECIB-HIST-(.+)-M(\d+)$/i);
-            if (mH) {
-              const cod = mH[1].toUpperCase();
-              const prevInm = dpPrev.find((dp: any) => String(dp?.inmueble || '').toUpperCase() === cod);
-              const currInm = allSearchInmsPool.find((i: any) => String(i?.inmueble || '').toUpperCase() === cod);
-              if (prevInm && currInm) {
-                const prevMeses = Math.max(0, parseInt(String(prevInm.meses_deuda ?? 0), 10) || 0);
-                const currMeses = Math.max(0, parseInt(String(currInm.meses_deuda ?? 0), 10) || 0);
-                if (prevMeses > currMeses) return;
-              }
-            }
-            blockedRefsSearch.add(String(ref).toUpperCase());
-          });
-        });
-
-        // ALWAYS group children under the parent N/A, regardless of whether it's "multiples actividades" or a real condominio
-        if (hijosData && hijosData.length > 0) {
-          const anyHijoTieneDeuda = hijosData.some((h: any) => mesesEf(h) > 0);
-          const hijosNormalizados = hijosData.map((h: any) => {
-            if (anyHijoTieneDeuda) return h;
-            const p = h.condominio_padre_id || h.padre_id;
-            const mNa = p ? naMesesMap.get(p) : undefined;
-            if (mNa && mNa > mesesEf(h)) return { ...h, meses_deuda: mNa };
-            return h;
-          });
-          const hijosPendientes = hijosNormalizados.filter((h: any) => {
-            if (isTerrenoInm(h)) return false;
-            const tieneDeudaH = mesesEf(h) > 0 || (parseFloat(String(h.multa_bs || '0')) || 0) > 0.01;
-            if (!tieneDeudaH) return false;
-            const hCod = String(h.inmueble || '').trim().toUpperCase();
-            const enVerif = Array.from(blockedRefsSearch).some(r => hCod && r.includes(hCod));
-            return !enVerif;
-          });
-          setIsCondominio(true);
-          setCondominioHijos(hijosNormalizados);
-          setSelectedHijos(hijosPendientes.map(h => h.id));
-          setCondominioModo(hijosPendientes.length > 0 && hijosPendientes.length < hijosNormalizados.length ? 'Local' : 'Total');
-        } else {
+        if (esMultiplesActividades && !isTrueCondoUser) {
+          // Para locales comerciales multi-actividad (no condominios), las actividades ya se controlan
+          // directamente vía `selectedRecibos` (Tarifas Aplicadas + Recibos de Aseo Mensual).
+          // No activar `isCondominio = true` para evitar desincronización entre `selectedHijos` y `selectedRecibos`.
+          setEsMultiActividadCondo(false);
           setIsCondominio(false);
           setCondominioHijos([]);
           setSelectedHijos([]);
+        } else {
+          setEsMultiActividadCondo(false);
+
+          // Evaluar qué recibos/hijos ya tienen un pago en verificación para no pre-tildarlos al siguiente cajero
+          const blockedRefsSearch = new Set<string>();
+          const allSearchInmsPool = [...(activeInmFresh || []), ...(hijosData || [])];
+          arrPagosPend.forEach((p: any) => {
+            let detP: any = {};
+            try { detP = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch {}
+            if (detP?.es_abono === true && detP?.abono_completado !== true) return;
+            const refsP: string[] = [
+              ...(Array.isArray(detP?.recibos) ? detP.recibos : []),
+              ...(Array.isArray(detP?.servicios) ? detP.servicios.map((s: any) => typeof s === 'string' ? s : s?.referencia).filter(Boolean) : []),
+              ...(Array.isArray(detP?.tala_poda) ? detP.tala_poda.map((s: any) => typeof s === 'string' ? s : s?.referencia).filter(Boolean) : []),
+            ];
+            const dpPrev: any[] = Array.isArray(detP?.deuda_previa) ? detP.deuda_previa : [];
+            refsP.forEach(ref => {
+              const mH = String(ref).match(/^RECIB-HIST-(.+)-M(\d+)$/i);
+              if (mH) {
+                const cod = mH[1].toUpperCase();
+                const prevInm = dpPrev.find((dp: any) => String(dp?.inmueble || '').toUpperCase() === cod);
+                const currInm = allSearchInmsPool.find((i: any) => String(i?.inmueble || '').toUpperCase() === cod);
+                if (prevInm && currInm) {
+                  const prevMeses = Math.max(0, parseInt(String(prevInm.meses_deuda ?? 0), 10) || 0);
+                  const currMeses = Math.max(0, parseInt(String(currInm.meses_deuda ?? 0), 10) || 0);
+                  if (prevMeses > currMeses) return;
+                }
+              }
+              blockedRefsSearch.add(String(ref).toUpperCase());
+            });
+          });
+
+          if (hijosData && hijosData.length > 0) {
+            const anyHijoTieneDeuda = hijosData.some((h: any) => mesesEf(h) > 0);
+            const hijosNormalizados = hijosData.map((h: any) => {
+              if (anyHijoTieneDeuda) return h;
+              const p = h.condominio_padre_id || h.padre_id;
+              const mNa = p ? naMesesMap.get(p) : undefined;
+              if (mNa && mNa > mesesEf(h)) return { ...h, meses_deuda: mNa };
+              return h;
+            });
+            const hijosPendientes = hijosNormalizados.filter((h: any) => {
+              if (isTerrenoInm(h)) return false;
+              const tieneDeudaH = mesesEf(h) > 0 || (parseFloat(String(h.multa_bs || '0')) || 0) > 0.01;
+              if (!tieneDeudaH) return false;
+              const hCod = String(h.inmueble || '').trim().toUpperCase();
+              const enVerif = Array.from(blockedRefsSearch).some(r => hCod && r.includes(hCod));
+              return !enVerif;
+            });
+            setIsCondominio(true);
+            setCondominioHijos(hijosNormalizados);
+            setSelectedHijos(hijosPendientes.map(h => h.id));
+            setCondominioModo(hijosPendientes.length > 0 && hijosPendientes.length < hijosNormalizados.length ? 'Local' : 'Total');
+          } else {
+            setIsCondominio(false);
+            setCondominioHijos([]);
+            setSelectedHijos([]);
+          }
         }
       } else {
         setIsCondominio(false);
@@ -2762,7 +2789,9 @@ export default function CajaPage() {
           (isCondominio && (condominioModo === 'Total' || selectedHijos.length > 0)) ||
           (recsAbono.length === 0 && !apCod && selectedRecibos.some(r => r === 'RECIB-DEUDA' || r.startsWith('RECIB-DEUDA-')));
         if (coincide) {
-          totalAbonoPrevio = Math.round((totalAbonoPrevio + (parseFloat(ap.monto || detObj.monto_abonado || '0') || 0)) * 100) / 100;
+          const mPagadoAb = parseFloat(ap.monto || detObj.monto_abonado || '0') || 0;
+          const mSaldoAb = parseFloat(String(detObj.saldo_usado || detObj.descuento_saldo_favor || '0')) || 0;
+          totalAbonoPrevio = Math.round((totalAbonoPrevio + mPagadoAb + mSaldoAb) * 100) / 100;
         }
       });
     }
@@ -2950,6 +2979,75 @@ export default function CajaPage() {
     }
     return 0;
   })();
+
+  const selectedPrincipalCodes = useMemo(() => {
+    const pool = [...(freshInmuebles || []), ...(condominioHijos || []), ...(inmuebles as any[] || [])];
+    const codes = new Set<string>();
+    selectedRecibos.forEach((ref) => {
+      const cod = extraerCodigoInmuebleRef(ref);
+      if (!cod) return;
+      const inmObj = pool.find((i: any) => String(i?.inmueble || '').trim().toUpperCase() === cod || String(i?.cod_cont || '').trim().toUpperCase() === cod);
+      const pid = inmObj?.padre_id ? String(inmObj.padre_id).trim().toUpperCase() : '';
+      codes.add(pid || cod);
+    });
+    if (codes.size === 0 && (foundUser?.CodCont || foundUser?.cod_cont)) {
+      String(foundUser.CodCont || foundUser.cod_cont)
+        .split(/[,;\s]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+        .forEach((c) => {
+          const inmObj = pool.find((i: any) => String(i?.inmueble || '').trim().toUpperCase() === c);
+          const pid = inmObj?.padre_id ? String(inmObj.padre_id).trim().toUpperCase() : '';
+          codes.add(pid || c);
+        });
+    }
+    return Array.from(codes);
+  }, [selectedRecibos, freshInmuebles, condominioHijos, inmuebles, foundUser]);
+
+  const notasAplicablesSeleccion = useMemo(() => {
+    if (notasVigentesCaja.length === 0) return 0;
+    const selSet = new Set(selectedPrincipalCodes);
+    const suma = notasVigentesCaja.reduce((acc, n) => {
+      if (selectedRecibos.length === 0 || n.codigo === 'GENERAL' || selSet.has(n.codigo)) {
+        return acc + n.monto;
+      }
+      return acc;
+    }, 0);
+    const rounded = Math.round(suma * 100) / 100;
+    return rounded >= 1.00 ? rounded : 0;
+  }, [notasVigentesCaja, selectedPrincipalCodes, selectedRecibos.length]);
+
+  useEffect(() => {
+    if (!foundUser || notasVigentesCaja.length === 0) return;
+    setFoundUser((prev: any) => {
+      if (!prev) return prev;
+      if (Math.abs((prev.SaldoFavor || 0) - notasAplicablesSeleccion) < 0.01) return prev;
+      return { ...prev, SaldoFavor: notasAplicablesSeleccion };
+    });
+  }, [notasAplicablesSeleccion, notasVigentesCaja.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const buildNotasCreditoDistribucion = (montoUsado: number): Record<string, number> => {
+    const dist: Record<string, number> = {};
+    let restante = Math.round((Number(montoUsado) || 0) * 100) / 100;
+    if (restante <= 0.009) return dist;
+    const selSet = new Set(selectedPrincipalCodes);
+    const candidatas = notasVigentesCaja.filter(
+      (n) => selectedRecibos.length === 0 || n.codigo === 'GENERAL' || selSet.has(n.codigo)
+    );
+    for (const n of candidatas) {
+      if (restante <= 0.009) break;
+      const usa = Math.min(n.monto, restante);
+      if (usa > 0.009) {
+        dist[n.codigo] = Math.round(((dist[n.codigo] || 0) + usa) * 100) / 100;
+        restante = Math.round((restante - usa) * 100) / 100;
+      }
+    }
+    if (restante > 0.009) {
+      const fb = selectedPrincipalCodes[0] || 'GENERAL';
+      dist[fb] = Math.round(((dist[fb] || 0) + restante) * 100) / 100;
+    }
+    return dist;
+  };
 
   const totalNetoAPagar = Math.max(0, Math.round(((sumBase + sumIVA + sumMulta) - montoRetencionIVARounded + ajusteMontoAcordado - abonoPrevioAprobado - (useSaldoFavor ? (foundUser?.SaldoFavor || 0) : 0)) * 100) / 100);
 
@@ -3711,15 +3809,46 @@ export default function CajaPage() {
       }
       
       // ─ Descontar Saldo a Favor usado como descuento (fix I-6) ─
+      const notasDistPos = buildNotasCreditoDistribucion(
+        paymentMethod === 'Saldo a Favor' ? montoReal : descuentoSaldoFavor
+      );
       if (descuentoSaldoFavor > 0) {
-        const result = await descontarSaldoFavor(foundUser.Identidad, descuentoSaldoFavor, foundUser.CodCont || foundUser.cod_cont);
-        if (!result.ok) console.error('Error descontando saldo:', result.error);
+        const entriesDist = Object.entries(notasDistPos).filter(([, m]) => m > 0.009);
+        if (entriesDist.length > 0) {
+          for (const [codK, mK] of entriesDist) {
+            const result = await descontarSaldoFavor(foundUser.Identidad, mK, codK === 'GENERAL' ? undefined : codK);
+            if (!result.ok) console.error('Error descontando saldo:', result.error);
+          }
+        } else {
+          const result = await descontarSaldoFavor(foundUser.Identidad, descuentoSaldoFavor, foundUser.CodCont || foundUser.cod_cont);
+          if (!result.ok) console.error('Error descontando saldo:', result.error);
+        }
       }
 
       // ─ Pago con método Saldo a Favor: descontar el monto completo (fix I-6) ─
       if (paymentMethod === 'Saldo a Favor') {
-        const result = await descontarSaldoFavor(foundUser.Identidad, montoReal, foundUser.CodCont || foundUser.cod_cont);
-        if (!result.ok) console.error('Error al pagar con Saldo a Favor:', result.error);
+        const entriesDist = Object.entries(notasDistPos).filter(([, m]) => m > 0.009);
+        if (entriesDist.length > 0) {
+          for (const [codK, mK] of entriesDist) {
+            const result = await descontarSaldoFavor(foundUser.Identidad, mK, codK === 'GENERAL' ? undefined : codK);
+            if (!result.ok) console.error('Error al pagar con Saldo a Favor:', result.error);
+          }
+        } else {
+          const result = await descontarSaldoFavor(foundUser.Identidad, montoReal, foundUser.CodCont || foundUser.cod_cont);
+          if (!result.ok) console.error('Error al pagar con Saldo a Favor:', result.error);
+        }
+      }
+
+      if (descuentoSaldoFavor > 0 || paymentMethod === 'Saldo a Favor') {
+        let restMem = paymentMethod === 'Saldo a Favor' ? montoReal : descuentoSaldoFavor;
+        setNotasVigentesCaja(prev => prev.map(n => {
+          if (restMem <= 0.009) return n;
+          const selSetMem = new Set(selectedPrincipalCodes);
+          if (selectedRecibos.length > 0 && n.codigo !== 'GENERAL' && !selSetMem.has(n.codigo)) return n;
+          const usaMem = Math.min(n.monto, restMem);
+          restMem = Math.max(0, Math.round((restMem - usaMem) * 100) / 100);
+          return { ...n, monto: Math.max(0, Math.round((n.monto - usaMem) * 100) / 100) };
+        }).filter(n => n.monto > 0.009));
       }
 
       // Detect abono: montoDebito provided and < finalTotal, o marcado como abono/pago multiple
@@ -4005,8 +4134,10 @@ export default function CajaPage() {
         const contribuyenteFinalPago = (inmPagoSeleccionado?.contribuyente && (!isCondominio || esCondoLocalIndividual) && !esPlaceholderNombre(inmPagoSeleccionado.contribuyente))
           ? inmPagoSeleccionado.contribuyente
           : foundUser.Contribuyente;
-        const codInmuebleFinal = inmPagoSeleccionado?.inmueble || inmPagoSeleccionado?.cod_cont || undefined;
+        const codInmueblePrimaryPos = selectedPrincipalCodes[0] || inmPagoSeleccionado?.inmueble || inmPagoSeleccionado?.cod_cont || undefined;
+        const codInmuebleFinal = (selectedPrincipalCodes.length > 0 ? selectedPrincipalCodes.join(', ') : codInmueblePrimaryPos) || undefined;
         const totalSaldoUsado = paymentMethod === 'Saldo a Favor' ? montoReal : descuentoSaldoFavor;
+        const notasDistDetallePos = totalSaldoUsado > 0 ? buildNotasCreditoDistribucion(totalSaldoUsado) : {};
 
         const cuotasEnriquecidas = selectedCuotas.map(sc => {
           const cq = cuotas.find(q => q.convId === sc.convId && q.cuotaId === sc.cuotaId);
@@ -4061,7 +4192,7 @@ export default function CajaPage() {
         const fullDetalles: any = {
           contribuyente: contribuyenteFinalPago,
           contribuyente_nombre: contribuyenteFinalPago,
-          codigo_inmueble: codInmuebleFinal,
+          codigo_inmueble: codInmueblePrimaryPos,
           cod_inmueble: codInmuebleFinal,
           ...(isCondominio ? {
             modo: condominioModo === 'Local' ? 'CONTRIBUYENTE' : 'CONDOMINIO',
@@ -4114,6 +4245,7 @@ export default function CajaPage() {
           saldo_usado: totalSaldoUsado > 0 ? totalSaldoUsado : undefined,
           descuento_saldo_favor: totalSaldoUsado > 0 ? totalSaldoUsado : undefined,
           saldo_favor_usado: totalSaldoUsado > 0 ? totalSaldoUsado : undefined,
+          ...(totalSaldoUsado > 0 && Object.keys(notasDistDetallePos).length > 0 ? { notas_credito_por_inmueble: notasDistDetallePos } : {}),
           abono_previo_descontado: abonoPrevioAprobado > 0 ? abonoPrevioAprobado : undefined,
           monto_factura: esAbonoDebito ? montoReal : ((realMontoRetencionIVA > 0) ? totalFacturaBruto : totalConImpuestos), // Si es abono parcial, no asignar el total del mes hasta completar
           monto_neto_factura: paymentMethod === 'Saldo a Favor' ? 0 : finalTotal,
@@ -4190,6 +4322,7 @@ export default function CajaPage() {
             detalles: params.baseDetalles,
           }];
           if (
+            !dividirFacturasPorCodigo ||
             isCondominio ||
             actividadesAuthUnlocked ||
             params.esAbonoFlag ||
@@ -5039,7 +5172,9 @@ export default function CajaPage() {
         const contribuyenteFinalT = (inmPagoT?.contribuyente && !isCondominio && !esPlaceholderNombre(inmPagoT.contribuyente))
           ? inmPagoT.contribuyente
           : foundUser.Contribuyente;
-        const codInmuebleT = inmPagoT?.inmueble || inmPagoT?.cod_cont || undefined;
+        const codInmueblePrimaryT = selectedPrincipalCodes[0] || inmPagoT?.inmueble || inmPagoT?.cod_cont || undefined;
+        const codInmuebleT = (selectedPrincipalCodes.length > 0 ? selectedPrincipalCodes.join(', ') : codInmueblePrimaryT) || undefined;
+        const notasDistDetalleT = descuentoSaldoFavor > 0 ? buildNotasCreditoDistribucion(descuentoSaldoFavor) : {};
 
         const fpsListT: any[] = [];
         const pagosAgregadosPreviosT: any[] = [];
@@ -5168,7 +5303,7 @@ export default function CajaPage() {
         const detallesTransferenciaObj: any = {
           contribuyente: contribuyenteFinalT,
           contribuyente_nombre: contribuyenteFinalT,
-          codigo_inmueble: codInmuebleT,
+          codigo_inmueble: codInmueblePrimaryT,
           cod_inmueble: codInmuebleT,
           recibos: digitalRecibosT,
           montos: digitalMontosT,
@@ -5193,6 +5328,7 @@ export default function CajaPage() {
           monto_abonado: esAbono ? montoReal : undefined,
           total_seleccionado: totalBs,
           saldo_usado: descuentoSaldoFavor,
+          ...(descuentoSaldoFavor > 0 && Object.keys(notasDistDetalleT).length > 0 ? { notas_credito_por_inmueble: notasDistDetalleT } : {}),
           abono_previo_descontado: abonoPrevioAprobado > 0 ? abonoPrevioAprobado : undefined,
           formasPago: fpsListT.length > 0 ? fpsListT : undefined,
           ...(pagosAgregadosPreviosT.length > 0 ? {
@@ -5314,6 +5450,7 @@ export default function CajaPage() {
           detalles: detallesTransferenciaObj
         }];
         if (
+          dividirFacturasPorCodigo &&
           !isCondominio &&
           !actividadesAuthUnlocked &&
           !esAbono &&
@@ -6579,8 +6716,8 @@ export default function CajaPage() {
                         const clusterInmCodes = cluster.inms.map((i: any) => i.inmueble);
                         const clusterInmIds = cluster.inms.map((i: any) => i.id).filter(Boolean);
                         const clusterRecibos = recibos.filter((r: any) => {
-                          if (r.referencia?.startsWith('RECIB-HIST-')) return clusterInmCodes.includes(r.referencia.split('-')[2]);
-                          if (r.referencia?.startsWith('CM-')) return clusterInmCodes.some((code: string) => r.referencia.includes(code));
+                          const cExt = extraerCodigoInmuebleRef(r.referencia);
+                          if (cExt) return clusterInmCodes.includes(cExt);
                           return clusterInmCodes.some((code: string) => (r.referencia || '').includes(code));
                         });
 
@@ -6614,8 +6751,8 @@ export default function CajaPage() {
 
                           // Ver si esta actividad tiene sus recibos marcados
                           const inmRecibos = clusterRecibos.filter((r: any) => {
-                            if (r.referencia?.startsWith('RECIB-HIST-')) return r.referencia.split('-')[2] === inm.inmueble;
-                            if (r.referencia?.startsWith('CM-')) return r.referencia.includes(inm.inmueble);
+                            const cExt = extraerCodigoInmuebleRef(r.referencia);
+                            if (cExt) return cExt === inm.inmueble;
                             return (r.referencia || '').includes(inm.inmueble);
                           });
                           const inmRecibosSelectable = inmRecibos.filter((r: any) => !isItemPending(r.referencia));
@@ -6649,6 +6786,13 @@ export default function CajaPage() {
                             isActSelected
                           };
                         });
+
+                        const selectableActivitiesCount = activitiesCalc.filter(
+                          (a: any) => !a.isActPagada && !a.isActEnVerificacion && !isTerrenoInm(a.inm)
+                        ).length;
+                        const allVerifCluster = activitiesCalc.length > 0 && activitiesCalc.every(
+                          (a: any) => a.isActPagada || a.isActEnVerificacion || isTerrenoInm(a.inm)
+                        ) && activitiesCalc.some((a: any) => a.isActEnVerificacion);
 
                         // ¿Están las actividades de este local unificadas?
                         const isUnifiedSelected = hasMultiple && selectedActivitiesCount > 1;
@@ -6700,46 +6844,89 @@ export default function CajaPage() {
                                 </div>
 
                                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                                  {!actividadesAuthUnlocked ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => requerirClaveSeleccionActividades(() => {})}
-                                      className="flex items-center gap-1 text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-lg shadow-xs transition-all cursor-pointer"
-                                    >
-                                      <Lock className="w-3 h-3" /> Seleccionar Actividades
-                                    </button>
-                                  ) : (
-                                    <span className="flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-1 rounded-lg">
-                                      🔓 Selección por Actividad Activa
+                                  {selectableActivitiesCount === 0 ? (
+                                    <span className={`flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-lg border ${allVerifCluster ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                                      {allVerifCluster ? '⏳ En Verificación' : '✓ Local Solvente (Sin deuda pendiente)'}
                                     </span>
+                                  ) : (
+                                    <>
+                                      {!actividadesAuthUnlocked ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => requerirClaveSeleccionActividades(() => {})}
+                                          className="flex items-center gap-1 text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-lg shadow-xs transition-all cursor-pointer"
+                                        >
+                                          <Lock className="w-3 h-3" /> Seleccionar Actividades
+                                        </button>
+                                      ) : (
+                                        <>
+                                          <span className="flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-1 rounded-lg">
+                                            🔓 Selección por Actividad Activa
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (isCondominio) {
+                                                setSelectedRecibos([]);
+                                                setCondominioModo('Local');
+                                                if (selectedActivitiesCount > 0) {
+                                                  setSelectedHijos(prev => prev.filter(id => !clusterInmIds.includes(id)));
+                                                } else {
+                                                  const selectableIds = activitiesCalc.filter((a: any) => !a.isActPagada && !a.isActEnVerificacion).map((a: any) => a.inm.id).filter(Boolean);
+                                                  setSelectedHijos(prev => Array.from(new Set([...prev, ...selectableIds])));
+                                                }
+                                              } else {
+                                                const selectableClusterRefs = activitiesCalc.flatMap((a: any) => a.inmRecibosSelectable.map((r: any) => r.referencia));
+                                                if (selectedActivitiesCount > 0) {
+                                                  setSelectedRecibos(prev => prev.filter((ref: string) => !selectableClusterRefs.includes(ref)));
+                                                } else {
+                                                  setSelectedRecibos(prev => Array.from(new Set([...prev, ...selectableClusterRefs])));
+                                                }
+                                              }
+                                            }}
+                                            className="text-[10px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 px-2 py-1 rounded-lg cursor-pointer transition-all"
+                                          >
+                                            {selectedActivitiesCount > 0 ? 'Desmarcar todas' : 'Marcar todas'}
+                                          </button>
+                                        </>
+                                      )}
+                                      {/* Botón Marcar Todo el Local / Condominio */}
+                                      <label className="flex items-center gap-1.5 cursor-pointer text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg shadow-sm transition-all shrink-0">
+                                        <input 
+                                          type="checkbox"
+                                          checked={isAllClusterSelected}
+                                          onChange={(e) => {
+                                            const nextChecked = e.target.checked;
+                                            const runClusterToggle = () => {
+                                              if (isCondominio) {
+                                                setSelectedRecibos([]);
+                                                setCondominioModo('Local');
+                                                if (nextChecked) {
+                                                  setSelectedHijos(prev => Array.from(new Set([...prev, ...clusterInmIds])));
+                                                } else {
+                                                  setSelectedHijos(prev => prev.filter(id => !clusterInmIds.includes(id)));
+                                                }
+                                              } else {
+                                                const allClusterRefs = activitiesCalc.flatMap((a: any) => a.inmRecibosSelectable.map((r: any) => r.referencia));
+                                                if (nextChecked) {
+                                                  setSelectedRecibos(prev => Array.from(new Set([...prev, ...allClusterRefs])));
+                                                } else {
+                                                  setSelectedRecibos(prev => prev.filter((ref: string) => !allClusterRefs.includes(ref)));
+                                                }
+                                              }
+                                            };
+                                            if (hasMultiple && !isCondominio) {
+                                              requerirClaveSeleccionActividades(runClusterToggle);
+                                            } else {
+                                              runClusterToggle();
+                                            }
+                                          }}
+                                          className="w-3.5 h-3.5 text-emerald-600 rounded border-white focus:ring-emerald-500"
+                                        />
+                                        Seleccionar
+                                      </label>
+                                    </>
                                   )}
-                                {/* Botón Marcar Todo el Local / Condominio */}
-                                <label className="flex items-center gap-1.5 cursor-pointer text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg shadow-sm transition-all shrink-0">
-                                  <input 
-                                    type="checkbox"
-                                    checked={isAllClusterSelected}
-                                    onChange={(e) => {
-                                      if (isCondominio) {
-                                        if (e.target.checked) {
-                                          setSelectedHijos(Array.from(new Set([...selectedHijos, ...clusterInmIds])));
-                                          setCondominioModo('Local');
-                                        } else {
-                                          setSelectedHijos(selectedHijos.filter(id => !clusterInmIds.includes(id)));
-                                        }
-                                      } else {
-                                        const allClusterRefs = clusterRecibos.map((r: any) => r.referencia);
-                                        const otherSelected = selectedRecibos.filter((ref: string) => !allClusterRefs.includes(ref));
-                                        if (e.target.checked) {
-                                          setSelectedRecibos([...otherSelected, ...allClusterRefs]);
-                                        } else {
-                                          setSelectedRecibos(otherSelected);
-                                        }
-                                      }
-                                    }}
-                                    className="w-3.5 h-3.5 text-emerald-600 rounded border-white focus:ring-emerald-500"
-                                  />
-                                  Seleccionar
-                                </label>
                                 </div>
                               </div>
 
@@ -6762,9 +6949,10 @@ export default function CajaPage() {
                                             const nextChecked = e.target.checked;
                                             requerirClaveSeleccionActividades(() => {
                                               if (isCondominio) {
+                                                setSelectedRecibos([]);
+                                                setCondominioModo('Local');
                                                 if (nextChecked) {
                                                   if (inm.id) setSelectedHijos(prev => Array.from(new Set([...prev, inm.id])));
-                                                  setCondominioModo('Local');
                                                 } else {
                                                   if (inm.id) setSelectedHijos(prev => prev.filter(id => id !== inm.id));
                                                 }
@@ -8353,6 +8541,18 @@ export default function CajaPage() {
                 <div className="mt-1 inline-flex items-center gap-1.5 bg-amber-100 text-amber-900 text-xs font-bold px-2.5 py-1 rounded-md border border-amber-300">
                   <span>⚠️ Agente de Retención — Aplica retención sobre comercios autorizados (Bs. {formatBs(sumIVARetencionable)} de IVA)</span>
                 </div>
+              )}
+
+              {!isCondominio && !isPagoMultiple && selectedPrincipalCodes.length > 1 && (
+                <label className="mt-2 flex items-center gap-2 bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-md px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={dividirFacturasPorCodigo}
+                    onChange={(e) => setDividirFacturasPorCodigo(e.target.checked)}
+                    className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300"
+                  />
+                  <span>Dividir en facturas separadas por código independiente ({selectedPrincipalCodes.length} códigos)</span>
+                </label>
               )}
 
               {ivaPercent > 0 && sumIVA > 0 && (

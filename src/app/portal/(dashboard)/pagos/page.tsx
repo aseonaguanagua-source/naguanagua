@@ -1552,10 +1552,17 @@ export default function DondePagarPage() {
     const codigosSeleccionados = Array.from(new Set(
       selectedReceiptRefs
         .map(ref => {
-          const m = String(ref).match(/^(?:RECIB-HIST|CM|MULTA)-([A-Za-z0-9]+?)(?:-M\d+|-\d{2}-\d{4})?$/i);
+          const m = String(ref).match(/^(?:RECIB-HIST|CM|MULTA|RECIB-DEUDA)-(.+?)(?:-M\d+|-\d{2}-\d{4})?$/i);
           return m ? m[1].toUpperCase() : '';
         })
         .filter(Boolean)
+    ));
+    const codigosPrincipalesSeleccionados = Array.from(new Set(
+      codigosSeleccionados.map((cod) => {
+        const inm = userInms.find((i: any) => String(i.inmueble || '').trim().toUpperCase() === cod);
+        const pid = inm?.padre_id ? String(inm.padre_id).trim().toUpperCase() : '';
+        return pid || cod;
+      })
     ));
     const deudaPreviaSnapshot = userInms
       .filter((i: any) => codigosSeleccionados.length === 0 || codigosSeleccionados.includes(String(i.inmueble || '').toUpperCase()))
@@ -1589,7 +1596,7 @@ export default function DondePagarPage() {
           montos: montosPorRecibo,
           deuda_previa: deudaPreviaSnapshot,
           periodos_pagados: periodosPagadosTexto,
-          cod_inmueble: codigosSeleccionados.join(', '),
+          cod_inmueble: (codigosPrincipalesSeleccionados.length > 0 ? codigosPrincipalesSeleccionados : codigosSeleccionados).join(', '),
           referencia: transferenciasSubidas[0]?.referencia || formData.referencia,
           banco: transferenciasSubidas[0]?.banco || formData.bancoOrigen,
           bancoDestino: transferenciasSubidas[0]?.bancoDestino || formData.bancoDestino,

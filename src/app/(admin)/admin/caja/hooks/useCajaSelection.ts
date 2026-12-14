@@ -68,13 +68,18 @@ export function useCajaSelection({
       const currentR = recibos.find((r: any) => r.referencia === ref);
       if (!currentR) return;
 
-      // Identificar el inmueble del recibo tocado
-      const parts = ref.split('-');
-      let currentInmId: string | null = parts.length > 2 ? parts[2] : (ref.startsWith('MULTA-') ? parts[1] : null);
-      if (ref.startsWith('CM-')) {
-        currentInmId =
-          userInms.find((i: any) => ref.includes(i.inmueble))?.inmueble ?? null;
-      }
+      // Identificar el inmueble del recibo tocado (soporta códigos con guiones)
+      const extractInmFromRef = (rRef: string): string | null => {
+        const s = String(rRef || '');
+        const mHist = s.match(/^RECIB-HIST-(.+)-M\d+$/i);
+        if (mHist) return mHist[1];
+        const mMulta = s.match(/^MULTA-(.+?)(?:-M\d+)?$/i);
+        if (mMulta) return mMulta[1];
+        const mDeuda = s.match(/^RECIB-DEUDA-(.+)$/i);
+        if (mDeuda) return mDeuda[1];
+        return userInms.find((i: any) => i.inmueble && s.includes(i.inmueble))?.inmueble ?? null;
+      };
+      const currentInmId = extractInmFromRef(ref);
 
       const currentInm = userInms.find((i: any) => i.inmueble === currentInmId);
       let refsToToggle = [ref];
@@ -102,14 +107,10 @@ export function useCajaSelection({
         const mMatch = ref.match(/-M(\d+)$/);
         const monthSuffix = mMatch ? mMatch[0] : null;
 
-        const companionRefs = recibos
+          const companionRefs = recibos
           .filter((r: any) => {
             if (r.referencia === ref) return false;
-            const rParts = r.referencia.split('-');
-            const rInm =
-              rParts.length > 2
-                ? rParts[2]
-                : userInms.find((i: any) => r.referencia.includes(i.inmueble))?.inmueble ?? '';
+            const rInm = extractInmFromRef(r.referencia) || '';
             if (!peerInmCodes.includes(rInm)) return false;
 
             if (monthSuffix && r.referencia.endsWith(monthSuffix)) return true;
@@ -135,12 +136,11 @@ export function useCajaSelection({
         refsToToggle.forEach((tRef) => {
           const cIdx = sortedRecibos.findIndex((r: any) => r.referencia === tRef);
           if (cIdx !== -1) {
-            const refParts = tRef.split('-');
-            const inmuebleId = refParts.length >= 3 ? `${refParts[1]}-${refParts[2]}` : null;
-            if (inmuebleId) {
+            const tInmCode = extractInmFromRef(tRef);
+            if (tInmCode) {
               const subs = sortedRecibos
                 .slice(cIdx)
-                .filter((r: any) => (r.referencia || '').includes(inmuebleId))
+                .filter((r: any) => extractInmFromRef(r.referencia) === tInmCode)
                 .map((r: any) => r.referencia);
               toRemove = [...toRemove, ...subs];
             } else {
@@ -154,12 +154,11 @@ export function useCajaSelection({
         for (const tRef of refsToToggle) {
           const cIdx = sortedRecibos.findIndex((r: any) => r.referencia === tRef);
           if (cIdx !== -1) {
-            const refParts = tRef.split('-');
-            const inmuebleId = refParts.length >= 3 ? `${refParts[1]}-${refParts[2]}` : null;
-            if (inmuebleId) {
+            const tInmCode = extractInmFromRef(tRef);
+            if (tInmCode) {
               const previousSameInmueble = sortedRecibos
                 .slice(0, cIdx)
-                .filter((r: any) => (r.referencia || '').includes(inmuebleId))
+                .filter((r: any) => extractInmFromRef(r.referencia) === tInmCode)
                 .map((r: any) => r.referencia);
               const missingPrevious = previousSameInmueble.some(
                 (pr) => !selectedRecibos.includes(pr) && !refsToToggle.includes(pr) && !isItemPending(pr)
@@ -169,7 +168,7 @@ export function useCajaSelection({
                 // contribuyente debe poder pagar el MES EN CURSO (el último recibo del inmueble).
                 const posteriores = sortedRecibos
                   .slice(cIdx + 1)
-                  .filter((r: any) => (r.referencia || '').includes(inmuebleId));
+                  .filter((r: any) => extractInmFromRef(r.referencia) === tInmCode);
                 const esMesEnCurso = posteriores.length === 0;
                 if (!(esMesEnCurso && confirm(
                   'Este inmueble tiene meses anteriores pendientes.\n\n' +

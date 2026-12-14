@@ -684,22 +684,42 @@ export async function POST(req: Request) {
               : [];
 
             if (entriesInm.length > 0) {
+              let restauradoEntries = 0;
               for (const [codInmKey, mVal] of entriesInm) {
                 const mNum = Math.round((parseFloat(String(mVal || 0)) || 0) * 100) / 100;
                 const codLimpio = String(codInmKey || '').trim().toUpperCase();
                 if (mNum > 0 && identRest) {
                   await restaurarSaldoFavorAplicado(identRest, mNum, codLimpio || undefined, sb, yaRestauroInmSaldo);
+                  restauradoEntries = Math.round((restauradoEntries + mNum) * 100) / 100;
                 }
               }
+              const faltante = Math.round((saldoUsadoEnPago - restauradoEntries) * 100) / 100;
+              if (faltante > 0.01 && identRest) {
+                await restaurarSaldoFavorAplicado(identRest, faltante, undefined, sb, yaRestauroInmSaldo);
+              }
             } else if (identRest) {
-              const codUnico = String(
-                detP?.codigo_condominio ||
-                detP?.condominio?.codigo ||
-                detP?.cod_inmueble ||
-                detP?.codigo_inmueble ||
-                actualP.cod_inmueble ||
-                ''
-              ).trim().toUpperCase() || undefined;
+              const codTokensSet = new Set<string>();
+              const rawCods = [
+                detP?.codigo_condominio,
+                detP?.condominio?.codigo,
+                detP?.cod_inmueble,
+                detP?.codigo_inmueble,
+                actualP.cod_inmueble,
+              ].filter(Boolean);
+              rawCods.forEach((raw: any) => {
+                String(raw).split(/[,;\s]+/).forEach((tok) => {
+                  const clean = tok.trim().toUpperCase();
+                  if (clean) codTokensSet.add(clean);
+                });
+              });
+              if (Array.isArray(detP?.recibos)) {
+                detP.recibos.forEach((ref: any) => {
+                  const s = String(ref || '').trim();
+                  const m = s.match(/^RECIB-HIST-(.+)-M\d+$/i) || s.match(/^RECIB-DEUDA-(.+)$/i) || s.match(/^MULTA-(.+?)(?:-M\d+)?$/i);
+                  if (m && m[1]) codTokensSet.add(m[1].trim().toUpperCase());
+                });
+              }
+              const codUnico = Array.from(codTokensSet).join(', ') || undefined;
               await restaurarSaldoFavorAplicado(identRest, saldoUsadoEnPago, codUnico, sb, yaRestauroInmSaldo);
             }
             d.nota_credito_restaurada = true;

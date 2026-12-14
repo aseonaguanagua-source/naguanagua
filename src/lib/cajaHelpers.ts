@@ -180,20 +180,12 @@ export const getUserInmuebles = (
   };
 
   // Si se buscó por un código específico que es actividad hija (tiene padre_id), resolver también su contenedor padre
-  // SOLO si el contenedor padre realmente consolida la tarifa de sus hijos (mismo local multi-actividad)
-  // y no cuando son locales independientes (ej. J-075377745 con 16 locales distintos).
+  // (sanitizeNAParentLinks ya desacopló previamente vínculos padre_id falsos entre direcciones distintas).
   let parentOfSCode = '';
   if (sCode) {
     const searchedObj = source.find((x: any) => String(x.inmueble || '').toUpperCase() === sCode);
     if (searchedObj && (searchedObj as any).padre_id) {
-      const candidatePid = String((searchedObj as any).padre_id).trim().toUpperCase();
-      const parentObj = source.find((x: any) => String(x.inmueble || '').toUpperCase() === candidatePid);
-      const siblings = source.filter((x: any) => isActivo(x) && String((x as any).padre_id || '').trim().toUpperCase() === candidatePid);
-      const sumSiblingsMmv = siblings.reduce((s, x: any) => s + (parseFloat(String(x.mmv_mes || 0)) || 0), 0);
-      const pMmv = parentObj ? (parseFloat(String((parentObj as any).mmv_mes || 0)) || 0) : 0;
-      if (!parentObj || pMmv === 0 || Math.abs(pMmv - sumSiblingsMmv) < 0.25) {
-        parentOfSCode = candidatePid;
-      }
+      parentOfSCode = String((searchedObj as any).padre_id).trim().toUpperCase();
     }
   }
 
@@ -223,13 +215,7 @@ export const getUserInmuebles = (
       const pCode = String((i as any).condominio_padre_id || '').toUpperCase();
       const nCode = String((i as any).padre_id || '').toUpperCase();
       if (iCode === sCode || pCode === sCode) return true;
-      if (nCode === sCode) {
-        const parentObj = source.find((x: any) => String(x.inmueble || '').toUpperCase() === sCode);
-        const siblings = source.filter((x: any) => isActivo(x) && String((x as any).padre_id || '').trim().toUpperCase() === sCode);
-        const sumSiblingsMmv = siblings.reduce((s, x: any) => s + (parseFloat(String(x.mmv_mes || 0)) || 0), 0);
-        const pMmv = parentObj ? (parseFloat(String((parentObj as any).mmv_mes || 0)) || 0) : 0;
-        if (!parentObj || pMmv === 0 || Math.abs(pMmv - sumSiblingsMmv) < 0.25) return true;
-      }
+      if (nCode === sCode) return true;
       if (parentOfSCode && (iCode === parentOfSCode || nCode === parentOfSCode)) return true;
       return false;
     }
@@ -358,24 +344,12 @@ export function clusterInmueblesByLocal(userInms: InmuebleBasic[]): Map<string, 
   const activeInms = sanitizeNAParentLinks((userInms || []).filter(isActivo));
   const clusters: Array<{ localId: string; label: string; direccion: string; inms: InmuebleBasic[] }> = [];
 
-  // Verificar cuáles contenedores padre_id realmente unifican un mismo local (suma de MMV coincide o padre tiene MMV 0)
+  // Todo padre_id que sobrevivió a sanitizeNAParentLinks pertenece al mismo local unificado
   const validPadreIds = new Set<string>();
-  const padreGroups = new Map<string, InmuebleBasic[]>();
   for (const inm of activeInms) {
     const pid = String((inm as any).padre_id || '').trim().toUpperCase();
-    if (pid) {
-      if (!padreGroups.has(pid)) padreGroups.set(pid, []);
-      padreGroups.get(pid)!.push(inm);
-    }
+    if (pid) validPadreIds.add(pid);
   }
-  padreGroups.forEach((children, pid) => {
-    const parentObj = activeInms.find((x: any) => String(x.inmueble || '').trim().toUpperCase() === pid);
-    const pMmv = parentObj ? (parseFloat(String((parentObj as any).mmv_mes || 0)) || 0) : 0;
-    const sumMmv = children.reduce((s, x: any) => s + (parseFloat(String(x.mmv_mes || 0)) || 0), 0);
-    if (!parentObj || pMmv === 0 || Math.abs(pMmv - sumMmv) < 0.25) {
-      validPadreIds.add(pid);
-    }
-  });
 
   for (const inm of activeInms) {
     const rawDir = (inm.direccion || '').trim();
