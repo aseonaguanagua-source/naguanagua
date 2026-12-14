@@ -9,7 +9,10 @@ export async function actualizarPago(
   opciones: { soloSiEstado?: string } = {},
 ): Promise<void> {
   const ls = typeof window !== 'undefined' ? window.localStorage : null;
-  const usuario = ls?.getItem('adminUser') || '';
+  let usuario = ls?.getItem('adminUser') || '';
+  if (!usuario && ls) {
+    try { usuario = JSON.parse(ls.getItem('admin_user_data') || '{}')?.usuario || ''; } catch {}
+  }
   const r = await fetch('/api/admin/pagos/actualizar', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

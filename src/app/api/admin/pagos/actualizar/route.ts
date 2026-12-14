@@ -36,12 +36,22 @@ export async function POST(req: Request) {
     inFlightPaymentIds.add(pid);
     lockAcquiredId = pid;
 
-    const u = String(usuario || '').trim();
-    if (!u) return NextResponse.json({ error: 'Usuario no autorizado. Vuelva a iniciar sesión.' }, { status: 403 });
-    let { data: trab } = await sb.from('trabajadores').select('usuario, nombre, estado').ilike('usuario', u).limit(1);
-    if (!trab?.length) ({ data: trab } = await sb.from('trabajadores').select('usuario, nombre, estado').ilike('nombre', u).limit(1));
+    const rawU = String(usuario || '').trim();
+    if (!rawU) return NextResponse.json({ error: 'Usuario no autorizado. Vuelva a iniciar sesión.' }, { status: 403 });
+    let cleanU = rawU;
+    if (cleanU.includes('(')) cleanU = cleanU.split('(')[1].replace(')', '').trim();
+    cleanU = cleanU.replace(/^[a-z]{1,2}-/i, '').trim();
+    const superAdminUsers = new Set(['admin', 'administrador', 'dzara', 'isamar', 'raquel', 'nell']);
+    const esSuperAdmin = superAdminUsers.has(cleanU.toLowerCase()) || superAdminUsers.has(rawU.toLowerCase());
+    let { data: trab } = await sb.from('trabajadores').select('usuario, nombre, estado').ilike('usuario', cleanU).limit(1);
+    if (!trab?.length) ({ data: trab } = await sb.from('trabajadores').select('usuario, nombre, estado').ilike('nombre', cleanU).limit(1));
+    if (!trab?.length && cleanU !== rawU) {
+      ({ data: trab } = await sb.from('trabajadores').select('usuario, nombre, estado').ilike('usuario', rawU).limit(1));
+    }
     const t = trab?.[0];
-    if (!t || String(t.estado || 'Activo').toLowerCase() !== 'activo') return NextResponse.json({ error: 'Usuario no autorizado. Vuelva a iniciar sesión.' }, { status: 403 });
+    if (!esSuperAdmin && (!t || String(t.estado || 'Activo').toLowerCase() !== 'activo')) {
+      return NextResponse.json({ error: 'Usuario no autorizado. Vuelva a iniciar sesión.' }, { status: 403 });
+    }
 
     const upd: Record<string, any> = {};
     for (const k of PERMITIDOS) if (k in cambios) upd[k] = cambios[k];
@@ -484,7 +494,7 @@ export async function POST(req: Request) {
                 if (unitCandidates.length > 0) {
                   const { data: unitsFound } = await sb
                     .from('condominio_unidades')
-                    .select('id, inmueble')
+                    .select('id, inmueble, padre_unidad_id, multa_meses')
                     .in('inmueble', unitCandidates)
                     .neq('estado', 'Eliminada');
                   if (unitsFound && unitsFound.length > 0) {
@@ -494,13 +504,44 @@ export async function POST(req: Request) {
                       .select('inmueble, meses_deuda')
                       .in('inmueble', uCods)
                       .neq('estado', 'Eliminado');
+                    const prevByCod = new Map<string, any>();
+                    for (const pItem of prevLista) {
+                      const k = String(pItem?.inmueble || '').trim().toUpperCase();
+                      if (k) prevByCod.set(k, pItem);
+                    }
+                    const padresUnidadAfectados = new Set<string>();
+                    for (const uF of unitsFound) {
+                      if (uF?.padre_unidad_id) padresUnidadAfectados.add(uF.padre_unidad_id);
+                    }
                     for (const iu of inmsUnits || []) {
+                      const codIu = String(iu.inmueble || '').trim().toUpperCase();
                       const mU = Math.max(0, parseInt(String(iu.meses_deuda ?? 0), 10) || 0);
                       const desdeU = pendienteDesdeParaMeses(mU);
+                      const prevItem = prevByCod.get(codIu);
+                      const multaMesesU = (detMerged.sin_multas === true || (prevItem && Number(prevItem.multa_bs || 0) <= 0.01))
+                        ? 0
+                        : Math.max(0, mU - 1);
                       await sb.from('condominio_unidades').update({
                         aseo_pendiente_desde: desdeU,
-                        multa_meses: Math.max(0, mU - 1),
+                        multa_meses: multaMesesU,
                       }).eq('inmueble', iu.inmueble).neq('estado', 'Eliminada');
+                    }
+                    for (const pUid of padresUnidadAfectados) {
+                      const { data: hijosU } = await sb
+                        .from('condominio_unidades')
+                        .select('aseo_pendiente_desde, multa_meses, estado')
+                        .eq('padre_unidad_id', pUid)
+                        .neq('estado', 'Eliminada');
+                      const hijosAct = (hijosU || []).filter((h: any) => h.estado === 'Activa' || h.estado === 'Activo');
+                      if (hijosAct.length > 0) {
+                        const fechas = hijosAct.map((h: any) => h.aseo_pendiente_desde).filter(Boolean).sort();
+                        const minDesde = fechas.length > 0 ? fechas[0] : null;
+                        const maxMultas = Math.max(0, ...hijosAct.map((h: any) => Number(h.multa_meses || 0)));
+                        await sb.from('condominio_unidades').update({
+                          aseo_pendiente_desde: minDesde,
+                          multa_meses: maxMultas,
+                        }).eq('id', pUid);
+                      }
                     }
                   }
                 }

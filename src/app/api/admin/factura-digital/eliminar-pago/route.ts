@@ -4,6 +4,7 @@ import { extraerCodigoInmueble, parseDetalles } from '@/lib/documentoPago';
 import { calcularMensualidad } from '@/lib/calculos';
 import { descontarSaldoFavor } from '@/lib/saldoFavor';
 import { anularRetencionesDePago } from '@/lib/retencionFlujo';
+import { pendienteDesdeParaMeses } from '@/lib/condominios/motor';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,8 +26,8 @@ export async function POST(req: Request) {
     // 1. Solo administrador
     const u = String(usuario || '').trim().toLowerCase();
     let cleanU = u;
-    if (cleanU.includes('(')) cleanU = cleanU.split('(')[0].trim();
-    if (cleanU.includes('-')) cleanU = cleanU.split('-').pop()!.trim();
+    if (cleanU.includes('(')) cleanU = cleanU.split('(')[1].replace(')', '').trim();
+    cleanU = cleanU.replace(/^[a-z]{1,2}-/i, '').trim();
     const safeU = u.replace(/[,()]/g, ' ').trim();
     const safeCleanU = cleanU.replace(/[,()]/g, ' ').trim();
 
@@ -36,7 +37,8 @@ export async function POST(req: Request) {
       .limit(1)
       .maybeSingle();
 
-    const esAdmin = (u === 'dzara' || cleanU === 'dzara' || cleanU === 'isamar' || cleanU === 'raquel') || 
+    const superAdmins = new Set(['dzara', 'admin', 'administrador', 'isamar', 'raquel', 'nell']);
+    const esAdmin = superAdmins.has(u) || superAdmins.has(cleanU) ||
       (!!trab && (trab.rol === 'Administrador' || trab.rol === 'Super Administrador') && String(trab.estado || 'Activo').toLowerCase() === 'activo');
     if (!esAdmin) return NextResponse.json({ error: 'Solo un administrador puede eliminar pagos.' }, { status: 403 });
     if (confirmar && String(motivo || '').trim().length < 5) return NextResponse.json({ error: 'Escriba el motivo de la eliminación.' }, { status: 400 });
@@ -45,8 +47,14 @@ export async function POST(req: Request) {
     const { data: pago, error: ePago } = await supabase.from('pagos_reportados').select('*').eq('id', pagoId).maybeSingle();
     if (ePago || !pago) return NextResponse.json({ error: 'El pago no existe (¿ya fue eliminado?).' }, { status: 404 });
     const det = parseDetalles(pago.detalles);
-    if (det?.factura_digital?.emitida) {
-      return NextResponse.json({ error: `Este pago ya tiene la factura N° ${det.factura_digital.numero || ''} emitida en The Factory HKA. Primero anúlela y luego elimine el pago.` }, { status: 409 });
+    const tieneFacturaFiscalActiva = Boolean(
+      det?.factura_digital?.emitida &&
+      !det?.factura_digital?.anulada &&
+      !det?.factura_digital?.nota_credito &&
+      !det?.nota_credito_digital
+    );
+    if (tieneFacturaFiscalActiva) {
+      return NextResponse.json({ error: `Este pago ya tiene la factura N° ${det.factura_digital.numero_documento || det.factura_digital.numero || det.factura_digital.numero_control || ''} activa en The Factory HKA. Primero anúlela con Nota de Crédito y luego devuelva el pago.` }, { status: 409 });
     }
 
     const recibos: string[] = Array.isArray(det.recibos) ? det.recibos : [];
@@ -229,9 +237,74 @@ export async function POST(req: Request) {
     if (eAud) return NextResponse.json({ error: `No se pudo guardar el respaldo en auditoría: ${eAud.message}. No se eliminó nada.` }, { status: 500 });
 
     // 7. Restablecer deuda
+    const padresInmAfectados = new Set<string>();
+    const codsInmRestaurados = new Set<string>();
     for (const c of cambios) {
       const { error } = await supabase.from('inmuebles').update(c.despues).eq('id', c.id);
       if (error) return NextResponse.json({ error: `Falló al restablecer ${c.inmueble}: ${error.message}. El pago NO se eliminó; el respaldo quedó en auditoría.` }, { status: 500 });
+      if (c.inmueble) codsInmRestaurados.add(String(c.inmueble).trim().toUpperCase());
+      const actInm = actuales.get(c.id);
+      if (actInm?.padre_id) padresInmAfectados.add(String(actInm.padre_id).trim().toUpperCase());
+    }
+    for (const pCod of padresInmAfectados) {
+      const { data: hijosInm } = await supabase
+        .from('inmuebles')
+        .select('meses_deuda')
+        .eq('padre_id', pCod)
+        .neq('estado', 'Eliminado');
+      if (hijosInm && hijosInm.length > 0) {
+        const maxMesesH = hijosInm.reduce((mx: number, h: any) => Math.max(mx, parseInt(String(h.meses_deuda || 0), 10) || 0), 0);
+        const { data: parentRow } = await supabase.from('inmuebles').select('id, mmv_mes').eq('inmueble', pCod).maybeSingle();
+        if (parentRow) {
+          const pMmv = parseFloat(String(parentRow.mmv_mes || 0)) || 0;
+          await supabase.from('inmuebles').update({
+            meses_deuda: maxMesesH,
+            ...(pMmv > 0 ? { deuda_mmv: parseFloat((maxMesesH * pMmv).toFixed(6)) } : {}),
+          }).eq('id', parentRow.id);
+        }
+      }
+    }
+    const codsParaCondoSync = Array.from(new Set([...codigosInvolucrados, ...codsInmRestaurados]));
+    if (codsParaCondoSync.length > 0) {
+      const { data: unitsFound } = await supabase
+        .from('condominio_unidades')
+        .select('id, inmueble, padre_unidad_id')
+        .in('inmueble', codsParaCondoSync)
+        .neq('estado', 'Eliminada');
+      if (unitsFound && unitsFound.length > 0) {
+        const uCods = unitsFound.map((uf: any) => String(uf.inmueble || '').trim().toUpperCase()).filter(Boolean);
+        const { data: inmsUnits } = await supabase
+          .from('inmuebles')
+          .select('inmueble, meses_deuda')
+          .in('inmueble', uCods)
+          .neq('estado', 'Eliminado');
+        const padresUnidadAfectados = new Set<string>();
+        unitsFound.forEach((uf: any) => { if (uf?.padre_unidad_id) padresUnidadAfectados.add(uf.padre_unidad_id); });
+        for (const iu of inmsUnits || []) {
+          const mU = Math.max(0, parseInt(String(iu.meses_deuda ?? 0), 10) || 0);
+          await supabase.from('condominio_unidades').update({
+            aseo_pendiente_desde: pendienteDesdeParaMeses(mU),
+            ...(det?.sin_multas === true ? { multa_meses: 0 } : {}),
+          }).eq('inmueble', iu.inmueble).neq('estado', 'Eliminada');
+        }
+        for (const pUid of padresUnidadAfectados) {
+          const { data: hijosU } = await supabase
+            .from('condominio_unidades')
+            .select('aseo_pendiente_desde, multa_meses, estado')
+            .eq('padre_unidad_id', pUid)
+            .neq('estado', 'Eliminada');
+          const hijosAct = (hijosU || []).filter((h: any) => h.estado === 'Activa' || h.estado === 'Activo');
+          if (hijosAct.length > 0) {
+            const fechas = hijosAct.map((h: any) => h.aseo_pendiente_desde).filter(Boolean).sort();
+            const minDesde = fechas.length > 0 ? fechas[0] : null;
+            const maxMultas = Math.max(0, ...hijosAct.map((h: any) => Number(h.multa_meses || 0)));
+            await supabase.from('condominio_unidades').update({
+              aseo_pendiente_desde: minDesde,
+              multa_meses: maxMultas,
+            }).eq('id', pUid);
+          }
+        }
+      }
     }
     if (facturasReabrir.length) {
       await supabase.from('facturas').update({ estado: 'Pendiente' }).in('id', facturasReabrir.map((f: any) => f.id));
@@ -422,9 +495,43 @@ export async function POST(req: Request) {
       eliminarPagoRetencion: true,
     });
 
-    // 8. Borrar el pago
-    const { error: eDel } = await supabase.from('pagos_reportados').delete().eq('id', pago.id);
-    if (eDel) return NextResponse.json({ error: `La deuda se restableció pero no se pudo borrar el pago: ${eDel.message}` }, { status: 500 });
+    // 8. Si tenía factura fiscal anulada con Nota de Crédito, preservar registro fiscal como Rechazado (no borrar historial SENIAT); si no, borrar el pago.
+    const tieneFacturaAnulada = Boolean(det?.factura_digital?.emitida && (det?.factura_digital?.anulada || det?.factura_digital?.nota_credito));
+    if (tieneFacturaAnulada) {
+      const refOriginal = det.referencia_original || pago.referencia;
+      const nuevaRef = pago.referencia && !String(pago.referencia).startsWith('RECH-')
+        ? `RECH-${pago.referencia}-${String(pago.id).slice(0, 6)}`
+        : pago.referencia;
+      const detallesRechazado = {
+        ...det,
+        referencia_original: refOriginal,
+        reverso_aplicado: true,
+        monto_conciliado: '0.00',
+        fecha_rechazo: new Date().toISOString(),
+        motivo_rechazo: String(motivo).trim(),
+        saldo_favor: 0,
+        saldo_a_favor_nuevo: 0,
+        monto_sobrante: 0,
+        saldo_favor_generado: 0,
+        saldo_favor_bs: 0,
+        monto_saldo_favor: 0,
+        saldo_favor_acreditado: false,
+        factura_digital: {
+          ...det.factura_digital,
+          rechazada: true,
+          rechazada_at: new Date().toISOString(),
+        },
+      };
+      const { error: eUpdRech } = await supabase.from('pagos_reportados').update({
+        estado: 'Rechazado',
+        referencia: nuevaRef,
+        detalles: detallesRechazado,
+      }).eq('id', pago.id);
+      if (eUpdRech) return NextResponse.json({ error: `La deuda se restableció pero no se pudo marcar el pago como Rechazado: ${eUpdRech.message}` }, { status: 500 });
+    } else {
+      const { error: eDel } = await supabase.from('pagos_reportados').delete().eq('id', pago.id);
+      if (eDel) return NextResponse.json({ error: `La deuda se restableció pero no se pudo borrar el pago: ${eDel.message}` }, { status: 500 });
+    }
 
     return NextResponse.json({ ok: true, ...resumen });
   } catch (e: any) {
