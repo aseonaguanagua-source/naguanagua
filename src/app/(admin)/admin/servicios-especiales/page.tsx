@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Wrench, Search, Plus, Trash2, CheckCircle2, AlertCircle, FlaskConical, ClipboardCheck, ShieldCheck, X, RefreshCw, BookOpen, FileSpreadsheet, TreePine, Pencil, Phone, UserCheck, MapPin, Calendar, FileDown } from 'lucide-react';
 import { exportToExcelWithLogos } from '@/lib/excelExport';
 import { useAppContext } from '@/store/AppContext';
@@ -105,6 +105,7 @@ export default function ServiciosEspecialesPage() {
   const [telefonoEdit, setTelefonoEdit] = useState('');
   const [direccionEdit, setDireccionEdit] = useState('');
   const [guardandoEdit, setGuardandoEdit] = useState(false);
+  const montoEditadoManualRef = useRef(false);
 
   const loadServicios = async () => {
     setIsLoading(true);
@@ -203,14 +204,35 @@ export default function ServiciosEspecialesPage() {
   const tarifaSugerida = getTarifaSugerida();
   const montoSugeridoBs = tarifaSugerida && tcmmv > 0 ? tarifaSugerida.tcmv * tcmmv : null;
 
-  // Auto-calcular monto automáticamente al seleccionar opciones
+  // Al cambiar opciones de tarifa/vehículo/nivel/viajes se restablece el modo automático de monto
+  useEffect(() => {
+    montoEditadoManualRef.current = false;
+  }, [
+    form.tipo,
+    form.camion,
+    form.distancia,
+    form.codigoServicio,
+    form.tipoInspeccion,
+    form.tipoVistoBueno,
+    form.area,
+    form.habilitadoVB,
+    form.tipoPermiso,
+    form.alturaArbol,
+    form.unidadesArboreas,
+    form.vehiculo,
+    form.nivel,
+    form.nve,
+    form.incluyePermiso,
+  ]);
+
+  // Auto-calcular monto automáticamente al seleccionar opciones (sin sobreescribir si el funcionario lo editó manualmente)
   useEffect(() => {
     const tarifa = getTarifaSugerida();
     if (tarifa && tcmmv > 0) {
       const bs = tarifa.tcmv * tcmmv;
       setForm(prev => ({
         ...prev,
-        monto: bs.toFixed(2),
+        ...(montoEditadoManualRef.current ? {} : { monto: bs.toFixed(2) }),
         descripcion: (prev.tipo === 'inspeccion' && prev.descripcion.trim() && !prev.descripcion.startsWith('Inspección técnica —'))
           ? prev.descripcion
           : (!prev.descripcion.trim() || /^(Camión|Servicio|Tala|Poda|Permiso|Multa|Inspección técnica —|Visto|Variable)/.test(prev.descripcion))
@@ -289,6 +311,12 @@ export default function ServiciosEspecialesPage() {
       ? `SRV-${yearSuffix}-${randomSeq}`
       : `SRV-${form.tipo.toUpperCase().slice(0,3)}-${Date.now().toString().slice(-6)}`;
 
+    const montoBsInput = Math.round((parseFloat(form.monto) || 0) * 100) / 100;
+    const esMontoManualSubmit = Boolean(
+      montoEditadoManualRef.current ||
+      (montoSugeridoBs !== null && Math.abs(montoBsInput - montoSugeridoBs) > 0.05)
+    );
+
     try {
       const res = await fetch('/api/admin/servicios-especiales', {
         method: 'POST',
@@ -298,7 +326,8 @@ export default function ServiciosEspecialesPage() {
           identidad: finalIdentidad || codigoUnico,
           contribuyente: form.contribuyenteNombre,
           descripcion: form.descripcion,
-          monto: parseFloat(form.monto),
+          monto: montoBsInput,
+          monto_manual: esMontoManualSubmit,
           fecha: form.fecha,
           contacto: form.contacto ? form.contacto.trim() : null,
           telefono: form.telefono || null,
@@ -355,14 +384,17 @@ export default function ServiciosEspecialesPage() {
         // Descargar la planilla automáticamente con el código único generado
         if (form.tipo === 'especial' || form.tipo === 'extraordinario' || form.tipo === 'inspeccion') {
           const p = calcPlanilla();
-          const montoBs = parseFloat(form.monto) || 0;
+          const montoBs = montoBsInput;
           const m2Area = parseFloat(form.area || '0') || 0;
-          const ucdFinal = (form.tipo === 'inspeccion' && m2Area > 0)
-            ? CONCEPTOS_IAMEC.inspeccionUcdPorM2
-            : (p ? p.valorUcd : (tcmmv > 0 && montoBs > 0 ? Math.round((montoBs / tcmmv) * 10000) / 10000 : null));
           const factorFinal = (form.tipo === 'inspeccion' && m2Area > 0)
             ? m2Area
             : (p ? p.factor : (parseFloat(form.area || '0') || 1));
+          const nveFinal = p?.nve || 1;
+          const ucdFinal = esMontoManualSubmit
+            ? (tcmmv > 0 && montoBs > 0 ? Number((montoBs / (nveFinal * (factorFinal || 1) * tcmmv)).toFixed(6)) : null)
+            : ((form.tipo === 'inspeccion' && m2Area > 0)
+                ? CONCEPTOS_IAMEC.inspeccionUcdPorM2
+                : (p ? p.valorUcd : (tcmmv > 0 && montoBs > 0 ? Math.round((montoBs / tcmmv) * 10000) / 10000 : null)));
 
           descargarPlanilla(form.tipo, {
             tipo: form.tipo,
@@ -388,6 +420,7 @@ export default function ServiciosEspecialesPage() {
           });
         }
 
+        montoEditadoManualRef.current = false;
         setShowModal(false);
         setSinRegistro(false);
         setForm({
@@ -456,11 +489,12 @@ export default function ServiciosEspecialesPage() {
     let factor = s.factor != null ? Number(s.factor) : null;
     let nve = s.nve != null ? Number(s.nve) : 1;
 
-    // Si es inspección y no tenía valor_ucd grabado pero tiene monto en Bs y tasa Euro
-    if (cat === 'inspeccion' && valorUcd == null && montoBs != null && montoBs > 0 && tasa && tasa > 0) {
-      valorUcd = Math.round((montoBs / tasa) * 10000) / 10000;
+    const esManual = Boolean(s.monto_manual) || /\[MONTO_MANUAL/i.test(String(s.notas || ''));
+    // Si tiene monto manual (o es inspección sin valor_ucd grabado), derivar valorUcd desde montoBs / tasa para que la planilla sea 100% consistente
+    if (montoBs != null && montoBs > 0 && tasa && tasa > 0 && (esManual || (cat === 'inspeccion' && valorUcd == null))) {
       factor = factor || 1;
-      nve = 1;
+      nve = nve || 1;
+      valorUcd = Number((montoBs / (nve * factor * tasa)).toFixed(6));
     }
 
     const contacto = s.contacto || s.persona_contacto || String(s.notas || '').match(/\[CONTACTO:([^\]]*)\]/)?.[1] || '';
@@ -470,6 +504,9 @@ export default function ServiciosEspecialesPage() {
       .replace(/\[CONTACTO:[^\]]*\]/g, '')
       .replace(/\[ORIGEN:[^\]]*\]/g, '')
       .replace(/\[SIN_REGISTRO_PREVIO\]/g, '')
+      .replace(/\[MONTO_MANUAL(?::[^\]]*)?\]/gi, '')
+      .replace(/\[TASA_EURO:[^\]]*\]/gi, '')
+      .replace(/\[NIVEL:[^\]]*\]/gi, '')
       .trim();
 
     generarPlanillaServicio({
@@ -1428,7 +1465,7 @@ export default function ServiciosEspecialesPage() {
                     <p className="text-base font-black text-emerald-950 mt-0.5">Bs. {(montoSugeridoBs || 0).toLocaleString('es-VE', {minimumFractionDigits:2, maximumFractionDigits:2})}</p>
                   </div>
                   <button type="button"
-                    onClick={() => setForm(prev => ({ ...prev, monto: (montoSugeridoBs || 0).toFixed(2) }))}
+                    onClick={() => { montoEditadoManualRef.current = false; setForm(prev => ({ ...prev, monto: (montoSugeridoBs || 0).toFixed(2) })); }}
                     className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition-colors shadow-2xs"
                     title="Restablecer al monto oficial de la ordenanza">
                     Reaplicar
@@ -1463,7 +1500,7 @@ export default function ServiciosEspecialesPage() {
                       min="0"
                       placeholder="0.00"
                       value={form.monto}
-                      onChange={e => setForm(prev => ({ ...prev, monto: e.target.value }))}
+                      onChange={e => { montoEditadoManualRef.current = true; setForm(prev => ({ ...prev, monto: e.target.value })); }}
                       className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm outline-none focus:border-purple-500 font-mono"
                       required
                     />

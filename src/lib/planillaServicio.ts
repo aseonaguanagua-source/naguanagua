@@ -90,8 +90,15 @@ const fechaRangoVE = (desde?: string, hasta?: string) => {
 export function generarPlanillaServicio(d: DatosPlanilla, descargar = true): jsPDF {
   // Limpiar etiquetas de categoría interna (BAJA, MEDIA, ALTA) para que no salgan en la planilla impresa/PDF
   const limpiarCategoria = (str?: string) => (str || '').replace(/\s*\((?:BAJA|MEDIA|ALTA)\)/gi, '').trim();
-  const nombreEventoSanitizado = limpiarCategoria(d.nombreEvento);
-  const vehiculoLabelSanitizado = limpiarCategoria(d.vehiculoLabel);
+  const limpiarTags = (str?: string) => (str || '')
+    .replace(/\[MONTO_MANUAL(?::[^\]]*)?\]/gi, '')
+    .replace(/\[TASA_EURO:[^\]]*\]/gi, '')
+    .replace(/\[NIVEL:[^\]]*\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const nombreEventoSanitizado = limpiarTags(limpiarCategoria(d.nombreEvento));
+  const vehiculoLabelSanitizado = limpiarTags(limpiarCategoria(d.vehiculoLabel));
+  const obsSanitizado = limpiarTags(d.observaciones);
 
   const esp = d.categoria === 'especial';
   const insp = d.categoria === 'inspeccion';
@@ -193,7 +200,7 @@ export function generarPlanillaServicio(d: DatosPlanilla, descargar = true): jsP
     doc.text('DETALLES / OBSERVACIONES TÉCNICAS IN SITU:', L, y);
     y += 5;
     
-    const obsTexto = (d.observaciones || d.descripcion || '').trim();
+    const obsTexto = (obsSanitizado || d.descripcion || '').trim();
     if (obsTexto) {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
       const splitObs = doc.splitTextToSize(obsTexto, R - L - 4);
@@ -223,16 +230,16 @@ export function generarPlanillaServicio(d: DatosPlanilla, descargar = true): jsP
     campo('FECHA:', fechaRangoVE(d.fechaEvento, d.fechaEventoHasta), L, 80); campo('HORARIO:', d.horario, L + 90, R - L - 90); y += 8;
     campo('LUGAR:', d.lugar); y += 8;
     campo('AFORO:', d.aforo !== undefined && d.aforo !== null ? String(d.aforo) : '', L, 80); y += 8;
-    if (d.observaciones || d.descripcion) {
-      campo('OBSERVACIONES:', d.observaciones || d.descripcion); y += 8;
+    if (obsSanitizado || d.descripcion) {
+      campo('OBSERVACIONES:', obsSanitizado || d.descripcion); y += 8;
     }
     y += 4;
   } else {
     seccion('DATOS DEL SERVICIO:');
     campo('DIRECCIÓN:', d.direccion); y += 8;
     campo('FECHA:', fechaRangoVE(d.fechaEvento, d.fechaEventoHasta), L, 80); campo('HORARIO:', d.horario, L + 90, R - L - 90); y += 8;
-    if (d.observaciones || d.descripcion) {
-      campo('OBSERVACIONES:', d.observaciones || d.descripcion); y += 8;
+    if (obsSanitizado || d.descripcion) {
+      campo('OBSERVACIONES:', obsSanitizado || d.descripcion); y += 8;
     }
     y += 4;
   }
@@ -251,6 +258,8 @@ export function generarPlanillaServicio(d: DatosPlanilla, descargar = true): jsP
     : (esp ? ['F.O.Es', 'NVE', 'FAEs', 'TOTAL (UCD)', 'MONTO (Bs)'] : ['C.E.V', 'NVE', 'F. LLENADO', 'TOTAL (UCD)', 'MONTO (Bs)']);
 
   const hayCalc = (d.valorUcd != null && d.nve != null && d.factor != null) || (d.montoBs != null && d.montoBs > 0);
+  const nveEf = d.nve != null && d.nve > 0 ? d.nve : 1;
+  const facEf = d.factor != null && d.factor > 0 ? d.factor : 1;
   let totalUcd = d.valorUcd != null && d.nve != null && d.factor != null
     ? Math.round(d.valorUcd * d.nve * d.factor * 10000) / 10000
     : 0;
@@ -258,10 +267,15 @@ export function generarPlanillaServicio(d: DatosPlanilla, descargar = true): jsP
     ? d.montoBs
     : (d.tasaEuro ? Math.round(totalUcd * d.tasaEuro * 100) / 100 : 0);
 
-  if (d.montoBs != null && d.montoBs > 0 && d.tasaEuro && d.tasaEuro > 0 && tieneUcdInsp) {
-    montoBsFinal = d.montoBs;
-    totalUcd = Math.round((montoBsFinal / d.tasaEuro) * 100) / 100;
+  if (d.montoBs != null && d.montoBs > 0 && d.tasaEuro && d.tasaEuro > 0) {
+    const calcBs = Math.round(totalUcd * d.tasaEuro * 100) / 100;
+    if (tieneUcdInsp || totalUcd <= 0 || Math.abs(calcBs - montoBsFinal) > 0.05) {
+      totalUcd = Math.round((montoBsFinal / d.tasaEuro) * 10000) / 10000;
+    }
   }
+  const foMostrar = (d.montoBs != null && d.montoBs > 0 && d.tasaEuro && d.tasaEuro > 0 && totalUcd > 0)
+    ? (totalUcd / (nveEf * facEf))
+    : (d.valorUcd ?? null);
 
   const vals = insp
     ? (tieneUcdInsp
@@ -281,9 +295,9 @@ export function generarPlanillaServicio(d: DatosPlanilla, descargar = true): jsP
           ])
     : (hayCalc
         ? [
-            fmt(d.valorUcd, 0),
-            fmt(d.nve, 0),
-            fmt(d.factor, d.factor != null ? (d.factor % 1 ? 1 : 0) : 0),
+            foMostrar != null ? fmt(foMostrar, Math.abs(foMostrar - Math.round(foMostrar)) > 0.001 ? 2 : 0) : '—',
+            fmt(d.nve ?? 1, 0),
+            fmt(d.factor ?? 1, (d.factor ?? 1) % 1 ? 1 : 0),
             fmt(totalUcd, 2),
             fmt(montoBsFinal, 2)
           ]

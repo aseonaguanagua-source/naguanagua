@@ -6,6 +6,21 @@ import { getIdentidadVariantsExact } from '@/lib/formatters';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+function extraerMontoManualNotas(notas: any): number | null {
+  const m = String(notas || '').match(/\[MONTO_MANUAL:([0-9]+(?:\.[0-9]+)?)\]/i);
+  if (!m) return null;
+  const v = parseFloat(m[1]);
+  return isNaN(v) ? null : v;
+}
+
+function upsertTagNota(notas: string, tagPrefix: string, val: string | null): string {
+  const s = String(notas || '').trim();
+  const re = new RegExp(`\\[${tagPrefix}(?::[^\\]]*)?\\]`, 'gi');
+  const cleaned = s.replace(re, '').replace(/\s{2,}/g, ' ').trim();
+  if (val === null) return cleaned;
+  return `${cleaned} [${tagPrefix}:${val}]`.trim();
+}
+
 // Variantes EXACTAS de la cédula/RIF (no mezcla V/J/E/G con el mismo número)
 function getIdentidadVariants(rawId: string): string[] {
   const clean = rawId.trim().toUpperCase();
@@ -198,8 +213,16 @@ export async function GET(request: Request) {
 
     const enriched = (data || []).map((s: any) => {
       const refU = String(s.referencia || '').trim().toUpperCase();
+      const manualM = extraerMontoManualNotas(s.notas);
+      const tasaNota = String(s.notas || '').match(/\[TASA_EURO:([0-9.]+)\]/i)?.[1];
+      const nivelNota = String(s.notas || '').match(/\[NIVEL:([^\]]+)\]/i)?.[1];
       return {
         ...s,
+        monto: manualM !== null ? manualM : s.monto,
+        monto_bs: manualM !== null ? manualM : s.monto_bs,
+        monto_manual: manualM !== null || String(s.notas || '').includes('[MONTO_MANUAL'),
+        tasa_euro: s.tasa_euro ?? (tasaNota ? parseFloat(tasaNota) : null),
+        nivel: s.nivel || nivelNota || null,
         fecha_pago: fechaPagoPorRef.get(refU) || null,
         fecha_emision_factura: fechaEmisionPorRef.get(refU) || null,
         fechas_transaccion: fechasTransListPorRef.get(refU) || [],
@@ -233,12 +256,13 @@ export async function POST(request: Request) {
     if (!finalNotas.includes('[ORIGEN:')) finalNotas = `${originTag} ${finalNotas}`.trim();
     if (contactoTag && !finalNotas.includes('[CONTACTO:')) finalNotas = `${finalNotas} ${contactoTag}`.trim();
 
+    const targetMonto = Math.round(parseFloat(monto) * 100) / 100;
     const baseRow: any = {
       tipo,
       identidad,
       contribuyente,
       descripcion,
-      monto: parseFloat(monto),
+      monto: targetMonto,
       fecha: fecha || new Date().toISOString().split('T')[0],
       estado: estado || 'Pendiente',
       referencia: referencia || `SRV-${Date.now()}`
@@ -247,6 +271,24 @@ export async function POST(request: Request) {
     const EXTRA = ['categoria', 'inmueble', 'tarifa_id', 'vehiculo', 'nivel', 'valor_ucd', 'nve', 'factor', 'tasa_euro',
       'nombre_evento', 'fecha_evento', 'hora_evento', 'direccion_evento', 'aforo', 'telefono', 'correo', 'creado_por'];
     for (const k of EXTRA) if (body[k] !== undefined && body[k] !== null && body[k] !== '') baseRow[k] = body[k];
+
+    const ucdCalcOrig = baseRow.valor_ucd != null ? Number(baseRow.valor_ucd) : 0;
+    const tasaCalcOrig = baseRow.tasa_euro != null ? Number(baseRow.tasa_euro) : 0;
+    const nveCalcOrig = Number(baseRow.nve || 1) || 1;
+    const facCalcOrig = Number(baseRow.factor || 1) || 1;
+    const esManual = Boolean(body.monto_manual) || (
+      ucdCalcOrig > 0 && tasaCalcOrig > 0 && Math.abs(targetMonto - (ucdCalcOrig * nveCalcOrig * facCalcOrig * tasaCalcOrig)) > 0.05
+    );
+    if (esManual) {
+      finalNotas = upsertTagNota(finalNotas, 'MONTO_MANUAL', targetMonto.toFixed(2));
+      if (tasaCalcOrig > 0) {
+        const denom = nveCalcOrig * facCalcOrig * tasaCalcOrig;
+        baseRow.valor_ucd = Number((targetMonto / denom).toFixed(8));
+      } else {
+        baseRow.valor_ucd = null;
+      }
+      baseRow.monto_bs = targetMonto;
+    }
 
     // Intentar primero con la columna origen por si existe en el esquema
     let result = await supabase
@@ -269,8 +311,36 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: result.error.message }, { status: 500 });
     }
 
+    // Salvaguarda: si un trigger de BD recalculó/redondeó el monto manual, limpiamos las columnas de fórmula guardando sus metadatos en notas
+    if (esManual && result.data && Math.abs(Number(result.data.monto || 0) - targetMonto) > 0.009) {
+      let notasFix = finalNotas;
+      if (body.nivel) notasFix = upsertTagNota(notasFix, 'NIVEL', String(body.nivel));
+      if (tasaCalcOrig > 0) notasFix = upsertTagNota(notasFix, 'TASA_EURO', String(tasaCalcOrig));
+      const { data: fixedData } = await supabase
+        .from('servicios_especiales')
+        .update({
+          monto: targetMonto,
+          monto_bs: targetMonto,
+          valor_ucd: null,
+          total_ucd: null,
+          tasa_euro: null,
+          tarifa_id: null,
+          nivel: null,
+          notas: notasFix,
+        })
+        .eq('id', result.data.id)
+        .select()
+        .maybeSingle();
+      if (fixedData) result.data = fixedData;
+    }
+
     const row = result.data ? {
       ...result.data,
+      monto: esManual ? targetMonto : result.data.monto,
+      monto_bs: esManual ? targetMonto : result.data.monto_bs,
+      monto_manual: esManual,
+      tasa_euro: result.data.tasa_euro ?? (tasaCalcOrig > 0 ? tasaCalcOrig : null),
+      nivel: result.data.nivel ?? body.nivel ?? null,
       contacto: cleanContacto || String(result.data.notas || '').match(/\[CONTACTO:([^\]]*)\]/)?.[1] || '',
       origen: result.data.origen || origenStr
     } : null;
@@ -312,40 +382,78 @@ export async function PATCH(request: Request) {
     const { id, monto, descripcion, fecha, notas, referencias, ids, estado, contacto, telefono, direccion_evento } = body;
 
     if (id) {
+      const { data: cur } = await supabase.from('servicios_especiales').select('*').eq('id', id).maybeSingle();
       const upd: any = {};
-      if (monto !== undefined) upd.monto = Number(monto);
+      let curNotas = notas !== undefined ? String(notas) : String(cur?.notas || '');
+      let targetMontoPatch: number | null = null;
+
       if (descripcion !== undefined) upd.descripcion = descripcion;
       if (fecha !== undefined) upd.fecha = fecha;
       if (estado !== undefined) upd.estado = estado;
       if (telefono !== undefined) upd.telefono = telefono;
       if (direccion_evento !== undefined) upd.direccion_evento = direccion_evento;
 
-      if (contacto !== undefined || notas !== undefined) {
-        let curNotas = notas;
-        if (curNotas === undefined) {
-          const { data: cur } = await supabase.from('servicios_especiales').select('notas').eq('id', id).maybeSingle();
-          curNotas = cur?.notas || '';
+      if (contacto !== undefined) {
+        const cleanContacto = (contacto || '').trim();
+        curNotas = upsertTagNota(curNotas, 'CONTACTO', cleanContacto || null);
+      }
+
+      if (monto !== undefined) {
+        targetMontoPatch = Math.round(Number(monto) * 100) / 100;
+        upd.monto = targetMontoPatch;
+        upd.monto_bs = targetMontoPatch;
+        curNotas = upsertTagNota(curNotas, 'MONTO_MANUAL', targetMontoPatch.toFixed(2));
+        const tasaCur = Number(cur?.tasa_euro || 0);
+        const nveCur = Number(cur?.nve || 1) || 1;
+        const facCur = Number(cur?.factor || 1) || 1;
+        if (tasaCur > 0 && cur?.valor_ucd != null) {
+          upd.valor_ucd = Number((targetMontoPatch / (nveCur * facCur * tasaCur)).toFixed(8));
         }
-        if (contacto !== undefined) {
-          const cleanContacto = (contacto || '').trim();
-          if (curNotas.includes('[CONTACTO:')) {
-            curNotas = cleanContacto ? curNotas.replace(/\[CONTACTO:[^\]]*\]/, `[CONTACTO:${cleanContacto}]`) : curNotas.replace(/\[CONTACTO:[^\]]*\]/, '').trim();
-          } else if (cleanContacto) {
-            curNotas = `${curNotas} [CONTACTO:${cleanContacto}]`.trim();
-          }
-        }
+      }
+
+      if (contacto !== undefined || notas !== undefined || monto !== undefined) {
         upd.notas = curNotas;
       }
 
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('servicios_especiales')
         .update(upd)
         .eq('id', id)
         .select()
         .maybeSingle();
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+      if (targetMontoPatch !== null && data && Math.abs(Number(data.monto || 0) - targetMontoPatch) > 0.009) {
+        let notasFix = curNotas;
+        if (cur?.nivel) notasFix = upsertTagNota(notasFix, 'NIVEL', String(cur.nivel));
+        if (cur?.tasa_euro) notasFix = upsertTagNota(notasFix, 'TASA_EURO', String(cur.tasa_euro));
+        const { data: fixedRow, error: fixErr } = await supabase
+          .from('servicios_especiales')
+          .update({
+            monto: targetMontoPatch,
+            monto_bs: targetMontoPatch,
+            valor_ucd: null,
+            total_ucd: null,
+            tasa_euro: null,
+            tarifa_id: null,
+            nivel: null,
+            notas: notasFix,
+          })
+          .eq('id', id)
+          .select()
+          .maybeSingle();
+        if (!fixErr && fixedRow) data = fixedRow;
+      }
+
+      const tasaNotaRes = String(data?.notas || '').match(/\[TASA_EURO:([0-9.]+)\]/i)?.[1];
+      const nivelNotaRes = String(data?.notas || '').match(/\[NIVEL:([^\]]+)\]/i)?.[1];
       const enrichedRow = data ? {
         ...data,
+        monto: targetMontoPatch !== null ? targetMontoPatch : data.monto,
+        monto_bs: targetMontoPatch !== null ? targetMontoPatch : data.monto_bs,
+        monto_manual: targetMontoPatch !== null || String(data.notas || '').includes('[MONTO_MANUAL'),
+        tasa_euro: data.tasa_euro ?? (tasaNotaRes ? parseFloat(tasaNotaRes) : null),
+        nivel: data.nivel || nivelNotaRes || null,
         contacto: contacto !== undefined ? contacto : (String(data.notas || '').match(/\[CONTACTO:([^\]]*)\]/)?.[1] || '')
       } : null;
       return NextResponse.json({ success: true, data: enrichedRow });

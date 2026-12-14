@@ -115,6 +115,7 @@ export default function ServiciosExtraordinariosPage() {
       aforo: s.aforo ?? '', direccion: s.direccion_evento || '', vehiculoLabel: t?.label || s.descripcion, nivel: s.nivel || '',
       valorUcd: v, nve: v != null ? Number(s.nve ?? 1) : null, factor: v != null ? Number(s.factor ?? 1) : null,
       tasaEuro: s.tasa_euro != null ? Number(s.tasa_euro) : null,
+      montoBs: s.monto != null ? Number(s.monto) : null,
     });
   };
 

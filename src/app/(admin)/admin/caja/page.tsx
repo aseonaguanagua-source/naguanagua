@@ -66,6 +66,33 @@ const extraerCodigoInmuebleRef = (ref: string): string | null => {
   return null;
 };
 
+const calcularMontoServicioEspecialCaja = (s: any, tasaActual: number): number => {
+  if (!s) return 0;
+  const montoGuardado = parseFloat(String(s.monto ?? s.monto_bs ?? '0')) || 0;
+  const notasStr = String(s.notas || '');
+  const mTag = notasStr.match(/\[MONTO_MANUAL:([0-9]+(?:\.[0-9]+)?)\]/i);
+  if (mTag) return Math.round(parseFloat(mTag[1]) * 100) / 100;
+  const esManualOAbono =
+    Boolean(s.monto_manual) ||
+    notasStr.includes('[MONTO_MANUAL') ||
+    notasStr.includes('[ABONO:');
+  if (esManualOAbono) return Math.round(montoGuardado * 100) / 100;
+  const ucd = Number(s.valor_ucd || 0);
+  const fac = Number(s.factor || 1);
+  const nve = Number(s.nve || 1);
+  const tasaOrig = Number(s.tasa_euro || 0);
+  if (montoGuardado > 0 && ucd > 0 && tasaOrig > 0 && Math.abs(montoGuardado - (ucd * fac * nve * tasaOrig)) > 0.05) {
+    return Math.round(montoGuardado * 100) / 100;
+  }
+  if (montoGuardado > 0 && ucd > 0 && tasaActual > 0 && montoGuardado < (ucd * fac * nve * tasaActual) - 1.00 && tasaOrig <= 0) {
+    return Math.round(montoGuardado * 100) / 100;
+  }
+  if (ucd > 0 && tasaActual > 0) {
+    return Math.round(ucd * fac * nve * tasaActual * 100) / 100;
+  }
+  return Math.round(montoGuardado * 100) / 100;
+};
+
 const formatPorcentajeFaltante = (faltante: number, totalMes: number): string => {
   if (!(totalMes > 0) || !(faltante > 0)) return '0,00%';
   const pct = (faltante / totalMes) * 100;
@@ -2453,30 +2480,12 @@ export default function CajaPage() {
 
     selectedServicios.forEach(ref => {
       const s = serviciosMap.get(ref);
-      if (s) {
-        const ucd = Number(s.valor_ucd || 0);
-        const fac = Number(s.factor || 1);
-        const nve = Number(s.nve || 1);
-        const tieneAbono = String(s.notas || '').includes('[ABONO:') || (parseFloat(s.monto || '0') < ((ucd * fac * nve * (tasaActualUse || 1)) - 1.00));
-        const baseMonto = (tieneAbono || ucd <= 0 || tasaActualUse <= 0) 
-          ? parseFloat(s.monto || '0') 
-          : Math.round(ucd * fac * nve * tasaActualUse * 100) / 100;
-        total += baseMonto;
-      }
+      if (s) total += calcularMontoServicioEspecialCaja(s, tasaActualUse);
     });
 
     selectedTalaPoda.forEach(ref => {
       const s = talaPodaMap.get(ref);
-      if (s) {
-        const ucd = Number(s.valor_ucd || 0);
-        const fac = Number(s.factor || 1);
-        const nve = Number(s.nve || 1);
-        const tieneAbono = String(s.notas || '').includes('[ABONO:') || (parseFloat(s.monto || '0') < ((ucd * fac * nve * (tasaActualUse || 1)) - 1.00));
-        const baseMonto = (tieneAbono || ucd <= 0 || tasaActualUse <= 0) 
-          ? parseFloat(s.monto || '0') 
-          : Math.round(ucd * fac * nve * tasaActualUse * 100) / 100;
-        total += baseMonto;
-      }
+      if (s) total += calcularMontoServicioEspecialCaja(s, tasaActualUse);
     });
 
     if (isCondominio && selectedRecibos.length === 0) {
@@ -2714,29 +2723,11 @@ export default function CajaPage() {
 
     selectedServicios.forEach(ref => {
       const s = serviciosMap.get(ref);
-      if (s) {
-        const ucd = Number(s.valor_ucd || 0);
-        const fac = Number(s.factor || 1);
-        const nve = Number(s.nve || 1);
-        const tieneAbono = String(s.notas || '').includes('[ABONO:') || (parseFloat(s.monto || '0') < ((ucd * fac * nve * (tasaActualUse || 1)) - 1.00));
-        const baseMonto = (tieneAbono || ucd <= 0 || tasaActualUse <= 0) 
-          ? parseFloat(s.monto || '0') 
-          : Math.round(ucd * fac * nve * tasaActualUse * 100) / 100;
-        extraSb += baseMonto;
-      }
+      if (s) extraSb += calcularMontoServicioEspecialCaja(s, tasaActualUse);
     });
     selectedTalaPoda.forEach(ref => {
       const s = talaPodaMap.get(ref);
-      if (s) {
-        const ucd = Number(s.valor_ucd || 0);
-        const fac = Number(s.factor || 1);
-        const nve = Number(s.nve || 1);
-        const tieneAbono = String(s.notas || '').includes('[ABONO:') || (parseFloat(s.monto || '0') < ((ucd * fac * nve * (tasaActualUse || 1)) - 1.00));
-        const baseMonto = (tieneAbono || ucd <= 0 || tasaActualUse <= 0) 
-          ? parseFloat(s.monto || '0') 
-          : Math.round(ucd * fac * nve * tasaActualUse * 100) / 100;
-        extraSb += baseMonto;
-      }
+      if (s) extraSb += calcularMontoServicioEspecialCaja(s, tasaActualUse);
     });
 
     const sb = Math.round((sb4 + extraSb) * 100) / 100;
@@ -7831,7 +7822,8 @@ export default function CajaPage() {
                     const fac = Number(s.factor || 1);
                     const nve = Number(s.nve || 1);
                     const currentTasa = customBcvRate && !isNaN(parseFloat(customBcvRate)) ? parseFloat(customBcvRate) : (tcmmv || 0);
-                    const baseMonto = (ucd > 0 && currentTasa > 0) ? Math.round(ucd * fac * nve * currentTasa * 100) / 100 : parseFloat(s.monto || '0');
+                    const esSrvManual = Boolean(s.monto_manual) || /\[MONTO_MANUAL/i.test(String(s.notas || ''));
+                    const baseMonto = calcularMontoServicioEspecialCaja(s, currentTasa);
                     const enVerif = isItemPending(s.referencia) || String(s.estado || '').trim().toLowerCase() === 'por verificar';
                     const pagoVinculado = pendingPagoMap.get(s.referencia);
                     const esCobrable = baseMonto > 0 && !enVerif;
@@ -7904,7 +7896,9 @@ export default function CajaPage() {
                           ) : esCobrable ? (
                             <div>
                               <span className="font-bold text-purple-700 block text-sm">Bs. {formatBs(baseMonto)}</span>
-                              {ucd > 0 ? (
+                              {esSrvManual ? (
+                                <span className="text-[10px] text-emerald-600 font-medium">Monto Asignado</span>
+                              ) : ucd > 0 ? (
                                 <span className="text-[10px] text-slate-500 font-medium">{ucd * fac * nve} UCD · Tasa Bs {formatBs(currentTasa)}</span>
                               ) : (
                                 <span className="text-[10px] text-emerald-600 font-medium">Tasa Administrativa</span>
@@ -8711,7 +8705,7 @@ export default function CajaPage() {
                       return (
                         <div key={sId} className="flex justify-between items-center text-xs bg-white border border-slate-200 rounded-lg px-3 py-1.5">
                           <span className="text-slate-700 font-medium">{s?.descripcion || sId}</span>
-                          <span className="font-bold text-slate-900">Bs. {formatBs(parseFloat(s?.monto || 0))}</span>
+                          <span className="font-bold text-slate-900">Bs. {formatBs(calcularMontoServicioEspecialCaja(s, currentBcvRate || tcmmv || 0))}</span>
                         </div>
                       );
                     })}
