@@ -313,7 +313,14 @@ export async function exportarExcelEstadoCuenta(c: any, e: EstadoCuenta, cajero:
       const mensualHijos = hijos.reduce((acc, h) => rnd(acc + convMensualConIva(Number(h.mensualBs) || 0, h.residencial)), 0);
       cMensual = esContenedorNA ? mensualHijos : rnd(cMensual + mensualHijos);
       mesesAseo = Math.max(mesesAseo, ...hijos.map(h => Number(h.deuda?.meses) || 0));
-      mesesMulta = Math.max(mesesMulta, ...hijos.map(h => Number(h.multaMeses) || 0));
+      const allManuales = [...(r.multasManuales || []), ...hijos.flatMap(h => h.multasManuales || [])];
+      const uniqueManualPeriods = new Set(allManuales.map((m: any) => m.periodo || m.concepto || m.id)).size;
+      const maxAutoExtra = Math.max(
+        Math.max(0, (Number(r.multaMeses) || 0) - (r.multasManuales?.length || 0)),
+        ...hijos.map(h => Math.max(0, (Number(h.multaMeses) || 0) - (h.multasManuales?.length || 0))),
+        0
+      );
+      mesesMulta = maxAutoExtra + uniqueManualPeriods;
       cBase = rnd((esContenedorNA ? 0 : cBase) + hijos.reduce((acc, h) => rnd(acc + conv(Number(h.deuda?.baseBs) || 0)), 0));
       cMulta = rnd((esContenedorNA ? 0 : cMulta) + hijos.reduce((acc, h) => rnd(acc + conv((Number(h.deuda?.multaBs) || 0) + (Number(h.multaExtraBs) || 0))), 0));
       const esParHomogeneo = (enEUR || enUCD) && !r.residencial && (esContenedorNA || Number(r.deuda?.baseBs || 0) === 0) && hijos.length === 2 && Math.abs((Number(hijos[0].deuda?.baseBs) || 0) - (Number(hijos[1].deuda?.baseBs) || 0)) < 0.01;

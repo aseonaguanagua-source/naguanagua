@@ -84,7 +84,22 @@ export async function POST(req: Request) {
         identidad,
       });
 
-      const pagoExistente = historial.porPeriodo[periodoYm];
+      let pagoExistente = historial.porPeriodo[periodoYm];
+      if (!(pagoExistente && (pagoExistente.tipo === 'MULTA' || pagoExistente.tipo === 'MES_CON_MULTA')) && hijosInmCodes.length > 0) {
+        for (const hijoCod of hijosInmCodes) {
+          const hHijo = await obtenerHistorialPagosMultasYPeriodos({
+            inmueble: hijoCod,
+            condominio_id: c.id,
+            codigo_condominio: c.codigo,
+            identidad,
+          });
+          const pHijo = hHijo.porPeriodo[periodoYm];
+          if (pHijo && (pHijo.tipo === 'MULTA' || pHijo.tipo === 'MES_CON_MULTA')) {
+            pagoExistente = pHijo;
+            break;
+          }
+        }
+      }
       if (pagoExistente && (pagoExistente.tipo === 'MULTA' || pagoExistente.tipo === 'MES_CON_MULTA')) {
         return NextResponse.json(
           {

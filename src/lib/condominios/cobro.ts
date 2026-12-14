@@ -175,7 +175,9 @@ export async function prepararCobro(sol: SolicitudCobro): Promise<Cobro & { _dat
 
             // 1) Multas acumuladas de meses anteriores cuyo aseo ya fue pagado (remanentes no cubiertos por meses de deuda de aseo)
             if (mesesRemanentes > 0) {
-                const prevPeriodos = M.periodosMultasPrevias(r.pendienteDesde, mesesRemanentes, fecha);
+                const prevPeriodos = Array.isArray(r.periodosMultasExtra) && r.periodosMultasExtra.length > 0
+                    ? r.periodosMultasExtra
+                    : M.periodosMultasPrevias(r.pendienteDesde, mesesRemanentes, fecha);
                 for (const p of prevPeriodos) {
                     if (sol.omitirMultaSeptiembre && p === '2026-09') continue;
                     itemsMulta.push({ tipo: 'PREVIA', periodo: p, montoBs: cuotaMultaBs });
@@ -245,7 +247,9 @@ export async function prepararCobro(sol: SolicitudCobro): Promise<Cobro & { _dat
                 ? Math.max(0, (r.multaMeses || 0) - mesesMultaEnAseo - manualesCount)
                 : 0;
             if (mesesRemanentes > 0) {
-                const prevPs = M.periodosMultasPrevias(r.pendienteDesde, mesesRemanentes, fecha);
+                const prevPs = Array.isArray(r.periodosMultasExtra) && r.periodosMultasExtra.length > 0
+                    ? r.periodosMultasExtra
+                    : M.periodosMultasPrevias(r.pendienteDesde, mesesRemanentes, fecha);
                 for (const pp of prevPs) {
                     if (sol.omitirMultaSeptiembre && pp === '2026-09') continue;
                     if (!periodosMultasLinea.includes(pp)) periodosMultasLinea.push(pp);
@@ -1236,7 +1240,9 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
                 if (permitirMultasInm && nMesesRest <= 1) {
                     updInmLocal.multa_bs = 0;
                 } else if (l.multaMesesQueQuedan > 0) {
-                    updInmLocal.multa_bs = Math.max(parseFloat(curInm?.multa_bs || '0') || 0, r2(l.multaBs + l.multasAparteBs));
+                    const rEst = cobro.estado.renglones.find(x => x.clave === l.clave);
+                    const multaPendRenglon = rEst ? r2((rEst.deuda?.multaBs || 0) + (rEst.multaExtraBs || 0) + (rEst.multasManualesBs || 0)) : 0;
+                    updInmLocal.multa_bs = Math.max(parseFloat(curInm?.multa_bs || '0') || 0, multaPendRenglon);
                 } else if (sol.omitirMultaSeptiembre && l.periodos.includes('2026-09') && l.multaMesesQueQuedan === 0 && nMesesRest <= 1) {
                     updInmLocal.multa_bs = 0;
                 }
@@ -1303,19 +1309,25 @@ export async function registrarCobro(sol: SolicitudCobro, pago: DatosPago) {
                 multa_meses: maxMultas,
             }).eq('id', pId);
             if (padreU.inmueble) {
+                const { data: multasPendPadre } = await sb
+                    .from('condominio_multas')
+                    .select('monto_bs')
+                    .eq('unidad_id', pId)
+                    .eq('estado', 'Pendiente');
+                const sumaManualesPadre = r2((multasPendPadre || []).reduce((acc: number, m: any) => acc + (Number(m.monto_bs) || 0), 0));
                 const mesesRealesPadre = minDesde ? M.mesesPendientes(minDesde, hoy) : 0;
                 const updPadreInm: any = {
                     meses_deuda: mesesRealesPadre,
                     deuda_mmv: mesesRealesPadre === 0 ? 0 : undefined,
                     deuda_congelada_bs: mesesRealesPadre === 0 ? 0 : undefined,
-                    multa_bs: maxMultas === 0 ? 0 : undefined,
+                    multa_bs: sumaManualesPadre > 0 ? sumaManualesPadre : (maxMultas === 0 ? 0 : undefined),
                 };
                 await sb.from('inmuebles').update(updPadreInm).ilike('inmueble', padreU.inmueble);
             }
         }
     }
     // Condominio pagado completo (sin unidades sueltas omitidas): el condominio también avanza
-    const todasLasUnidadesConDeudaIncluidas = cobro.estado.renglones.filter(r => r.totalBs > 0.01).length <= cobro.lineas.length;
+    const todasLasUnidadesConDeudaIncluidas = cobro.estado.renglones.filter(r => (cobro.modo === 'CONDOMINIO' && !sol.incluirMultas && !sol.soloMultas ? (r.deuda?.totalBs || 0) : r.totalBs) > 0.01).length <= cobro.lineas.length;
     if (cobro.modo === 'CONDOMINIO' && (!cobro.estado.porActividad || todasLasUnidadesConDeudaIncluidas) && !cobro.lineas.some(l => l.clave === M.SIN_REGISTRAR) && !sol.soloMultas) {
         const nMeses = cobro.totales.meses;
         const safeCod = String(c.codigo || '').replace(/[,()]/g, '').trim();

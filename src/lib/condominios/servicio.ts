@@ -322,6 +322,8 @@ export interface RenglonEstado {
   multaMeses: number;
   /** Multas de meses ya pagados por el condominio (las debe el contribuyente) */
   multaExtraBs: number;
+  /** Períodos exactos YYYY-MM de multas previas remanentes */
+  periodosMultasExtra?: string[];
   /** Multas agregadas a mano */
   multasManuales: MultaManual[];
   multasManualesBs: number;
@@ -402,6 +404,18 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
     const exonerados = exoneradoTotalInm ? meses : Math.max(exoneradosPorHasta, exoneradosPorPagosParciales);
     // Se respeta la condición de Agente de Retención tanto de la unidad individual (o su local padre) como del condominio matriz
     const esAgente = Boolean((u && u.agente_retencion) || (padre && padre.agente_retencion) || c.agente_retencion);
+
+    const manuales = multasPend
+      .filter(m => (u ? m.unidad_id === u.id : !m.unidad_id) && !(omitirMultaSeptiembre && String(m.periodo || '').slice(0, 7) === '2026-09'))
+      .map(m => ({ id: m.id, concepto: m.concepto, montoBs: montoMulta(m, tasa), periodo: m.periodo, creada_por: m.creada_por, created_at: m.created_at }));
+    const manualesPadre = padre
+      ? multasPend.filter(m => m.unidad_id === padre.id && !(omitirMultaSeptiembre && String(m.periodo || '').slice(0, 7) === '2026-09'))
+      : [];
+    const periodosManualesSet = new Set([
+      ...manuales.map(m => String(m.periodo || '').slice(0, 7)),
+      ...manualesPadre.map(m => String(m.periodo || '').slice(0, 7)),
+    ].filter(Boolean));
+
     let basesPorMes: number[] | number = r.montoBs;
     let multasPorMes: (boolean | number)[] | undefined = undefined;
 
@@ -416,6 +430,7 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
 
       periodos.forEach((p, idx) => {
         const exoMesInm = isMesExoneradoMulta(notasInmCheck, p);
+        const esManual = periodosManualesSet.has(p);
         const custom = u?.periodos_custom?.[p];
         if (custom) {
           // Custom activity / rate / level
@@ -434,7 +449,7 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
           bases.push(base);
 
           // Multa
-          if (idx < exonerados || (hasta && p <= hasta) || exoMesInm || (omitirMultaSeptiembre && p === '2026-09')) {
+          if (esManual || idx < exonerados || (hasta && p <= hasta) || exoMesInm || (omitirMultaSeptiembre && p === '2026-09')) {
             multas.push(false);
           } else if (custom.lleva_multa === false || custom.exonerar_multa === true) {
             multas.push(false);
@@ -448,7 +463,7 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
         } else if (u?.desocupada_desde) {
           const esDesoc = p >= u.desocupada_desde && (!u.desocupada_hasta || p <= u.desocupada_hasta);
           bases.push(esDesoc ? tDesoc : tActiva);
-          if (idx < exonerados || (hasta && p <= hasta) || exoMesInm || (omitirMultaSeptiembre && p === '2026-09')) {
+          if (esManual || idx < exonerados || (hasta && p <= hasta) || exoMesInm || (omitirMultaSeptiembre && p === '2026-09')) {
             multas.push(false);
           } else if (idx === periodos.length - 1) {
             multas.push(false);
@@ -457,7 +472,7 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
           }
         } else {
           bases.push(r.montoBs);
-          if (idx < exonerados || (hasta && p <= hasta) || exoMesInm || (omitirMultaSeptiembre && p === '2026-09')) {
+          if (esManual || idx < exonerados || (hasta && p <= hasta) || exoMesInm || (omitirMultaSeptiembre && p === '2026-09')) {
             multas.push(false);
           } else if (idx === periodos.length - 1) {
             multas.push(false);
@@ -468,9 +483,9 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
       });
       basesPorMes = bases;
       multasPorMes = multas;
-    } else if (periodos.length > 0 && (omitirMultaSeptiembre || notasInmCheck.includes('[EXONERADO:'))) {
+    } else if (periodos.length > 0 && (omitirMultaSeptiembre || notasInmCheck.includes('[EXONERADO:') || periodosManualesSet.size > 0)) {
       multasPorMes = periodos.map((p, idx) => {
-        if (idx < exonerados || (hasta && p <= hasta) || isMesExoneradoMulta(notasInmCheck, p) || (omitirMultaSeptiembre && p === '2026-09') || idx === periodos.length - 1) return false;
+        if (periodosManualesSet.has(p) || idx < exonerados || (hasta && p <= hasta) || isMesExoneradoMulta(notasInmCheck, p) || (omitirMultaSeptiembre && p === '2026-09') || idx === periodos.length - 1) return false;
         return true;
       });
     }
@@ -537,24 +552,16 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
     const mesesMoraCubiertosPorAseo = Math.max(0, meses - 1);
 
     const baseParaMultaExtra = Array.isArray(basesPorMes) ? (basesPorMes[basesPorMes.length - 1] || r.montoBs) : r.montoBs;
-    const manuales = multasPend
-      .filter(m => (u ? m.unidad_id === u.id : !m.unidad_id) && !(omitirMultaSeptiembre && String(m.periodo || '').slice(0, 7) === '2026-09'))
-      .map(m => ({ id: m.id, concepto: m.concepto, montoBs: montoMulta(m, tasa), periodo: m.periodo, creada_por: m.creada_por, created_at: m.created_at }));
-    const manualesPadre = padre
-      ? multasPend.filter(m => m.unidad_id === padre.id && !(omitirMultaSeptiembre && String(m.periodo || '').slice(0, 7) === '2026-09'))
-      : [];
     const multasManualesBs = r2(manuales.reduce((a, m) => a + m.montoBs, 0));
 
     // Si la unidad es un grupo contenedor (mu?.es_grupo), no genera multas automáticas directas: cobran sus actividades
     // multaExtraBs solo cobra meses de multa remanentes (previos al aseo pendiente) no cubiertos por el aseo dinámico ni por multas manuales específicas (propias o del padre N/A)
-    const totalManualesCount = manuales.length + manualesPadre.length;
-    let mesesMultaRemanente = (!mu?.es_grupo && u) ? Math.max(0, multaMesesRaw - Math.max(mesesMoraCubiertosPorAseo, mesesMoraRealesHoy) - totalManualesCount) : 0;
-    if (mesesMultaRemanente > 0) {
-      const periodosManualesSet = new Set([
-        ...manuales.map(m => String(m.periodo || '').slice(0, 7)),
-        ...manualesPadre.map(m => String(m.periodo || '').slice(0, 7)),
-      ].filter(Boolean));
-      const prevPeriodos = M.periodosMultasPrevias(desde, mesesMultaRemanente, hoy).filter(p => {
+    const rawRemanente = (!mu?.es_grupo && u)
+      ? Math.max(0, multaMesesRaw - Math.max(mesesMoraCubiertosPorAseo, mesesMoraRealesHoy))
+      : 0;
+    let prevPeriodosActivos: string[] = [];
+    if (rawRemanente > 0) {
+      prevPeriodosActivos = M.periodosMultasPrevias(desde, rawRemanente, hoy).filter(p => {
         if (exoneradoTotalInm) return false;
         if (hasta && p <= hasta) return false;
         if (isMesExoneradoMulta(notasInmCheck, p)) return false;
@@ -562,8 +569,8 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
         if (periodosManualesSet.has(p)) return false;
         return true;
       });
-      mesesMultaRemanente = prevPeriodos.length;
     }
+    const mesesMultaRemanente = prevPeriodosActivos.length;
     const multaMeses = mesesMultaEnAseo + mesesMultaRemanente + manuales.length;
     const multaExtraBs = (!mu?.es_grupo && u) ? r2(r2(baseParaMultaExtra * tMulta) * mesesMultaRemanente) : 0;
     const idCondoNorm = M.normId(condoRow.identidad);
@@ -585,7 +592,7 @@ export function calcularEstado(condoRow: any, unidadesRows: any[], tasaRaw: numb
       padreInmueble: padre?.inmueble ?? u?.padre_inmueble ?? null, padreNumero: padre?.numero ?? null,
       residencial: res,
       mensualBs: mensualEfectivoBs, pendienteDesde: desde || null, periodos,
-      deuda, multaMeses, multaExtraBs, multasManuales: manuales, multasManualesBs, totalBs: r2(deuda.totalBs + multaExtraBs + multasManualesBs),
+      deuda, multaMeses, multaExtraBs, periodosMultasExtra: prevPeriodosActivos, multasManuales: manuales, multasManualesBs, totalBs: r2(deuda.totalBs + multaExtraBs + multasManualesBs),
       saldoFavorBs: Number(u?.saldo_favor_bs || padre?.saldo_favor_bs) >= 1.00 ? r2(Number(u?.saldo_favor_bs || padre?.saldo_favor_bs)) : 0,
       agenteRetencion: esAgente,
     };
@@ -772,22 +779,10 @@ export async function cargarCondominio(codigo: string) {
     const rawSF = parseFloat(inf.saldo_favor_bs || '0') || 0;
     const multaBsInm = parseFloat(inf.multa_bs || '0') || 0;
 
-    // La fuente autoritativa de deuda en condominios es condominio_unidades.aseo_pendiente_desde.
-    // Nunca borrar aseo_pendiente_desde automáticamente por valores rezagados de meses_deuda=0 en inmuebles.
+    // La fuente autoritativa de deuda y multas en condominios es condominio_unidades (aseo_pendiente_desde y multa_meses).
+    // Nunca borrar aseo_pendiente_desde ni multa_meses automáticamente por valores rezagados en inmuebles.
     const aseoDesdeEfectivo = u.aseo_pendiente_desde;
-    let multaMesesEfectivo = Number(u.multa_meses || 0);
-    if (esUnidadesPropias && inf.meses_deuda !== undefined && inf.meses_deuda !== null) {
-      const mInm = Math.max(0, parseInt(String(inf.meses_deuda), 10) || 0);
-      const mUnid = M.mesesPendientes(u.aseo_pendiente_desde);
-      if (multaMesesEfectivo > 0 && mUnid <= 1 && mInm <= 1 && multaBsInm <= 0.01) {
-        multaMesesEfectivo = 0;
-        unidadesASincronizarBD.push({
-          id: u.id,
-          aseo_pendiente_desde: aseoDesdeEfectivo,
-          multa_meses: 0,
-        });
-      }
-    }
+    const multaMesesEfectivo = Number(u.multa_meses || 0);
 
     return {
       ...u,
@@ -973,14 +968,6 @@ export async function resumenGeneral() {
     u.multa_bs = parseFloat(inf.multa_bs || '0');
     u.padre_inmueble = inf.padre_id || null;
     u.notas_inmueble = inf.notas || '';
-    const cPadre = condosMap.get(u.condominio_id);
-    if (cPadre && unidadesPropias(cPadre) && inf.meses_deuda !== undefined && inf.meses_deuda !== null) {
-      const mInm = Math.max(0, parseInt(String(inf.meses_deuda), 10) || 0);
-      const mUnid = M.mesesPendientes(u.aseo_pendiente_desde);
-      if (Number(u.multa_meses || 0) > 0 && mUnid <= 1 && mInm <= 1 && u.multa_bs <= 0.01) {
-        u.multa_meses = 0;
-      }
-    }
   });
 
   const filas = condos.map(c => {

@@ -152,12 +152,12 @@ function Ficha() {
         const sumTotal = (r.totalBs || 0) + hijosR.reduce((acc: number, ch: any) => acc + (ch.totalBs || 0), 0);
         const maxMeses = Math.max(r.deuda?.meses || 0, ...hijosR.map((ch: any) => ch.deuda?.meses || 0), 0);
         const uniqueManualPeriods = new Set(allMultasManuales.map((m: any) => m.periodo || m.concepto || m.id)).size;
-        const maxMultaMeses = Math.max(
-          (r.multaMeses || 0),
-          ...hijosR.map((ch: any) => ch.multaMeses || 0),
-          uniqueManualPeriods,
+        const maxAutoExtra = Math.max(
+          Math.max(0, (Number(r.multaMeses) || 0) - (r.multasManuales?.length || 0)),
+          ...hijosR.map((ch: any) => Math.max(0, (Number(ch.multaMeses) || 0) - (ch.multasManuales?.length || 0))),
           0
         );
+        const maxMultaMeses = maxAutoExtra + uniqueManualPeriods;
         return {
           ...r,
           mensualBs: sumMensual,

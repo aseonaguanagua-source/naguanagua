@@ -108,7 +108,7 @@ export default function EditorUnidad({ condo, unidad, unidades, multas, renglon,
   const [multaMontoBs, setMultaMontoBs] = useState('');
   const [multaMotivo, setMultaMotivo] = useState('');
   const [guardandoMulta, setGuardandoMulta] = useState(false);
-  const [multaReemplazaAcumulados, setMultaReemplazaAcumulados] = useState(true);
+  const [multaReemplazaAcumulados, setMultaReemplazaAcumulados] = useState(false);
   const listaMesesCondo = useMemo(() => generarMesesCondo(), []);
 
   // Lista local reactiva de multas pendientes para reflejar inmediatamente adiciones/anulaciones
