@@ -2533,10 +2533,51 @@ export default function CajaPage() {
             blockedAuto.add(String(ref));
           });
         });
-        const initialPayableRefs = combined
-          .filter((r: any) => r?.referencia && !blockedAuto.has(String(r.referencia)))
-          .map((r: any) => String(r.referencia));
-        setSelectedRecibos(initialPayableRefs);
+        // Auto-tildar ÚNICAMENTE cuando un padre multi-actividad ya tiene alguna actividad pagada o En Verificación
+        // y otras actividades hermanas pendientes, para que el siguiente cajero vea solo las que faltan por cobrar.
+        const kidsByPadre = new Map<string, any[]>();
+        (activeInmFresh || []).forEach((i: any) => {
+          const pid = String(i?.padre_id || '').trim().toUpperCase();
+          if (pid && !isTerrenoInm(i) && (i.actividad_principal || '').trim().toUpperCase() !== 'N/A') {
+            if (!kidsByPadre.has(pid)) kidsByPadre.set(pid, []);
+            kidsByPadre.get(pid)!.push(i);
+          }
+        });
+        const partialPadreCodes = new Set<string>();
+        kidsByPadre.forEach((kids) => {
+          if (kids.length < 2) return;
+          const hasPaidOrBlocked = kids.some((k: any) => {
+            const kCod = String(k.inmueble || '').trim().toUpperCase();
+            const paid = mesesEf(k) === 0 && (parseFloat(String(k.multa_bs || '0')) || 0) <= 0.01;
+            const inBlocked = Array.from(blockedAuto).some(b => {
+              const cB = extraerCodigoInmuebleRef(b);
+              return cB ? cB === kCod : b.toUpperCase().includes(kCod);
+            });
+            return paid || inBlocked;
+          });
+          const hasUnblockedPending = kids.some((k: any) => {
+            const kCod = String(k.inmueble || '').trim().toUpperCase();
+            const pend = mesesEf(k) > 0 || (parseFloat(String(k.multa_bs || '0')) || 0) > 0.01;
+            const inBlocked = Array.from(blockedAuto).some(b => {
+              const cB = extraerCodigoInmuebleRef(b);
+              return cB ? cB === kCod : b.toUpperCase().includes(kCod);
+            });
+            return pend && !inBlocked;
+          });
+          if (hasPaidOrBlocked && hasUnblockedPending) {
+            kids.forEach((k: any) => partialPadreCodes.add(String(k.inmueble || '').trim().toUpperCase()));
+          }
+        });
+        if (partialPadreCodes.size > 0) {
+          const initialPayableRefs = combined
+            .filter((r: any) => {
+              if (!r?.referencia || blockedAuto.has(String(r.referencia))) return false;
+              const cR = extraerCodigoInmuebleRef(r.referencia);
+              return Boolean(cR && partialPadreCodes.has(cR));
+            })
+            .map((r: any) => String(r.referencia));
+          if (initialPayableRefs.length > 0) setSelectedRecibos(initialPayableRefs);
+        }
       }
       
       // Calcular IVA inicial (RESIDENCIAL, CONDOMINIOS RESIDENCIALES Y SERVICIOS 100% EXENTOS DE IVA ADICIONAL)
@@ -6765,7 +6806,7 @@ export default function CajaPage() {
 
                           const isActSelected = isCondominio
                             ? (inm.id ? selectedHijos.includes(inm.id) && !isActPagada : false)
-                            : (inmRecibosSelectable.length > 0 && inmRecibosSelectable.every((r: any) => selectedRecibos.includes(r.referencia)));
+                            : (inmRecibosSelectable.length > 0 && inmRecibosSelectable.some((r: any) => selectedRecibos.includes(r.referencia)));
 
                           if (isActSelected) {
                             selectedActivitiesCount++;
@@ -6843,91 +6884,36 @@ export default function CajaPage() {
                                   </p>
                                 </div>
 
-                                <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                                  {selectableActivitiesCount === 0 ? (
-                                    <span className={`flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-lg border ${allVerifCluster ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
-                                      {allVerifCluster ? '⏳ En Verificación' : '✓ Local Solvente (Sin deuda pendiente)'}
-                                    </span>
-                                  ) : (
-                                    <>
-                                      {!actividadesAuthUnlocked ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => requerirClaveSeleccionActividades(() => {})}
-                                          className="flex items-center gap-1 text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-lg shadow-xs transition-all cursor-pointer"
-                                        >
-                                          <Lock className="w-3 h-3" /> Seleccionar Actividades
-                                        </button>
-                                      ) : (
-                                        <>
-                                          <span className="flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-1 rounded-lg">
-                                            🔓 Selección por Actividad Activa
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              if (isCondominio) {
-                                                setSelectedRecibos([]);
-                                                setCondominioModo('Local');
-                                                if (selectedActivitiesCount > 0) {
-                                                  setSelectedHijos(prev => prev.filter(id => !clusterInmIds.includes(id)));
-                                                } else {
-                                                  const selectableIds = activitiesCalc.filter((a: any) => !a.isActPagada && !a.isActEnVerificacion).map((a: any) => a.inm.id).filter(Boolean);
-                                                  setSelectedHijos(prev => Array.from(new Set([...prev, ...selectableIds])));
-                                                }
-                                              } else {
-                                                const selectableClusterRefs = activitiesCalc.flatMap((a: any) => a.inmRecibosSelectable.map((r: any) => r.referencia));
-                                                if (selectedActivitiesCount > 0) {
-                                                  setSelectedRecibos(prev => prev.filter((ref: string) => !selectableClusterRefs.includes(ref)));
-                                                } else {
-                                                  setSelectedRecibos(prev => Array.from(new Set([...prev, ...selectableClusterRefs])));
-                                                }
-                                              }
-                                            }}
-                                            className="text-[10px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 px-2 py-1 rounded-lg cursor-pointer transition-all"
-                                          >
-                                            {selectedActivitiesCount > 0 ? 'Desmarcar todas' : 'Marcar todas'}
-                                          </button>
-                                        </>
-                                      )}
-                                      {/* Botón Marcar Todo el Local / Condominio */}
-                                      <label className="flex items-center gap-1.5 cursor-pointer text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg shadow-sm transition-all shrink-0">
-                                        <input 
-                                          type="checkbox"
-                                          checked={isAllClusterSelected}
-                                          onChange={(e) => {
-                                            const nextChecked = e.target.checked;
-                                            const runClusterToggle = () => {
-                                              if (isCondominio) {
-                                                setSelectedRecibos([]);
-                                                setCondominioModo('Local');
-                                                if (nextChecked) {
-                                                  setSelectedHijos(prev => Array.from(new Set([...prev, ...clusterInmIds])));
-                                                } else {
-                                                  setSelectedHijos(prev => prev.filter(id => !clusterInmIds.includes(id)));
-                                                }
-                                              } else {
-                                                const allClusterRefs = activitiesCalc.flatMap((a: any) => a.inmRecibosSelectable.map((r: any) => r.referencia));
-                                                if (nextChecked) {
-                                                  setSelectedRecibos(prev => Array.from(new Set([...prev, ...allClusterRefs])));
-                                                } else {
-                                                  setSelectedRecibos(prev => prev.filter((ref: string) => !allClusterRefs.includes(ref)));
-                                                }
-                                              }
-                                            };
-                                            if (hasMultiple && !isCondominio) {
-                                              requerirClaveSeleccionActividades(runClusterToggle);
-                                            } else {
-                                              runClusterToggle();
-                                            }
-                                          }}
-                                          className="w-3.5 h-3.5 text-emerald-600 rounded border-white focus:ring-emerald-500"
-                                        />
-                                        Seleccionar
-                                      </label>
-                                    </>
-                                  )}
-                                </div>
+                                {/* Botón Marcar Todo el Local / Condominio */}
+                                {selectableActivitiesCount > 0 && (
+                                  <label className="flex items-center gap-1.5 cursor-pointer text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg shadow-sm transition-all shrink-0">
+                                    <input 
+                                      type="checkbox"
+                                      checked={isAllClusterSelected}
+                                      onChange={(e) => {
+                                        const nextChecked = e.target.checked;
+                                        if (isCondominio) {
+                                          setSelectedRecibos([]);
+                                          setCondominioModo('Local');
+                                          if (nextChecked) {
+                                            setSelectedHijos(prev => Array.from(new Set([...prev, ...clusterInmIds])));
+                                          } else {
+                                            setSelectedHijos(prev => prev.filter(id => !clusterInmIds.includes(id)));
+                                          }
+                                        } else {
+                                          const allClusterRefs = activitiesCalc.flatMap((a: any) => a.inmRecibosSelectable.map((r: any) => r.referencia));
+                                          if (nextChecked) {
+                                            setSelectedRecibos(prev => Array.from(new Set([...prev, ...allClusterRefs])));
+                                          } else {
+                                            setSelectedRecibos(prev => prev.filter((ref: string) => !allClusterRefs.includes(ref)));
+                                          }
+                                        }
+                                      }}
+                                      className="w-3.5 h-3.5 text-emerald-600 rounded border-white focus:ring-emerald-500"
+                                    />
+                                    Seleccionar
+                                  </label>
+                                )}
                               </div>
 
                               {/* Listado de unidades / actividades */}
@@ -7067,25 +7053,18 @@ export default function CajaPage() {
                                     checked={isActSelected}
                                     onChange={(e) => {
                                       const nextChecked = e.target.checked;
-                                      const runToggle = () => {
-                                        if (esRes && isCondominio) {
-                                          if (nextChecked) {
-                                            if (inm.id) setSelectedHijos(Array.from(new Set([...selectedHijos, inm.id])));
-                                            setCondominioModo('Local');
-                                          } else {
-                                            setSelectedHijos(selectedHijos.filter(id => id !== inm.id));
-                                          }
+                                      if (esRes && isCondominio) {
+                                        if (nextChecked) {
+                                          if (inm.id) setSelectedHijos(Array.from(new Set([...selectedHijos, inm.id])));
+                                          setCondominioModo('Local');
                                         } else {
-                                          const selectableRefs = inmRecibosSelectable.map((r: any) => r.referencia);
-                                          const otherSelected = selectedRecibos.filter((ref: string) => !selectableRefs.includes(ref));
-                                          if (nextChecked) setSelectedRecibos([...otherSelected, ...selectableRefs]);
-                                          else setSelectedRecibos(otherSelected);
+                                          setSelectedHijos(selectedHijos.filter(id => id !== inm.id));
                                         }
-                                      };
-                                      if (clustersList.length > 1) {
-                                        requerirClaveSeleccionActividades(runToggle);
                                       } else {
-                                        runToggle();
+                                        const selectableRefs = inmRecibosSelectable.map((r: any) => r.referencia);
+                                        const otherSelected = selectedRecibos.filter((ref: string) => !selectableRefs.includes(ref));
+                                        if (nextChecked) setSelectedRecibos([...otherSelected, ...selectableRefs]);
+                                        else setSelectedRecibos(otherSelected);
                                       }
                                     }}
                                     className="w-2.5 h-2.5 text-emerald-600 rounded border-emerald-300 focus:ring-emerald-500"
@@ -7213,18 +7192,11 @@ export default function CajaPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      const switchLocal = () => {
-                        setCondominioModo('Local');
-                        setMontoAbonoCondo('');
-                      };
-                      if (esMultiActividadCondo) {
-                        requerirClaveSeleccionActividades(switchLocal);
-                      } else {
-                        if (selectedHijos.length === condominioHijos.length) {
-                          setSelectedHijos([]);
-                        }
-                        switchLocal();
+                      setCondominioModo('Local');
+                      if (selectedHijos.length === condominioHijos.length) {
+                        setSelectedHijos([]);
                       }
+                      setMontoAbonoCondo('');
                     }}
                     className={`p-3.5 rounded-xl flex flex-col text-left transition-all ${
                       condominioModo === 'Local'
@@ -7291,13 +7263,7 @@ export default function CajaPage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (esMultiActividadCondo) {
-                            requerirClaveSeleccionActividades(() => setCondominioModo('Local'));
-                          } else {
-                            setCondominioModo('Local');
-                          }
-                        }}
+                        onClick={() => setCondominioModo('Local')}
                         className="text-xs bg-white text-emerald-800 border border-emerald-300 font-bold px-3 py-1.5 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap"
                       >
                         Ver o Cambiar a Locales Individuales →
@@ -7575,18 +7541,10 @@ export default function CajaPage() {
                                     checked={isChecked}
                                     disabled={infoDebt.mesesTotales === 0 && infoDebt.multa <= 0.01}
                                     onChange={(e) => {
-                                      const nextChecked = e.target.checked;
-                                      const applyCheck = () => {
-                                        if (nextChecked) {
-                                          setSelectedHijos(prev => Array.from(new Set([...prev, hijo.id])));
-                                        } else {
-                                          setSelectedHijos(prev => prev.filter(id => id !== hijo.id));
-                                        }
-                                      };
-                                      if (esMultiActividadCondo) {
-                                        requerirClaveSeleccionActividades(applyCheck);
+                                      if (e.target.checked) {
+                                        setSelectedHijos(prev => Array.from(new Set([...prev, hijo.id])));
                                       } else {
-                                        applyCheck();
+                                        setSelectedHijos(prev => prev.filter(id => id !== hijo.id));
                                       }
                                     }}
                                     className="w-4 h-4 accent-emerald-600 cursor-pointer disabled:opacity-40"
@@ -7993,16 +7951,13 @@ export default function CajaPage() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const runGroupToggle = () => {
-                                      const groupRefs = selectableItems.map((it: any) => it.referencia);
-                                      const isEverySelected = groupRefs.length > 0 && groupRefs.every((ref: string) => selectedRecibos.includes(ref));
-                                      if (isEverySelected) {
-                                        setSelectedRecibos(selectedRecibos.filter((ref: string) => !groupRefs.includes(ref)));
-                                      } else {
-                                        setSelectedRecibos(Array.from(new Set([...selectedRecibos, ...groupRefs])));
-                                      }
-                                    };
-                                    requerirClaveSeleccionActividades(runGroupToggle);
+                                    const groupRefs = selectableItems.map((it: any) => it.referencia);
+                                    const isEverySelected = groupRefs.length > 0 && groupRefs.every((ref: string) => selectedRecibos.includes(ref));
+                                    if (isEverySelected) {
+                                      setSelectedRecibos(selectedRecibos.filter((ref: string) => !groupRefs.includes(ref)));
+                                    } else {
+                                      setSelectedRecibos(Array.from(new Set([...selectedRecibos, ...groupRefs])));
+                                    }
                                   }}
                                   className="text-[10px] font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 transition-colors cursor-pointer"
                                 >
@@ -8016,19 +7971,33 @@ export default function CajaPage() {
                           </div>
                           <div className="p-2 space-y-1.5 max-h-[460px] overflow-y-auto">
                             {group.isVirtualMonth ? (
-                              <div className={`p-2.5 border rounded-lg transition-colors ${allSelected ? 'bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-400' : allPending ? 'bg-slate-50 border-slate-200 opacity-60' : 'border-slate-200 hover:border-slate-300 bg-white'}`}>
+                              <div className={`p-2.5 border rounded-lg transition-colors ${selectedItemsInGroup.length > 0 ? 'bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-400' : allPending ? 'bg-slate-50 border-slate-200 opacity-60' : 'border-slate-200 hover:border-slate-300 bg-white'}`}>
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
                                   <label className="flex items-center gap-3 cursor-pointer flex-1">
                                     <input 
                                       type="checkbox" 
-                                      checked={allSelected} 
+                                      checked={selectedItemsInGroup.length > 0} 
                                       disabled={allPending} 
                                       onChange={() => {
-                                        if (allSelected) {
+                                        if (selectedItemsInGroup.length > 0) {
                                           const toDrop = new Set(selectableItems.map((r: any) => r.referencia));
                                           setSelectedRecibos(prev => prev.filter(ref => !toDrop.has(ref)));
                                         } else {
-                                          const toAdd = selectableItems.map((r: any) => r.referencia);
+                                          let toAdd = selectableItems.map((r: any) => r.referencia);
+                                          if (actividadesAuthUnlocked && selectedRecibos.length > 0) {
+                                            const activeActCodes = new Set(
+                                              selectedRecibos
+                                                .map((ref) => extraerCodigoInmuebleRef(ref))
+                                                .filter(Boolean)
+                                            );
+                                            const filtered = selectableItems
+                                              .filter((r: any) => {
+                                                const c = extraerCodigoInmuebleRef(r.referencia);
+                                                return c && activeActCodes.has(c);
+                                              })
+                                              .map((r: any) => r.referencia);
+                                            if (filtered.length > 0) toAdd = filtered;
+                                          }
                                           setSelectedRecibos(prev => Array.from(new Set([...prev, ...toAdd])));
                                         }
                                       }}
@@ -8041,21 +8010,11 @@ export default function CajaPage() {
                                           : `Mes Completo: ${formatMonthYear(group.emision)}`}
                                       </p>
                                       <p className="text-[10px] font-medium text-slate-500">
-                                        {group.localLabel ? `Local: ${group.localLabel} • ` : ''}Suma de {selectedItemsInGroup.length > 0 ? `${selectedItemsInGroup.length} actividad(es) seleccionada(s)` : `${group.items.length} actividades de esta dirección`}
+                                        {group.localLabel ? `Local: ${group.localLabel} • ` : ''}Suma unificada del mes por {selectedItemsInGroup.length > 0 && selectedItemsInGroup.length < selectableItems.length ? `${selectedItemsInGroup.length} actividad(es) seleccionada(s)` : `todas las actividades de esta dirección (${group.items.length} actividades)`}
                                       </p>
                                     </div>
                                   </label>
                                   <div className="text-right pl-4 flex items-center gap-2">
-                                    {!actividadesAuthUnlocked && selectableItems.length > 1 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => requerirClaveSeleccionActividades(() => {})}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded text-[10px] font-bold cursor-pointer transition-colors"
-                                        title="Desbloquear selección individual de actividades con clave"
-                                      >
-                                        <Lock className="w-3 h-3" /> Seleccionar Actividades
-                                      </button>
-                                    )}
                                     <span className={`font-extrabold text-sm ${allPending ? 'text-amber-600' : 'text-emerald-700'}`}>
                                       {allPending ? 'En Verificación' : `Bs. ${formatBs(totalMontoGrupo)}`}
                                     </span>
@@ -8080,11 +8039,10 @@ export default function CajaPage() {
                                   </div>
                                 </div>
 
-                                {/* Desglose detallado de cada actividad comercial para este mes (seleccionable con clave) */}
+                                {/* Desglose detallado de cada actividad comercial para este mes */}
                                 <div className="mt-2.5 pt-2 border-t border-slate-200/60 space-y-1.5 pl-7">
-                                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                                    <span>Detalle del mes por actividad económica:</span>
-                                    {actividadesAuthUnlocked && <span className="text-emerald-700 normal-case">✓ Selección individual habilitada</span>}
+                                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                                    Detalle del mes por actividad económica:
                                   </div>
                                   {group.items.map((r: any) => {
                                     const montoAct = parseFloat(getReciboMonto(r) || '0');
@@ -8092,22 +8050,12 @@ export default function CajaPage() {
                                     const itemSelected = !itemPending && selectedRecibos.includes(r.referencia);
                                     const pItem = itemPending ? pendingPagoMap.get(r.referencia) : null;
                                     return (
-                                      <label
+                                      <div
                                         key={r.referencia}
-                                        className={`flex items-center justify-between text-xs border rounded px-2.5 py-1.5 transition-colors ${itemPending ? 'bg-amber-50/60 border-amber-200 opacity-80 cursor-not-allowed' : itemSelected ? 'bg-emerald-50/70 border-emerald-300 cursor-pointer' : 'bg-slate-50 border-slate-200 hover:bg-slate-100 cursor-pointer'}`}
+                                        className={`flex items-center justify-between text-xs border rounded px-2.5 py-1.5 ${itemPending ? 'bg-amber-50/60 border-amber-200 opacity-80' : itemSelected ? 'bg-emerald-50/60 border-emerald-200' : 'bg-slate-50 border-slate-100'}`}
                                       >
                                         <div className="flex items-center gap-2">
-                                          <input
-                                            type="checkbox"
-                                            checked={itemSelected}
-                                            disabled={itemPending}
-                                            onChange={() => {
-                                              requerirClaveSeleccionActividades(() => {
-                                                toggleRecibo(r.referencia, true);
-                                              });
-                                            }}
-                                            className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer disabled:opacity-50"
-                                          />
+                                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${itemPending ? 'bg-amber-500' : itemSelected || selectedItemsInGroup.length === 0 ? 'bg-emerald-500' : 'bg-slate-300'}`}></span>
                                           <span className="font-semibold text-slate-700">{r._act || 'Actividad Comercial'}</span>
                                           <span className="text-[10px] font-mono text-slate-400">({r._inmId})</span>
                                           {itemPending && (
@@ -8132,7 +8080,7 @@ export default function CajaPage() {
                                         <span className={`font-bold shrink-0 ${itemPending ? 'text-amber-700' : 'text-slate-800'}`}>
                                           Bs. {formatBs(montoAct)}
                                         </span>
-                                      </label>
+                                      </div>
                                     );
                                   })}
                                 </div>
@@ -8541,18 +8489,6 @@ export default function CajaPage() {
                 <div className="mt-1 inline-flex items-center gap-1.5 bg-amber-100 text-amber-900 text-xs font-bold px-2.5 py-1 rounded-md border border-amber-300">
                   <span>⚠️ Agente de Retención — Aplica retención sobre comercios autorizados (Bs. {formatBs(sumIVARetencionable)} de IVA)</span>
                 </div>
-              )}
-
-              {!isCondominio && !isPagoMultiple && selectedPrincipalCodes.length > 1 && (
-                <label className="mt-2 flex items-center gap-2 bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-md px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={dividirFacturasPorCodigo}
-                    onChange={(e) => setDividirFacturasPorCodigo(e.target.checked)}
-                    className="w-3.5 h-3.5 text-emerald-600 rounded border-slate-300"
-                  />
-                  <span>Dividir en facturas separadas por código independiente ({selectedPrincipalCodes.length} códigos)</span>
-                </label>
               )}
 
               {ivaPercent > 0 && sumIVA > 0 && (
