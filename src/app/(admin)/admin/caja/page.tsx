@@ -1886,8 +1886,8 @@ export default function CajaPage() {
                 porcentaje_faltante: infoDeuda.porcentajeFaltante,
                 estado: 'Pendiente',
                 monto: congelada.toFixed(2),
-                descripcion: `Servicio de Aseo Urbano (${infoDeuda.periodoLabel}) - Diferencia Restante (${infoDeuda.porcentajeFaltante}) (${inm.inmueble})`,
-                descripcion_periodo: `${infoDeuda.periodoLabel.toUpperCase()} · ABONADO Bs. ${formatBs(infoDeuda.montoAbonadoMes)} DE Bs. ${formatBs(infoDeuda.montoTotalMes)} · FALTA Bs. ${formatBs(congelada)} (${infoDeuda.porcentajeFaltante})`
+                descripcion: `Servicio de Aseo Urbano (${infoDeuda.periodoLabel}) - Diferencia Restante (${inm.inmueble})`,
+                descripcion_periodo: `${infoDeuda.periodoLabel.toUpperCase()} · ABONADO Bs. ${formatBs(infoDeuda.montoAbonadoMes)} DE Bs. ${formatBs(infoDeuda.montoTotalMes)} · FALTA Bs. ${formatBs(congelada)}`
               });
             }
 
@@ -7648,7 +7648,7 @@ export default function CajaPage() {
                                                 <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
                                                 {tieneFaltanteParcial && (
                                                   <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
-                                                    Falta {pctFaltanteParcial}
+                                                    Falta Bs. {formatBs(faltanteEnEsteMes)}
                                                   </span>
                                                 )}
                                               </>
@@ -7656,11 +7656,9 @@ export default function CajaPage() {
                                               <>
                                                 <span className="text-amber-800">Recibo de Aseo — {r.periodo_origen || formatMonthYear(r.emision)}</span>
                                                 <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-1 py-0.5 rounded">Ref: {r.referencia}</span>
-                                                {r.porcentaje_faltante && (
-                                                  <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
-                                                    Falta {r.porcentaje_faltante}
-                                                  </span>
-                                                )}
+                                                <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
+                                                  Falta Bs. {formatBs(montoMesActual)}
+                                                </span>
                                               </>
                                             ) : r.referencia}
                                           </p>
@@ -7670,7 +7668,7 @@ export default function CajaPage() {
                                               : r.referencia?.startsWith('RECIB-DEUDA')
                                               ? (r.descripcion_periodo || `${formatMonthYear(r.emision)} · DIFERENCIA PENDIENTE DE PAGO`)
                                               : tieneFaltanteParcial
-                                              ? `${formatMonthYear(r.emision)} · ABONADO Bs. ${formatBs(abonoEnEsteMes)} DE Bs. ${formatBs(montoMesActual)} · FALTA Bs. ${formatBs(faltanteEnEsteMes)} (${pctFaltanteParcial})`
+                                              ? `${formatMonthYear(r.emision)} · ABONADO Bs. ${formatBs(abonoEnEsteMes)} DE Bs. ${formatBs(montoMesActual)} · FALTA Bs. ${formatBs(faltanteEnEsteMes)}`
                                               : formatMonthYear(r.emision)}
                                           </p>
                                         </div>
@@ -7699,11 +7697,9 @@ export default function CajaPage() {
                                             <span className="font-bold text-amber-700 text-xs block">
                                               Bs. {formatBs(montoMesActual)}
                                             </span>
-                                            {r.porcentaje_faltante && (
-                                              <span className="text-[10px] font-semibold text-amber-600 block">
-                                                Falta {r.porcentaje_faltante}
-                                              </span>
-                                            )}
+                                            <span className="text-[10px] font-semibold text-amber-600 block">
+                                              Saldo pendiente
+                                            </span>
                                           </div>
                                         ) : tieneFaltanteParcial ? (
                                           <div className="text-right">
@@ -7711,7 +7707,7 @@ export default function CajaPage() {
                                               Bs. {formatBs(faltanteEnEsteMes)}
                                             </span>
                                             <span className="text-[10px] font-semibold text-slate-500 block">
-                                              Restante ({pctFaltanteParcial}) · Total Bs. {formatBs(montoMesActual)}
+                                              Restante · Total Bs. {formatBs(montoMesActual)}
                                             </span>
                                           </div>
                                         ) : (
