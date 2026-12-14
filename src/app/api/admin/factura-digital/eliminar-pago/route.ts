@@ -3,6 +3,7 @@ import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
 import { extraerCodigoInmueble, parseDetalles } from '@/lib/documentoPago';
 import { calcularMensualidad } from '@/lib/calculos';
 import { descontarSaldoFavor } from '@/lib/saldoFavor';
+import { anularRetencionesDePago } from '@/lib/retencionFlujo';
 
 export const dynamic = 'force-dynamic';
 
@@ -409,6 +410,17 @@ export async function POST(req: Request) {
     } catch (eNC) {
       console.warn('Error eliminando nota de credito en eliminar-pago:', eNC);
     }
+
+    // 7.2 Anular retenciones_iva y eliminar pagos hijos 'Retencion de IVA' vinculados a este pago
+    await anularRetencionesDePago(supabase, {
+      pagoId: pago.id,
+      identidad: pago.identidad,
+      numeroControl: det?.factura_digital?.numero_control,
+      numeroDocumento: det?.factura_digital?.numero_documento,
+      retencionId: det?.factura_digital?.retencion?.retencion_id,
+      motivo: 'Anulada automáticamente: el pago de origen fue eliminado.',
+      eliminarPagoRetencion: true,
+    });
 
     // 8. Borrar el pago
     const { error: eDel } = await supabase.from('pagos_reportados').delete().eq('id', pago.id);

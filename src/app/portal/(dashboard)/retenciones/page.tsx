@@ -215,8 +215,8 @@ export default function RetencionesDashboard() {
       supabase.from('retenciones_iva').select('*').in('identidad', variantes).order('created_at', { ascending: false }),
       fetch(`/api/portal/retenciones/pendientes?identidad=${encodeURIComponent(id)}`).then(r => r.json()).catch(() => ({})),
     ]);
-    setRetenciones(data || []);
-    setFacturas(res?.facturas || []);
+    setRetenciones((data || []).filter((r: any) => String(r?.estado || '') !== 'Anulada'));
+    setFacturas((res?.facturas || []).filter((f: any) => String(f?.estado || '') !== 'anulada'));
   };
 
   const abrir = (pagoId: string) => {
@@ -385,8 +385,8 @@ export default function RetencionesDashboard() {
           <div key={f.pagoId} id={`factura-ret-${f.pagoId}`} className="bg-white rounded-2xl border border-slate-200 p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${ESTADO_FACT[f.estado].cls}`}>
-                  {f.estado === 'rechazada' ? <AlertCircle className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />} {ESTADO_FACT[f.estado].label}
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${(ESTADO_FACT[f.estado] || { cls: 'text-slate-600 bg-slate-100 border-slate-300' }).cls}`}>
+                  {f.estado === 'rechazada' ? <AlertCircle className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />} {(ESTADO_FACT[f.estado] || { label: 'Factura anulada' }).label}
                 </span>
                 <p className="font-black text-slate-800 mt-2">Factura N° {f.numeroFactura || '—'}</p>
                 <p className="text-xs text-slate-500">N° de Control: <span className="font-mono">{f.numeroControl || '—'}</span> · Emitida: {fmtFecha(f.fechaEmision)}</p>

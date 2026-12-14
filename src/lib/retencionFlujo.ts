@@ -331,3 +331,114 @@ export async function pagoDeRetencion(retencionId: string): Promise<any | null> 
 
   return null;
 }
+
+
+/**
+ * Anula/cancela las retenciones vinculadas a un pago o factura cuando ésta es anulada, rechazada o eliminada:
+ *  1) Marca (o elimina si eliminarPagoRetencion=true) los pagos_reportados con tipo='Retencion de IVA' y detalles->>pago_vinculado = pagoId.
+ *  2) Marca como 'Anulada' las filas en retenciones_iva asociadas por retencionId, factura_control o codigo_retencion (FAC-<doc>),
+ *     siempre que no estén vinculadas a otro pago/factura activo vigente.
+ */
+export async function anularRetencionesDePago(
+  sb: typeof supabase,
+  params: {
+    pagoId: string;
+    identidad?: string;
+    numeroControl?: string;
+    numeroDocumento?: string;
+    retencionId?: string;
+    motivo?: string;
+    eliminarPagoRetencion?: boolean;
+  }
+): Promise<void> {
+  const pagoId = String(params.pagoId || '').trim();
+  const motivo = String(params.motivo || 'Anulada automáticamente: factura o pago de origen fue anulado o eliminado.').trim();
+  const ctrl = String(params.numeroControl || '').trim();
+  const docNum = String(params.numeroDocumento || '').trim();
+  const retId = String(params.retencionId || '').trim();
+
+  // 1. Cancelar o eliminar filas hijas tipo 'Retencion de IVA' en pagos_reportados
+  if (pagoId) {
+    try {
+      if (params.eliminarPagoRetencion) {
+        await sb
+          .from('pagos_reportados')
+          .delete()
+          .eq('tipo', 'Retencion de IVA')
+          .filter('detalles->>pago_vinculado', 'eq', pagoId);
+      } else {
+        const { data: linkedRets } = await sb
+          .from('pagos_reportados')
+          .select('id, detalles')
+          .eq('tipo', 'Retencion de IVA')
+          .filter('detalles->>pago_vinculado', 'eq', pagoId);
+        for (const lr of linkedRets || []) {
+          const lrDet = parseDet(lr.detalles);
+          lrDet.nota_anulacion = motivo;
+          lrDet.fecha_anulacion = new Date().toISOString();
+          await sb.from('pagos_reportados').update({ estado: 'Rechazado', detalles: lrDet }).eq('id', lr.id);
+        }
+      }
+    } catch (e) {
+      console.warn('[anularRetencionesDePago] Error limpiando pagos_reportados Retencion de IVA:', e);
+    }
+  }
+
+  // 2. Buscar filas en retenciones_iva asociadas
+  try {
+    const orFilters: string[] = [];
+    if (retId) orFilters.push(`id.eq.${retId}`);
+    if (ctrl) orFilters.push(`factura_control.eq.${ctrl}`);
+    if (docNum) orFilters.push(`codigo_retencion.eq.FAC-${docNum}`);
+    if (orFilters.length === 0) return;
+
+    const { data: candRets } = await sb
+      .from('retenciones_iva')
+      .select('id, identidad, factura_control, codigo_retencion, estado')
+      .or(orFilters.join(','))
+      .neq('estado', 'Anulada');
+
+    for (const r of candRets || []) {
+      const rCtrl = String(r.factura_control || '').trim();
+      const rCod = String(r.codigo_retencion || '').trim();
+      const rDoc = rCod.toUpperCase().startsWith('FAC-') ? rCod.slice(4).trim() : '';
+
+      // Verificar si existe OTRO pago activo (no anulado ni rechazado) usando esta misma retención
+      let tieneOtroPagoActivo = false;
+      const identRaw = String(r.identidad || params.identidad || '').trim();
+      if (identRaw) {
+        const digits = identRaw.replace(/[^0-9]/g, '').replace(/^0+/, '');
+        const { data: pagosCheck } = digits.length >= 5
+          ? await sb
+              .from('pagos_reportados')
+              .select('id, estado, detalles')
+              .ilike('identidad', `%${digits.slice(-7)}%`)
+              .not('estado', 'in', '(Rechazado,Anulado,Reversado,Condonado)')
+              .neq('id', pagoId || '00000000-0000-0000-0000-000000000000')
+              .limit(30)
+          : { data: [] as any[] };
+        for (const pc of pagosCheck || []) {
+          const pDet = parseDet(pc.detalles);
+          const pFd = pDet?.factura_digital || {};
+          if (pFd.anulada === true || pFd.nota_credito?.emitida === true) continue;
+          const matchRetId = pFd.retencion?.retencion_id && String(pFd.retencion.retencion_id) === String(r.id);
+          const matchCtrl = rCtrl && pFd.numero_control && String(pFd.numero_control).trim() === rCtrl;
+          const matchDoc = rDoc && pFd.numero_documento && String(pFd.numero_documento).trim() === rDoc;
+          if (matchRetId || matchCtrl || matchDoc) {
+            tieneOtroPagoActivo = true;
+            break;
+          }
+        }
+      }
+
+      if (!tieneOtroPagoActivo) {
+        await sb
+          .from('retenciones_iva')
+          .update({ estado: 'Anulada', motivo_rechazo: motivo })
+          .eq('id', r.id);
+      }
+    }
+  } catch (e) {
+    console.warn('[anularRetencionesDePago] Error actualizando retenciones_iva:', e);
+  }
+}

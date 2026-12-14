@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
 import { TheFactoryHKA } from '@/lib/thefactoryhka';
+import { anularRetencionesDePago } from '@/lib/retencionFlujo';
 import { isResidencialInm, cleanClasificacionActividad } from '@/lib/calculos';
 import { enviarFacturaConCopiaInterna, enviarNotificacionAnulacionFactura } from '@/lib/facturaMailer';
 import { isFictitiousEmail } from '@/lib/formatters';
@@ -402,6 +403,14 @@ export async function POST(request: Request) {
         } catch (eRet) {
           console.warn('Error cancelando pago de retencion vinculado:', eRet);
         }
+        await anularRetencionesDePago(supabase, {
+          pagoId,
+          identidad: pagoRow.identidad,
+          numeroControl: dm.factura_digital?.numero_control,
+          numeroDocumento: String(facturaAfectadaNum || ''),
+          retencionId: dm.factura_digital?.retencion?.retencion_id,
+          motivo: `Anulada automáticamente por anulación manual de factura ${facturaAfectadaNum || dm.factura_digital?.numero_control || ''}.`,
+        });
       }
 
       dm.id = dm.id || pagoId;
@@ -1502,6 +1511,14 @@ export async function POST(request: Request) {
           } catch (eRet) {
             console.warn('Error cancelando pago de retencion vinculado:', eRet);
           }
+          await anularRetencionesDePago(supabase, {
+            pagoId,
+            identidad: pagoRow.identidad,
+            numeroControl: dm.factura_digital?.numero_control,
+            numeroDocumento: String(facturaAfectada || ''),
+            retencionId: dm.factura_digital?.retencion?.retencion_id,
+            motivo: `Anulada automáticamente por anulación de factura ${facturaAfectada} (NC ${finalDoc}).`,
+          });
         }
         
         await supabase.from('auditoria').insert({
@@ -1524,6 +1541,14 @@ export async function POST(request: Request) {
           };
           await restaurarDeudaPreviaAnulacion(detPago, recibos || []);
           await revertirNotaCreditoYSaldoFavorGenerado(detPago, pagoRow, nuevosDetalles);
+          await anularRetencionesDePago(supabase, {
+            pagoId,
+            identidad: pagoRow.identidad,
+            numeroControl: dm.factura_digital?.numero_control,
+            numeroDocumento: String(facturaAfectada || ''),
+            retencionId: dm.factura_digital?.retencion?.retencion_id,
+            motivo: 'Anulada automáticamente: factura ya figuraba anulada en The Factory HKA.',
+          });
           await supabase.from('pagos_reportados').update({ estado: 'Anulado', detalles: nuevosDetalles }).eq('id', pagoId);
           return NextResponse.json({ success: true, yaAnuladaEnTfhka: true, message: 'La factura ya estaba anulada en The Factory HKA y fue sincronizada en el sistema.' });
         }

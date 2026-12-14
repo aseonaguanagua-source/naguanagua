@@ -33,7 +33,7 @@ export async function GET(request: Request) {
 
     const facturas: any[] = [];
     (data || []).forEach((p: any) => {
-      if (['Rechazado', 'Anulado', 'Reversado'].includes(String(p?.estado || ''))) return;
+      if (['Rechazado', 'Anulado', 'Reversado', 'Condonado'].includes(String(p?.estado || ''))) return;
       const refUpper = String(p?.referencia || '').trim().toUpperCase();
       const tipoUpper = String(p?.tipo || '').trim().toUpperCase();
       if (refUpper.startsWith('RECH-') || refUpper.startsWith('RET-')) return;
@@ -48,6 +48,7 @@ export async function GET(request: Request) {
       }
       const fd = det.factura_digital || {};
       const r = fd.retencion || {};
+      if (fd.anulada === true || fd.rechazada === true || fd.nota_credito?.emitida === true || r.estado === 'anulada') return;
       const retMonto = parseFloat(String(det.monto_retencion_iva || det.retencion_iva || r.retenido || 0)) || 0;
       const montoPagadoP = parseFloat(String(p.monto || 0)) || 0;
       const montoFacturaP = parseFloat(String(fd.monto_total || det.monto_factura || det.total_seleccionado || 0)) || 0;

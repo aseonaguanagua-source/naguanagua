@@ -39,6 +39,7 @@ const fmt = (n: number) =>
 const estadoBadge = (e: string) => {
   if (e === 'Aprobado') return 'bg-emerald-100 text-emerald-800 border-emerald-300';
   if (e === 'Rechazado') return 'bg-red-100 text-red-800 border-red-300';
+  if (e === 'Anulada') return 'bg-slate-100 text-slate-600 border-slate-300';
   return 'bg-amber-100 text-amber-800 border-amber-300';
 };
 
@@ -161,29 +162,42 @@ export default function AdminRetenciones() {
     // Cargar también las retenciones cobradas directamente en Caja (íntegro y ligero vía endpoint servidor)
     const pagos = await cargarPagosReporteCompleto().catch(() => [] as any[]);
     
-    // Auto-vincular retenciones_iva que no tengan factura_url o factura_control con su pago emitido
+    // Auto-vincular retenciones_iva que no tengan factura_url o factura_control con su pago emitido ACTIVO
     if (pagos) {
+      const activePagos = pagos.filter((p: any) => {
+        if (['Rechazado', 'Anulado', 'Reversado', 'Condonado'].includes(String(p?.estado || ''))) return false;
+        const det = typeof p.detalles === 'string' ? (() => { try { return JSON.parse(p.detalles); } catch { return {}; } })() : (p.detalles || {});
+        const fd = det?.factura_digital;
+        if (fd?.anulada === true || fd?.nota_credito?.emitida === true || fd?.retencion?.estado === 'anulada') return false;
+        return true;
+      });
+
       for (const item of arr) {
         if (!item.factura_url || !item.factura_control) {
           const itemDoc = item.codigo_retencion?.startsWith('FAC-') ? item.codigo_retencion.slice(4).trim() : '';
           const itemCtrl = String(item.factura_control || '').trim();
-          const matchPago = pagos.find((p: any) => {
-            const det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : p.detalles;
+          const itemRetMonto = Number(item.monto_retenido || 0) || 0;
+          const matchPago = activePagos.find((p: any) => {
+            const det = typeof p.detalles === 'string' ? (() => { try { return JSON.parse(p.detalles); } catch { return {}; } })() : (p.detalles || {});
             const fd = det?.factura_digital;
             if (!fd?.emitida && !fd?.url && !fd?.raw_response?.resultado?.urlConsulta) return false;
             if (itemCtrl && fd?.numero_control === itemCtrl) return true;
             if (itemDoc && fd?.numero_documento === itemDoc) return true;
             if (fd?.retencion?.retencion_id === item.id) return true;
             return false;
-          }) || pagos.find((p: any) => {
+          }) || activePagos.find((p: any) => {
             const id1 = String(p.identidad || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
             const id2 = String(item.identidad || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
             if (!id1 || id1 !== id2) return false;
-            const det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : p.detalles;
-            return det?.factura_digital?.emitida && (det?.factura_digital?.url || det?.factura_digital?.raw_response?.resultado?.urlConsulta);
+            const det = typeof p.detalles === 'string' ? (() => { try { return JSON.parse(p.detalles); } catch { return {}; } })() : (p.detalles || {});
+            const fd = det?.factura_digital;
+            if (!fd?.emitida || (!fd?.url && !fd?.raw_response?.resultado?.urlConsulta)) return false;
+            const pRetMonto = parseFloat(String(det?.monto_retencion_iva || det?.retencion_iva || fd?.retencion?.retenido || 0)) || 0;
+            if (pRetMonto <= 0 || itemRetMonto <= 0) return false;
+            return Math.abs(pRetMonto - itemRetMonto) <= 1.00;
           });
           if (matchPago) {
-            const det = typeof matchPago.detalles === 'string' ? JSON.parse(matchPago.detalles) : matchPago.detalles;
+            const det = typeof matchPago.detalles === 'string' ? (() => { try { return JSON.parse(matchPago.detalles); } catch { return {}; } })() : (matchPago.detalles || {});
             item.factura_url = item.factura_url || det.factura_digital?.url || det.factura_digital?.raw_response?.resultado?.urlConsulta;
             item.factura_control = item.factura_control || det.factura_digital?.numero_control;
             item.factura_emitida = true;
@@ -194,8 +208,8 @@ export default function AdminRetenciones() {
         }
       }
 
-      for (const p of pagos) {
-        const det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : p.detalles;
+      for (const p of activePagos) {
+        const det = typeof p.detalles === 'string' ? (() => { try { return JSON.parse(p.detalles); } catch { return {}; } })() : (p.detalles || {});
         const m = parseFloat(String(det?.monto_retencion_iva || 0));
         if (m > 0) {
           // Si ya existe en retenciones_iva (porque el contribuyente subió la planilla), omitimos
@@ -724,7 +738,7 @@ export default function AdminRetenciones() {
           <p className="text-slate-500 text-sm mt-0.5">Comprobantes de retención enviados por los agentes o consignados en físico. La factura se despacha al aprobar.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {['Todos', 'Pendiente', 'Aprobado', 'Rechazado'].map(e => (
+          {['Todos', 'Pendiente', 'Aprobado', 'Rechazado', 'Anulada'].map(e => (
             <button key={e} onClick={() => setFiltroEstado(e)}
               className={`px-4 py-2 rounded-xl text-sm font-bold border transition-all ${filtroEstado === e ? 'bg-slate-800 text-white border-slate-800 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'}`}>
               {e}

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as sb } from '@/lib/supabaseAdmin';
 import { descontarSaldoFavor, acreditarSaldoFavor, restaurarSaldoFavorAplicado } from '@/lib/saldoFavor';
+import { anularRetencionesDePago } from '@/lib/retencionFlujo';
 import { actualizarNotasPeriodosTrasPago } from '@/lib/calculos';
 import { pendienteDesdeParaMeses, mesesPendientes, porActividad } from '@/lib/condominios/motor';
 
@@ -642,6 +643,15 @@ export async function POST(req: Request) {
               }
             }
           } catch(e) {}
+
+          await anularRetencionesDePago(sb, {
+            pagoId,
+            identidad: actualP.identidad,
+            numeroControl: detMerged?.factura_digital?.numero_control,
+            numeroDocumento: detMerged?.factura_digital?.numero_documento,
+            retencionId: detMerged?.factura_digital?.retencion?.retencion_id,
+            motivo: `Anulada automáticamente: pago marcado como Rechazado/Anulado.`,
+          });
 
           d.reverso_aplicado = true;
           d.deuda_condo_aplicada = false;

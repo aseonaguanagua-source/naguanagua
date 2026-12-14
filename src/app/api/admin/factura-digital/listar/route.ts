@@ -1889,6 +1889,10 @@ export async function GET(request: Request) {
       } else if (filter === 'retenciones' || filter === 'retenciones_pendientes') {
         filtered = filtered.filter(i =>
           i.conRetencion &&
+          !i.facturaAnulada &&
+          !i.notaCredito &&
+          !['Anulado', 'Rechazado', 'Reversado', 'Condonado'].includes(String(i.estado || '')) &&
+          i.retencionEstado !== 'anulada' &&
           !i.detalles?.liberado_sin_planilla &&
           !i.detalles?.exonerado_planilla_retencion &&
           i.retencionEstado !== 'aprobada' &&
