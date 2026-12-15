@@ -442,6 +442,11 @@ export async function GET(request: Request) {
         parseFloat(String(dP?.abono_previo_descontado || 0)) || 0
       );
       const recibosP = (dP?.recibos || []).map((r: any) => String(r).toUpperCase());
+      const extraerSrvsListar = (detObj: any): string[] => [
+        ...(Array.isArray(detObj?.servicios) ? detObj.servicios : []),
+        ...(Array.isArray(detObj?.tala_poda) ? detObj.tala_poda : []),
+      ].map((s: any) => String(typeof s === 'string' ? s : s?.referencia || '').trim().toUpperCase()).filter(Boolean);
+      const serviciosP = extraerSrvsListar(dP);
       const esAbonoP = dP?.es_abono === true || dP?.abono === true || pPrincipal.tipo === 'Abono' || dP?.pago_parcial === true;
       const yaEmitidoP = Boolean(dP?.factura_digital?.emitida || dP?.factura_digital?.numero_documento || dP?.factura_digital?.numero_control || dP?.factura_digital?.url);
 
@@ -504,14 +509,17 @@ export async function GET(request: Request) {
         const montoSoloA = parseFloat(String(pAbono.monto || 0)) || 0;
         const montoNetoReqA = parseFloat(String(dA?.monto_neto_factura || dA?.total_seleccionado || dA?.monto_factura || 0)) || 0;
         const recibosA = (dA?.recibos || []).map((r: any) => String(r).toUpperCase());
+        const serviciosA = extraerSrvsListar(dA);
         const todosRecibosEnPrincipal = recibosA.length > 0 && recibosA.every((r: string) => recibosP.includes(r));
+        const todosServiciosEnPrincipal = serviciosA.length > 0 && serviciosA.every((s: string) => serviciosP.includes(s));
+        const comparteConceptosFacturables = todosRecibosEnPrincipal || todosServiciosEnPrincipal;
 
         // Detectar si ambos pagos son transferencias parciales de la MISMA factura registradas en el mismo ciclo (ninguno cubre el neto por sí solo, pero juntos sí)
         const montoFacP = parseFloat(String(dP?.monto_factura || dP?.total_seleccionado || 0)) || 0;
         const montoFacA = parseFloat(String(dA?.monto_factura || dA?.total_seleccionado || 0)) || 0;
         const diffDiasCreacion = Math.abs(new Date(pPrincipal.created_at).getTime() - new Date(pAbono.created_at).getTime()) / (1000 * 3600 * 24);
         const esParcialMismaFactura =
-          todosRecibosEnPrincipal &&
+          comparteConceptosFacturables &&
           diffDiasCreacion <= 7 &&
           montoFacP > 0 &&
           Math.abs(montoFacP - montoFacA) < 1.00 &&
@@ -549,12 +557,12 @@ export async function GET(request: Request) {
 
         const coincideSaldo = saldoPrevio > 0 && (Math.abs(saldoPrevio - montoSoloA) < 0.05 || saldoPrevio >= montoSoloA - 0.05);
 
-        // Dos transferencias para los mismos recibos donde ambas quedaron con es_abono=true porque cada una por separado era menor al total neto
-        const sumaCubreFactura = todosRecibosEnPrincipal && montoNetoReqP > 0 && (montoSoloP + montoSoloA) >= (montoNetoReqP - 1.00);
+        // Dos transferencias para los mismos recibos o servicios donde ambas quedaron con es_abono=true porque cada una por separado era menor al total neto
+        const sumaCubreFactura = comparteConceptosFacturables && montoNetoReqP > 0 && (montoSoloP + montoSoloA) >= (montoNetoReqP - 1.00);
         const absorcionValida =
           esVinculoExplicito ||
-          (todosRecibosEnPrincipal && (coincideSaldo || sumaCubreFactura)) ||
-          (coincideSaldo && (recibosA.length === 0 || todosRecibosEnPrincipal));
+          (comparteConceptosFacturables && (coincideSaldo || sumaCubreFactura)) ||
+          (coincideSaldo && ((recibosA.length === 0 && serviciosA.length === 0) || comparteConceptosFacturables));
 
         const ordenTemporalValido = esVinculoExplicito || yaEmitidoP || new Date(pAbono.created_at) <= new Date(pPrincipal.created_at);
 

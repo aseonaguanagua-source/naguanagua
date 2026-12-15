@@ -1759,7 +1759,10 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
       if (estatus === 'Aprobado' && allSrvRefs.length > 0) {
         const { data: srvRows } = await supabase.from('servicios_especiales').select('*').in('referencia', allSrvRefs);
         const srvTotalMonto = (srvRows || []).reduce((acc: number, s: any) => acc + (parseFloat(s.monto) || 0), 0);
-        const esAbonoSrv = !!det.es_abono || (montoConciliadoNum > 0 && srvTotalMonto > 0 && montoConciliadoNum < srvTotalMonto - 1.00);
+        const srvTotalOriginal = (srvRows || []).reduce((acc: number, s: any) => acc + (parseFloat(s.monto_bs || s.monto) || 0), 0);
+        const abonoPrevSrv = parseFloat(String(det.abono_previo_descontado || 0)) || 0;
+        const cubiertoSrvInicial = montoConciliadoNum + abonoPrevSrv;
+        const esAbonoSrv = (!!det.es_abono && cubiertoSrvInicial < srvTotalMonto - 1.00) || (montoConciliadoNum > 0 && srvTotalMonto > 0 && cubiertoSrvInicial < srvTotalMonto - 1.00);
 
         if (esAbonoSrv && montoConciliadoNum > 0) {
           let dineroDisponibleSrv = montoConciliadoNum;
@@ -1767,7 +1770,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             const mSrv = parseFloat(srv.monto || '0');
             if (dineroDisponibleSrv >= mSrv - 1.00) {
               dineroDisponibleSrv = Math.max(0, dineroDisponibleSrv - mSrv);
-              await supabase.from('servicios_especiales').update({ estado: 'Pagado' }).eq('referencia', srv.referencia);
+              const montoFinalSrv = parseFloat(srv.monto_bs || '0') > 0 ? parseFloat(srv.monto_bs) : mSrv;
+              await supabase.from('servicios_especiales').update({ estado: 'Pagado', monto: montoFinalSrv }).eq('referencia', srv.referencia);
             } else if (dineroDisponibleSrv > 1.00) {
               const montoRestante = parseFloat((mSrv - dineroDisponibleSrv).toFixed(2));
               const fechaVE = new Intl.DateTimeFormat('es-VE', { dateStyle: 'short' }).format(new Date());
@@ -1777,15 +1781,23 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
             }
           }
         } else {
-          await fetch('/api/admin/servicios-especiales', {
-            method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ referencias: allSrvRefs, estado: 'Pagado' })
-          });
+          for (const srv of (srvRows || [])) {
+            const montoFinalSrv = parseFloat(srv.monto_bs || '0') > 0 ? parseFloat(srv.monto_bs) : parseFloat(srv.monto || '0');
+            await supabase.from('servicios_especiales').update({
+              estado: 'Pagado',
+              ...(montoFinalSrv > 0 ? { monto: montoFinalSrv } : {}),
+              ...(srvTotalOriginal > 0 && cubiertoSrvInicial >= srvTotalOriginal - 1.00 ? { pago_id: pago.id } : {})
+            }).eq('referencia', srv.referencia);
+          }
         }
       }
 
-      if ((estatus === 'Aprobado' || estatus === 'Con Diferencia') && recibos.length > 0) {
-        const { data: facs } = await supabase.from('facturas').select('*').in('referencia', recibos);
+      if ((estatus === 'Aprobado' || estatus === 'Con Diferencia') && (recibos.length > 0 || allSrvRefs.length > 0 || (Array.isArray(det.cuotas) && det.cuotas.length > 0))) {
+        let facs: any[] | null = null;
+        if (recibos.length > 0) {
+          const { data: facsDb } = await supabase.from('facturas').select('*').in('referencia', recibos);
+          facs = facsDb;
+        }
         if (facs && facs.length > 0) {
           // Calcular deuda total de los recibos seleccionados
           const deudaTotal = facs.reduce((s, f) => s + parseFloat(f.monto || '0'), 0);
@@ -1874,11 +1886,11 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           ...Array.from(propertyCodesFromRefs).map(c => `inmueble.eq.${c}`)
         ];
 
-        // Consultar abonos hermanos ya aprobados del mismo contribuyente/inmueble/recibos
+        // Consultar abonos hermanos ya aprobados del mismo contribuyente/inmueble/recibos/servicios
         let sumaAbonosHermanos = 0;
         const abonosHermanosToMark: any[] = [];
         try {
-          if (idVariants.length > 0 && (det.es_abono || abonoPrevioPago > 0 || recibos.length > 0)) {
+          if (idVariants.length > 0 && (det.es_abono || abonoPrevioPago > 0 || recibos.length > 0 || allSrvRefs.length > 0)) {
             const { data: hermanosDb } = await supabase
               .from('pagos_reportados')
               .select('id, monto, created_at, detalles')
@@ -1886,19 +1898,29 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               .eq('estado', 'Aprobado')
               .neq('id', pago.id);
             const recsUpper = recibos.map((r: string) => String(r).toUpperCase());
+            const srvRefsUpper = allSrvRefs.map((s: string) => String(s).toUpperCase());
+            const extraerSrvRefsHerm = (arr: any): string[] =>
+              Array.isArray(arr)
+                ? arr.map((s: any) => String(typeof s === 'string' ? s : s?.referencia || '').trim().toUpperCase()).filter(Boolean)
+                : [];
             for (const h of hermanosDb || []) {
               let dh: any = h.detalles || {};
               if (typeof dh === 'string') { try { dh = JSON.parse(dh); } catch { dh = {}; } }
               if (dh?.anulado || dh?.factura_digital?.anulada || dh?.factura_anulada) continue;
               const hRecs = Array.isArray(dh?.recibos) ? dh.recibos.map((r: any) => String(r).toUpperCase()) : [];
+              const hSrvs = [...extraerSrvRefsHerm(dh?.servicios), ...extraerSrvRefsHerm(dh?.tala_poda)];
               const hCod = String(dh?.cod_inmueble || dh?.codigo_inmueble || '').toUpperCase();
               const comparteRec = recsUpper.length > 0 && hRecs.length > 0 && hRecs.some((r: string) => recsUpper.includes(r));
+              const comparteSrv = srvRefsUpper.length > 0 && (
+                (hSrvs.length > 0 && hSrvs.some((s: string) => srvRefsUpper.includes(s))) ||
+                (hCod.startsWith('SRV-') && srvRefsUpper.includes(hCod))
+              );
               const comparteCod = Boolean(hCod && propertyCodesFromRefs.has(hCod) && recsUpper.length === 0 && hRecs.length === 0);
               const esVinculadoExplicito = dh?.completado_con_pago_id === pago.id || det?.completado_con_pago_id === h.id || dh?.pago_principal_id === pago.id;
               const diffDias = Math.abs(new Date(h.created_at || 0).getTime() - new Date(pago.created_at || Date.now()).getTime()) / (86400 * 1000);
               const tieneFacturaEmitidaHermano = Boolean(dh?.factura_digital?.emitida || dh?.factura_digital?.numero_documento || dh?.factura_digital?.numero_control);
               const esHermanoAbonoAbierto = !tieneFacturaEmitidaHermano && !dh?.abono_completado && (dh?.es_abono === true || dh?.pago_parcial === true);
-              if (esVinculadoExplicito || ((comparteRec || comparteCod) && esHermanoAbonoAbierto && diffDias <= 25)) {
+              if (esVinculadoExplicito || ((comparteRec || comparteSrv || comparteCod) && esHermanoAbonoAbierto && diffDias <= 25)) {
                 sumaAbonosHermanos += parseFloat(String(h.monto || dh?.monto_abonado || 0)) || 0;
                 abonosHermanosToMark.push({ id: h.id, detalles: dh });
               }
@@ -1915,11 +1937,35 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
         if (abonoCompletadoConHermanos && (det.es_abono || abonosHermanosToMark.length > 0)) {
           try {
-            const detUpd = { ...det, abono_completado: true };
+            const abonoPrevCalc = Math.round(Math.max(abonoPrevioPago, sumaAbonosHermanos) * 100) / 100;
+            const integradosIds = Array.from(new Set([
+              ...(Array.isArray(det.pagos_integrados_ids) ? det.pagos_integrados_ids : []),
+              ...abonosHermanosToMark.map((hm: any) => hm.id)
+            ]));
+            det.es_abono = false;
+            det.abono_completado = true;
+            if (abonoPrevCalc > 0) det.abono_previo_descontado = abonoPrevCalc;
+            if (integradosIds.length > 0) det.pagos_integrados_ids = integradosIds;
+            updatedDet.es_abono = false;
+            updatedDet.abono_completado = true;
+            if (abonoPrevCalc > 0) updatedDet.abono_previo_descontado = abonoPrevCalc;
+            if (integradosIds.length > 0) updatedDet.pagos_integrados_ids = integradosIds;
+            const detUpd = { ...det, es_abono: false, abono_completado: true };
             await supabase.from('pagos_reportados').update({ detalles: detUpd }).eq('id', pago.id);
             for (const hm of abonosHermanosToMark) {
-              const dHm = { ...(hm.detalles || {}), abono_completado: true, completado_con_pago_id: hm.detalles?.completado_con_pago_id || pago.id };
+              const dHm = { ...(hm.detalles || {}), es_abono: true, abono_completado: true, completado_con_pago_id: hm.detalles?.completado_con_pago_id || pago.id };
               await supabase.from('pagos_reportados').update({ detalles: dHm }).eq('id', hm.id);
+            }
+            if (allSrvRefs.length > 0) {
+              const { data: srvsComp } = await supabase.from('servicios_especiales').select('id, referencia, monto, monto_bs').in('referencia', allSrvRefs);
+              for (const sComp of srvsComp || []) {
+                const montoOrigSrv = parseFloat(String(sComp.monto_bs || 0)) > 0 ? parseFloat(String(sComp.monto_bs)) : parseFloat(String(sComp.monto || 0));
+                await supabase.from('servicios_especiales').update({
+                  estado: 'Pagado',
+                  ...(montoOrigSrv > 0 ? { monto: montoOrigSrv } : {}),
+                  pago_id: pago.id
+                }).eq('id', sComp.id);
+              }
             }
           } catch (eMark) {
             console.warn('Error marcando abono_completado en conciliación:', eMark);

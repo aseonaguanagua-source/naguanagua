@@ -4711,6 +4711,14 @@ export default function CajaPage() {
                 .eq('estado', 'Aprobado')
                 .neq('id', pagoId);
               const selSetUpper = new Set(selectedRecibos.map(r => String(r).toUpperCase()));
+              const extraerSrvRefs = (arr: any): string[] =>
+                Array.isArray(arr)
+                  ? arr.map((s: any) => String(typeof s === 'string' ? s : s?.referencia || '').trim().toUpperCase()).filter(Boolean)
+                  : [];
+              const selServiciosUpper = new Set([
+                ...extraerSrvRefs(fullDetalles?.servicios),
+                ...extraerSrvRefs(fullDetalles?.tala_poda),
+              ]);
               const hermanosQueComparten: any[] = [];
               let sumaHermanosCaja = 0;
               for (const oa of otrosAbonosCheck || []) {
@@ -4718,9 +4726,14 @@ export default function CajaPage() {
                 if (typeof dOa === 'string') { try { dOa = JSON.parse(dOa); } catch { dOa = {}; } }
                 if (!dOa?.es_abono || dOa?.abono_completado || dOa?.anulado || dOa?.factura_digital?.anulada || dOa?.factura_digital?.emitida) continue;
                 const recsOa: string[] = Array.isArray(dOa.recibos) ? dOa.recibos.map((r: any) => String(r).toUpperCase()) : [];
+                const srvsOa: string[] = [
+                  ...extraerSrvRefs(dOa.servicios),
+                  ...extraerSrvRefs(dOa.tala_poda),
+                ];
                 const comparte = recsOa.length > 0 && recsOa.some(r => selSetUpper.has(r));
+                const comparteSrv = selServiciosUpper.size > 0 && srvsOa.length > 0 && srvsOa.some(s => selServiciosUpper.has(s));
                 const diffDias = Math.abs(Date.now() - new Date(oa.created_at || 0).getTime()) / (86400 * 1000);
-                if (comparte && diffDias <= 25) {
+                if ((comparte || comparteSrv) && diffDias <= 25) {
                   sumaHermanosCaja += parseFloat(String(oa.monto || dOa.monto_abonado || 0)) || 0;
                   hermanosQueComparten.push({ id: oa.id, detalles: dOa });
                 }
@@ -4739,9 +4752,22 @@ export default function CajaPage() {
                     es_abono: false,
                     abono_completado: true,
                     abono_previo_descontado: Math.round(sumaHermanosCaja * 100) / 100,
+                    pagos_integrados_ids: hermanosQueComparten.map((h: any) => h.id),
                     factura_digital: { emitida: false, pendiente: true, preparada_at: new Date().toISOString() }
                   }
                 }).eq('id', pagoId);
+                if (selServiciosUpper.size > 0) {
+                  const srvRefsArr = Array.from(selServiciosUpper);
+                  const { data: srvsUpd } = await supabase.from('servicios_especiales').select('id, referencia, monto, monto_bs').in('referencia', srvRefsArr);
+                  for (const sRow of srvsUpd || []) {
+                    const montoOrig = Number(sRow.monto_bs) > 0 ? Number(sRow.monto_bs) : Number(sRow.monto || 0);
+                    await supabase.from('servicios_especiales').update({
+                      estado: 'Pagado',
+                      monto: montoOrig,
+                      pago_id: pagoId
+                    }).eq('id', sRow.id);
+                  }
+                }
                 for (const inm of userInmsClean) {
                   const histRefsThisInm = histRefs.filter(r => r.includes(`-${inm.inmueble || inm.codigo}-`));
                   const numMesesInm = Math.max(0, parseInt(String(inm.meses_deuda || 0)));

@@ -3059,6 +3059,11 @@ export async function POST(request: Request) {
         ? plusMatch[1].split(/[,\s+]+/).map((s: string) => s.trim()).filter(Boolean)
         : [];
       const recibosPrin = Array.isArray(recibos) ? recibos.map((r: any) => String(r).toUpperCase()) : [];
+      const extraerSrvsEmit = (detObj: any): string[] => [
+        ...(Array.isArray(detObj?.servicios) ? detObj.servicios : []),
+        ...(Array.isArray(detObj?.tala_poda) ? detObj.tala_poda : []),
+      ].map((s: any) => String(typeof s === 'string' ? s : s?.referencia || '').trim().toUpperCase()).filter(Boolean);
+      const serviciosPrin = extraerSrvsEmit(detPago);
 
       if (finalIdentidad) {
         const { data: abonosCand } = await supabase
@@ -3090,7 +3095,10 @@ export async function POST(request: Request) {
           const esExplicito = Boolean(refCandClean && refsAbsorbidas.includes(refCandClean)) || enPagosAgregadosPrin || dCand?.completado_con_pago_id === pagoId || dCand?.pago_principal_id === pagoId;
           const esAbonoCand = dCand?.es_abono === true || dCand?.abono === true || dCand?.pago_parcial === true;
           const recibosCand = Array.isArray(dCand?.recibos) ? dCand.recibos.map((r: any) => String(r).toUpperCase()) : [];
-          const mismosRecibos = recibosCand.length > 0 && recibosCand.every((r: string) => recibosPrin.includes(r));
+          const serviciosCand = extraerSrvsEmit(dCand);
+          const mismosRecibos = recibosCand.length > 0 && recibosCand.every((r: string) => recibosPrin.includes(r)) && recibosCand.length === recibosPrin.length;
+          const mismosServicios = serviciosCand.length > 0 && serviciosCand.every((s: string) => serviciosPrin.includes(s)) && serviciosCand.length === serviciosPrin.length;
+          const mismosConceptosEmit = mismosRecibos || mismosServicios;
           const montoCandNum = parseFloat(String(cand.monto || 0)) || 0;
           const montoFacCand = parseFloat(String(dCand?.monto_factura || dCand?.total_seleccionado || dCand?.monto_neto_factura || 0)) || 0;
           const candCubreSuPropiaFactura = dCand?.es_abono === false || (montoFacCand > 0 && montoCandNum >= montoFacCand - 1.00);
@@ -3101,8 +3109,8 @@ export async function POST(request: Request) {
             : 0;
           const prinYaCubiertoSinCand = !enPagosAgregadosPrin && ((montoPrinNum + abonoPrevioPrin >= totalAPagar - 1.00) || (sumPaPrin >= totalAPagar - 1.00));
           const mismaFacturaObjetivo = montoFacCand <= 0 || totalAPagar <= 0 || Math.abs(montoFacCand - totalAPagar) <= 1.00;
-          const esComplementoParcial = !candCubreSuPropiaFactura && !prinYaCubiertoSinCand && mismaFacturaObjetivo && mismosRecibos && recibosCand.length === recibosPrin.length && montoCandNum > 0 && montoPrinNum > 0 && (montoCandNum + montoPrinNum) <= totalAPagar * 1.15 && Math.abs(new Date(cand.created_at).getTime() - new Date(pagoRow?.created_at || new Date()).getTime()) <= 15 * 86400 * 1000;
-          const comparteRecibos = (!candCubreSuPropiaFactura && !prinYaCubiertoSinCand && mismaFacturaObjetivo && esAbonoCand && mismosRecibos && new Date(cand.created_at) <= new Date(pagoRow?.created_at || new Date())) || esComplementoParcial;
+          const esComplementoParcial = !candCubreSuPropiaFactura && !prinYaCubiertoSinCand && mismaFacturaObjetivo && mismosConceptosEmit && montoCandNum > 0 && montoPrinNum > 0 && (montoCandNum + montoPrinNum) <= totalAPagar * 1.15 && Math.abs(new Date(cand.created_at).getTime() - new Date(pagoRow?.created_at || new Date()).getTime()) <= 15 * 86400 * 1000;
+          const comparteRecibos = (!candCubreSuPropiaFactura && !prinYaCubiertoSinCand && mismaFacturaObjetivo && esAbonoCand && mismosConceptosEmit && new Date(cand.created_at) <= new Date(pagoRow?.created_at || new Date())) || esComplementoParcial;
 
           if (esExplicito || comparteRecibos) {
             dCand.pago_principal_id = pagoId;
