@@ -159,8 +159,18 @@ export function desglosarPago(pago: any, inmMap: Map<string, any>): DesglosePago
       }
       if (meses.length > 0 && tasaEfectiva > 0) {
         const d = calcularDeudaInmueble(inm, tasaEfectiva, meses, hoy);
+        const explicitPeriodosYm = Array.isArray(det.periodos)
+          ? det.periodos.map((x: any) => String(x || '').trim()).filter((x: string) => /^\d{4}-\d{2}$/.test(x))
+          : [];
+        const usarPeriodosExplicitos = porCodigo.size === 1 && explicitPeriodosYm.length === d.porMes.length;
         d.porMes.forEach((p, i) => {
-          const f = meses[i].emision as Date;
+          let f = meses[i].emision as Date;
+          if (usarPeriodosExplicitos) {
+            const [ey, em] = explicitPeriodosYm[i].split('-').map(Number);
+            if (ey > 2000 && em >= 1 && em <= 12) {
+              f = new Date(ey, em - 1, 1, 12, 0, 0);
+            }
+          }
           fechasMeses.push(f);
           const ret = retiene ? r2(p.iva * PORCENTAJE_RETENCION_AGENTE) : 0;
           lineas.push({ codigo, periodo: etiqueta(f), tipo: 'mes', esResidencial: esRes, base: p.base, iva: p.iva, multa: p.multa, retencion: ret, total: r2(p.total - ret) });
