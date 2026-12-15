@@ -5,6 +5,7 @@ import { isResidencialInm } from '@/lib/calculos';
 import { clasificarPago } from '@/lib/documentoPago';
 import { codigosDePago, cargarInmMapPagos, parseDet } from './LibroVentas';
 import { logos } from '@/lib/logosBase64';
+import { esReemisionPosteriorFactura } from '@/lib/fechaEfectivaCuadre';
 
 export interface ReciboPagoRow {
   id: string;
@@ -63,7 +64,7 @@ const fechaISO = (d: any) => {
 };
 const fechaDocRecibo = (p: any, det?: any): string => {
   const d = det || parseDet(p);
-  if (d?.fecha_emision_override && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_emision_override).trim())) {
+  if (!esReemisionPosteriorFactura(p, d) && d?.fecha_emision_override && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_emision_override).trim())) {
     return String(d.fecha_emision_override).trim().slice(0, 10);
   }
   const fReg = fechaISO(d?.created_at_original || p?.created_at);

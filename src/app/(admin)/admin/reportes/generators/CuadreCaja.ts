@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { logos } from '@/lib/logosBase64';
 import { descargarPdfBlob } from './PdfReports';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
+import { obtenerFechaEfectivaCuadre } from '@/lib/fechaEfectivaCuadre';
 
 const formatBs = (num: number) => {
   return 'Bs. ' + (num || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -650,15 +651,12 @@ export const generarCuadreCajaPDF = (
     const det = getDet(p);
     const bDestRaw = det.banco_destino || det.banco_receptor || p.banco_destino || 'N/A';
     const bDestLabel = bClass === 'Banesco' ? 'BANESCO' : bClass === 'Bancamiga' ? 'BANCAMIGA' : String(bDestRaw).trim();
-    const rc0 = Array.isArray(det.recibo_caja) ? det.recibo_caja[0] : det.recibo_caja;
-    const rawEmis = det.fecha_emision_override || det.factura_digital?.fecha_emision || rc0?.fechaEmision || det.fecha_transaccion || det.fecha_banco || p.created_at;
-    const fEmision = rawEmis
-      ? (/^\d{4}-\d{2}-\d{2}$/.test(String(rawEmis).trim()) ? `${String(rawEmis).trim()}T12:00:00-04:00` : String(rawEmis))
-      : p.created_at;
-    const fechaLibroLabel = safeD(rawEmis || p.created_at);
+    const dEf = obtenerFechaEfectivaCuadre(p, det);
+    const fEmisionIso = !isNaN(dEf.getTime()) ? dEf.toISOString() : p.created_at;
+    const fechaLibroLabel = safeD(fEmisionIso);
     return [
       String(idx + 1),
-      safeDT(fEmision || p.created_at),
+      safeDT(fEmisionIso),
       safeD(det.fecha_banco || det.fecha_transaccion || p.fecha_pago || p.created_at),
       getTipoOperacionLabel(p, 'Transferencia'),
       fechaLibroLabel,

@@ -8,6 +8,7 @@ import { generarReporteRecibosPagos } from '../generators/ReporteRecibosPagos';
 import { useEditarMontoReporte } from './EditarMontoReporte';
 import DevPagosCajaModal from './DevPagosCajaModal';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
+import { obtenerFechaEfectivaCuadre, esReemisionPosteriorFactura } from '@/lib/fechaEfectivaCuadre';
 
 interface Props {
   pagos: any[];
@@ -328,66 +329,8 @@ export default function CajaIngresosMain({ pagos, cajeros, isAdmin, currentUser,
     return m;
   }, [pagos]);
 
-  const parseFechaCaracas = (raw: any): Date | null => {
-    if (!raw) return null;
-    const str = String(raw).trim();
-    const dmyMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-    if (dmyMatch) {
-      const ymd = `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
-      const d = new Date(`${ymd}T12:00:00-04:00`);
-      return isNaN(d.getTime()) ? null : d;
-    }
-    if (/^\d{4}-\d{2}-\d{2}(T00:00:00(\.000)?(Z|\+00:00)?)?$/i.test(str)) {
-      const d = new Date(`${str.slice(0, 10)}T12:00:00-04:00`);
-      return isNaN(d.getTime()) ? null : d;
-    }
-    const d = new Date(str);
-    return isNaN(d.getTime()) ? null : d;
-  };
-
-  const obtenerFechaEfectivaRegistro = (p: any, det: any) => {
-    const corrList = Array.isArray(det.correcciones_reporte) ? det.correcciones_reporte : [];
-    const lastCorr = corrList.length > 0 ? corrList[corrList.length - 1] : null;
-    const corrTieneFecha = Boolean(
-      lastCorr?.fecha_nueva &&
-      String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
-    );
-    if (corrTieneFecha && lastCorr?.fecha_nueva) {
-      const dCorr = parseFechaCaracas(lastCorr.fecha_nueva);
-      if (dCorr) return dCorr;
-    }
-    if (!isDebito(p) && !isCredito(p)) {
-      const fd = det.factura_digital || {};
-      const pagoPadre = det.pago_principal_id ? pagoPorId.get(String(det.pago_principal_id)) : null;
-      const detPadre = pagoPadre ? parseDet(pagoPadre) : null;
-      const fdPadre = detPadre?.factura_digital || {};
-      const rc0 = Array.isArray(det.recibo_caja) ? det.recibo_caja[0] : det.recibo_caja;
-      const rcPadre0 = Array.isArray(detPadre?.recibo_caja) ? detPadre.recibo_caja[0] : detPadre?.recibo_caja;
-
-      const candidatos = [
-        det.fecha_emision_override,
-        (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
-        detPadre?.fecha_emision_override,
-        (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
-        rc0?.fechaEmision,
-        rcPadre0?.fechaEmision,
-        det.fecha_transaccion,
-        rc0?.fechaIngresoCaja,
-        rcPadre0?.fechaIngresoCaja,
-        det.fecha_ingreso_caja,
-      ];
-      for (let ci = 0; ci < candidatos.length; ci++) {
-        const dCand = parseFechaCaracas(candidatos[ci]);
-        if (dCand) return dCand;
-      }
-      const createdStr = String(p.created_at || '');
-      if (createdStr.includes('T16:00:00') && det.recibo_caja_at) {
-        const dReal = new Date(det.recibo_caja_at);
-        if (!isNaN(dReal.getTime())) return dReal;
-      }
-    }
-    return new Date(p.created_at);
-  };
+  const obtenerFechaEfectivaRegistro = (p: any, det: any) =>
+    obtenerFechaEfectivaCuadre(p, det, pagoPorId);
 
   const getFilteredPagos = () => {
     const s = new Date(fechaInicio.length === 16 ? `${fechaInicio}:00` : fechaInicio);
@@ -417,11 +360,12 @@ export default function CajaIngresosMain({ pagos, cajeros, isAdmin, currentUser,
       }
       const registroEnRango = (sYmd && eYmd) ? (dYmd >= sYmd && dYmd <= eYmd) : (d >= s && d <= e);
 
+      const esReemisionPost = esReemisionPosteriorFactura(p, det);
       const tieneOverrideFecha = Boolean(
-        det.fecha_emision_override ||
+        (!esReemisionPost && det.fecha_emision_override) ||
         (Array.isArray(det.correcciones_reporte) && det.correcciones_reporte.some((c: any) => c?.fecha_nueva))
       );
-      const fTx = tieneOverrideFecha ? (det.fecha_emision_override || det.fecha_transaccion || det.fecha_banco || '') : (det.fecha_banco || det.fecha_transaccion || '');
+      const fTx = tieneOverrideFecha ? ((!esReemisionPost && det.fecha_emision_override) || det.fecha_transaccion || det.fecha_banco || '') : (det.fecha_banco || det.fecha_transaccion || '');
       const fTxYmd = fTx ? String(fTx).slice(0, 10) : '';
       const fTxDate = /^\d{4}-\d{2}-\d{2}$/.test(fTxYmd) ? new Date(fTxYmd + 'T12:00:00-04:00') : (fTx ? new Date(fTx) : null);
       const validFTxDate = fTxDate && !isNaN(fTxDate.getTime()) ? fTxDate : null;

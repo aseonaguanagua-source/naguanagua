@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { logos } from '@/lib/logosBase64';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
+import { obtenerFechaEfectivaCuadre } from '@/lib/fechaEfectivaCuadre';
 
 // Helper para descarga confiable de PDF en todos los navegadores y Android WebView (APK)
 export function descargarPdfBlob(doc: jsPDF, filename: string) {
@@ -488,9 +489,8 @@ export const generarCorteCajaPDF = (
     const montoNum = obtenerMontoTransf(p);
     const tasaPagoEuro = det.tasa_euro || det.tasa_bcv_conciliacion || tasaEuro || 0;
     const montoEur = tasaPagoEuro > 0 ? (montoNum / tasaPagoEuro).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'N/A';
-    const fEfectiva = det.fecha_emision_override
-      ? `${String(det.fecha_emision_override).slice(0, 10)}T12:00:00-04:00`
-      : (det.factura_digital?.fecha_emision || (det.fecha_transaccion ? `${String(det.fecha_transaccion).slice(0, 10)}T12:00:00-04:00` : p.created_at));
+    const dEf = obtenerFechaEfectivaCuadre(p, det);
+    const fEfectiva = !isNaN(dEf.getTime()) ? dEf.toISOString() : p.created_at;
     return [
       safeDT(fEfectiva || p.created_at),
       bancoOrigen,

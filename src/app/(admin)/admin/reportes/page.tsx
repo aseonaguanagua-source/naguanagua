@@ -16,6 +16,7 @@ import CuadreCaja from './views/CuadreCaja';
 import MorososView from './views/MorososView';
 import { aplicarMontoReporte } from './montoReporte';
 import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
+import { obtenerFechaEfectivaCuadre } from '@/lib/fechaEfectivaCuadre';
 
 import { generarTotalPuntosVenta, generarConciliacionTransferencias } from './generators/ReportesCaja';
 import { generarReporteRecibosPagos } from './generators/ReporteRecibosPagos';
@@ -186,15 +187,7 @@ export default function ReportesPage() {
   }, []);
 
   // --- Legacy export functions (kept for download buttons) ---
-  const fechaEfectivaPago = (p: any): Date => {
-    const det = typeof p.detalles === 'string' ? (() => { try { return JSON.parse(p.detalles); } catch { return {}; } })() : (p.detalles || {});
-    const fd = det.factura_digital || {};
-    const fOv = det.fecha_emision_override || (fd.fecha_emision ? String(fd.fecha_emision).slice(0, 10) : '');
-    if (fOv && /^\d{4}-\d{2}-\d{2}$/.test(String(fOv))) {
-      return new Date(`${String(fOv)}T12:00:00`);
-    }
-    return new Date(p.created_at);
-  };
+  const fechaEfectivaPago = (p: any): Date => obtenerFechaEfectivaCuadre(p);
 
   const generarLibroVentas = (tipo: 'Diario' | 'Semanal' | 'Mensual') => {
     let pf = pagos;
@@ -708,58 +701,8 @@ export default function ReportesPage() {
     for (const p of pagos) {
       if (p?.id) pagoPorIdR.set(String(p.id), p);
     }
-    const parseFechaCaracasR = (val: any): Date | null => {
-      if (!val) return null;
-      const s = String(val).trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-        const d = new Date(`${s}T12:00:00-04:00`);
-        return !isNaN(d.getTime()) ? d : null;
-      }
-      const d = new Date(s);
-      return !isNaN(d.getTime()) ? d : null;
-    };
-    const obtenerFechaEfectivaR = (p: any, det: any): Date => {
-      const corrList = Array.isArray(det.correcciones_reporte) ? det.correcciones_reporte : [];
-      const lastCorr = corrList.length > 0 ? corrList[corrList.length - 1] : null;
-      const corrTieneFecha = Boolean(
-        lastCorr?.fecha_nueva &&
-        String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
-      );
-      if (corrTieneFecha && lastCorr?.fecha_nueva) {
-        const dCorr = parseFechaCaracasR(lastCorr.fecha_nueva);
-        if (dCorr) return dCorr;
-      }
-      if (!isTarjetaR(p)) {
-        const fd = det.factura_digital || {};
-        const pagoPadre = det.pago_principal_id ? pagoPorIdR.get(String(det.pago_principal_id)) : null;
-        const detPadre = pagoPadre ? getDetR(pagoPadre) : null;
-        const fdPadre = detPadre?.factura_digital || {};
-        const rc0 = Array.isArray(det.recibo_caja) ? det.recibo_caja[0] : det.recibo_caja;
-        const rcPadre0 = Array.isArray(detPadre?.recibo_caja) ? detPadre.recibo_caja[0] : detPadre?.recibo_caja;
-        const candidatos = [
-          det.fecha_emision_override,
-          (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
-          detPadre?.fecha_emision_override,
-          (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
-          rc0?.fechaEmision,
-          rcPadre0?.fechaEmision,
-          det.fecha_transaccion,
-          rc0?.fechaIngresoCaja,
-          rcPadre0?.fechaIngresoCaja,
-          det.fecha_ingreso_caja,
-        ];
-        for (let ci = 0; ci < candidatos.length; ci++) {
-          const dCand = parseFechaCaracasR(candidatos[ci]);
-          if (dCand) return dCand;
-        }
-        const createdStr = String(p.created_at || '');
-        if (createdStr.includes('T16:00:00') && det.recibo_caja_at) {
-          const dReal = new Date(det.recibo_caja_at);
-          if (!isNaN(dReal.getTime())) return dReal;
-        }
-      }
-      return new Date(p.created_at);
-    };
+    const obtenerFechaEfectivaR = (p: any, det: any): Date =>
+      obtenerFechaEfectivaCuadre(p, det, pagoPorIdR);
     const pagosR = pagos.filter(p => {
       if (p.estado === 'Anulado' || p.estado === 'Reversado' || p.estado === 'Condonado' || p.estado === 'Rechazado') return false;
       if (isSaldoR(p) || isRetencionR(p)) return false;

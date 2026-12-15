@@ -8,6 +8,7 @@ import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { logos } from '@/lib/logosBase64';
 import { aplicarMontoReporte } from '../montoReporte';
 import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
+import { esReemisionPosteriorFactura } from '@/lib/fechaEfectivaCuadre';
 
 function insertarEncabezadoLogos(
   wb: any,
@@ -947,13 +948,16 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
       String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
     ) ? normalizarFechaYMD(lastCorr.fecha_nueva) : '';
 
-    const fEmisionExplicita = [
-      fCorr,
-      det.fecha_emision_override,
-      (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
-      detPadre?.fecha_emision_override,
-      (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
-    ].map(normalizarFechaYMD).find(Boolean) || '';
+    const esReemisionPost = esReemisionPosteriorFactura(p, det, detPadre);
+    const fEmisionExplicita = esReemisionPost
+      ? (fCorr || '')
+      : ([
+          fCorr,
+          det.fecha_emision_override,
+          (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
+          detPadre?.fecha_emision_override,
+          (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
+        ].map(normalizarFechaYMD).find(Boolean) || '');
 
     const candidatosCuadre = [
       fEmisionExplicita,
@@ -982,9 +986,10 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
       fFacturaRaw = fRegistro;
     }
     // Criterio unificado: guiarse siempre por la Fecha de Emisión del documento (Factura o Recibo), independiente de la Fecha de Asignación o conciliación.
-    const fEmisionFactura =
-      normalizarFechaYMD(det.fecha_emision_override) ||
-      ((fd.emitida || fd.numero_documento || fd.numero_control) ? normalizarFechaYMD(fd.fecha_emision) : '');
+    const fEmisionFactura = esReemisionPost
+      ? ''
+      : (normalizarFechaYMD(det.fecha_emision_override) ||
+        ((fd.emitida || fd.numero_documento || fd.numero_control) ? normalizarFechaYMD(fd.fecha_emision) : ''));
     const fFactura = fFacturaRaw || fRegistro;
     const fConciliado = fConciliadoRaw || fFactura || fRegistro;
 

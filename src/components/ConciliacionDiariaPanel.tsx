@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import ExcelJS from 'exceljs';
+import { obtenerFechaEfectivaCuadre as obtenerFechaEfectivaCuadreLib } from '@/lib/fechaEfectivaCuadre';
 import {
   CreditCard,
   BarChart3,
@@ -145,49 +146,8 @@ const parseFechaCaracas = (raw: any): Date | null => {
   return isNaN(d.getTime()) ? null : d;
 };
 
-const obtenerFechaEfectivaCuadre = (p: any, det: any, pagoPorId: Map<string, any>): Date => {
-  const corrList = Array.isArray(det.correcciones_reporte) ? det.correcciones_reporte : [];
-  const lastCorr = corrList.length > 0 ? corrList[corrList.length - 1] : null;
-  const corrTieneFecha = Boolean(
-    lastCorr?.fecha_nueva &&
-    String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
-  );
-  if (corrTieneFecha && lastCorr?.fecha_nueva) {
-    const dCorr = parseFechaCaracas(lastCorr.fecha_nueva);
-    if (dCorr) return dCorr;
-  }
-  if (!esDebito(p)) {
-    const fd = det.factura_digital || {};
-    const pagoPadre = det.pago_principal_id ? pagoPorId.get(String(det.pago_principal_id)) : null;
-    const detPadre = pagoPadre ? parseDet(pagoPadre) : null;
-    const fdPadre = detPadre?.factura_digital || {};
-    const rc0 = Array.isArray(det.recibo_caja) ? det.recibo_caja[0] : det.recibo_caja;
-    const rcPadre0 = Array.isArray(detPadre?.recibo_caja) ? detPadre.recibo_caja[0] : detPadre?.recibo_caja;
-
-    const candidatos = [
-      det.fecha_emision_override,
-      (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
-      detPadre?.fecha_emision_override,
-      (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
-      rc0?.fechaEmision,
-      rcPadre0?.fechaEmision,
-      det.fecha_transaccion,
-      rc0?.fechaIngresoCaja,
-      rcPadre0?.fechaIngresoCaja,
-      det.fecha_ingreso_caja,
-    ];
-    for (const c of candidatos) {
-      const dCand = parseFechaCaracas(c);
-      if (dCand) return dCand;
-    }
-    const createdStr = String(p.created_at || '');
-    if (createdStr.includes('T16:00:00') && det.recibo_caja_at) {
-      const dReal = new Date(det.recibo_caja_at);
-      if (!isNaN(dReal.getTime())) return dReal;
-    }
-  }
-  return new Date(p.created_at);
-};
+const obtenerFechaEfectivaCuadre = (p: any, det: any, pagoPorId: Map<string, any>): Date =>
+  obtenerFechaEfectivaCuadreLib(p, det, pagoPorId);
 
 const formatDiaCaracas = (d: Date, fallbackCreatedAt?: any): string => {
   try {

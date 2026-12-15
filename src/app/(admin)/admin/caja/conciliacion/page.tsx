@@ -17,6 +17,7 @@ import { actualizarPago } from '@/lib/actualizarPago';
 import { acreditarSaldoFavor, descontarSaldoFavor } from '@/lib/saldoFavor';
 import { parseLocalFloat, formatLocalNumberInput, formatBs, getIdentidadVariantsExact } from '@/lib/formatters';
 import { resolverPeriodoFactura } from '@/lib/facturaPeriodoHelper';
+import { obtenerFechaEfectivaCuadreYmd } from '@/lib/fechaEfectivaCuadre';
 
 const normalizarFechaYMD = (raw: any): string => {
   const s = String(raw || '').trim().slice(0, 10);
@@ -27,50 +28,8 @@ const normalizarFechaYMD = (raw: any): string => {
 };
 
 /** Fecha Efectiva de Emisión (YYYY-MM-DD en hora de Caracas) unificada con Facturación, Cuadre de Caja y Reportes. */
-const fechaEmisionEfectivaDe = (p: any, det: any): string => {
-  const toYmdCar = (raw: any): string => {
-    if (!raw) return '';
-    const str = String(raw).trim();
-    const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-    if (dmy) return normalizarFechaYMD(`${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`);
-    if (/^\d{4}-\d{2}-\d{2}(T00:00:00(\.000)?(Z|\+00:00)?)?$/i.test(str)) return normalizarFechaYMD(str.slice(0, 10));
-    const d = new Date(str);
-    if (isNaN(d.getTime())) return '';
-    return normalizarFechaYMD(new Date(d.getTime() - 4 * 3600 * 1000).toISOString().slice(0, 10));
-  };
-  const corrList = Array.isArray(det?.correcciones_reporte) ? det.correcciones_reporte : [];
-  const lastCorr = corrList.length > 0 ? corrList[corrList.length - 1] : null;
-  if (
-    lastCorr?.fecha_nueva &&
-    String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
-  ) {
-    const yc = toYmdCar(lastCorr.fecha_nueva);
-    if (yc) return yc;
-  }
-  const t = String(p?.tipo || '').toUpperCase().trim();
-  const esTarjeta = (t.includes('DEBITO') || t.includes('DÉBITO') || t.includes('CREDITO') || t.includes('CRÉDITO') || t.includes('TMD') || t.includes('TVD') || t.includes('PUNTO')) && !t.includes('NOTA');
-  if (!esTarjeta) {
-    const fd = det?.factura_digital || {};
-    const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
-    const candidatos = [
-      det?.fecha_emision_override,
-      (fd.emitida || fd.numero_documento || fd.numero_control) ? (fd.fecha_emision || fd.raw_response?.resultado?.fechaEmision) : '',
-      rc0?.fechaEmision,
-      det?.fecha_transaccion,
-      rc0?.fechaIngresoCaja,
-      det?.fecha_ingreso_caja,
-    ];
-    for (const c of candidatos) {
-      const yc = toYmdCar(c);
-      if (yc) return yc;
-    }
-    if (String(p?.created_at || '').includes('T16:00:00') && det?.recibo_caja_at) {
-      const yr = toYmdCar(det.recibo_caja_at);
-      if (yr) return yr;
-    }
-  }
-  return toYmdCar(p?.created_at);
-};
+const fechaEmisionEfectivaDe = (p: any, det: any): string =>
+  obtenerFechaEfectivaCuadreYmd(p, det);
 
 /** Fecha (YYYY-MM-DD) de la transacción tal como se registró en Caja / Caja de Condominios o se concilió en banco. */
 const fechaTransaccionDe = (det: any, createdAt?: string, refPago?: string): string => {

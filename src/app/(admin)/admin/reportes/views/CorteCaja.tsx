@@ -4,6 +4,7 @@ import { Printer, ArrowLeft, ChevronDown, Wrench } from 'lucide-react';
 import DevPagosCajaModal from './DevPagosCajaModal';
 
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
+import { obtenerFechaEfectivaCuadre } from '@/lib/fechaEfectivaCuadre';
 
 interface Props {
   pagos: any[];
@@ -155,65 +156,8 @@ export default function CorteCaja({ pagos, cajeros, isAdmin, currentUser, onBack
     return m;
   }, [pagos]);
 
-  const parseFechaCaracas = (raw: any): Date | null => {
-    if (!raw) return null;
-    const str = String(raw).trim();
-    const dmyMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-    if (dmyMatch) {
-      const ymd = `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
-      const d = new Date(`${ymd}T12:00:00-04:00`);
-      return isNaN(d.getTime()) ? null : d;
-    }
-    if (/^\d{4}-\d{2}-\d{2}(T00:00:00(\.000)?(Z|\+00:00)?)?$/i.test(str)) {
-      const d = new Date(`${str.slice(0, 10)}T12:00:00-04:00`);
-      return isNaN(d.getTime()) ? null : d;
-    }
-    const d = new Date(str);
-    return isNaN(d.getTime()) ? null : d;
-  };
-
-  const obtenerFechaEfectivaCorte = (p: any, det: any) => {
-    const corrList = Array.isArray(det.correcciones_reporte) ? det.correcciones_reporte : [];
-    const lastCorr = corrList.length > 0 ? corrList[corrList.length - 1] : null;
-    const corrTieneFecha = Boolean(
-      lastCorr?.fecha_nueva &&
-      String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
-    );
-    if (corrTieneFecha && lastCorr?.fecha_nueva) {
-      const dCorr = parseFechaCaracas(lastCorr.fecha_nueva);
-      if (dCorr) return dCorr;
-    }
-    if (!isDebito(p)) {
-      const fd = det.factura_digital || {};
-      const pagoPadre = det.pago_principal_id ? pagoPorId.get(String(det.pago_principal_id)) : null;
-      const detPadre = pagoPadre ? parseDet(pagoPadre) : null;
-      const fdPadre = detPadre?.factura_digital || {};
-      const rc0 = Array.isArray(det.recibo_caja) ? det.recibo_caja[0] : det.recibo_caja;
-      const rcPadre0 = Array.isArray(detPadre?.recibo_caja) ? detPadre.recibo_caja[0] : detPadre?.recibo_caja;
-      const candidatos = [
-        det.fecha_emision_override,
-        (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
-        detPadre?.fecha_emision_override,
-        (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
-        rc0?.fechaEmision,
-        rcPadre0?.fechaEmision,
-        det.fecha_transaccion,
-        rc0?.fechaIngresoCaja,
-        rcPadre0?.fechaIngresoCaja,
-        det.fecha_ingreso_caja,
-      ];
-      for (let ci = 0; ci < candidatos.length; ci++) {
-        const dCand = parseFechaCaracas(candidatos[ci]);
-        if (dCand) return dCand;
-      }
-      const createdStr = String(p.created_at || '');
-      if (createdStr.includes('T16:00:00') && det.recibo_caja_at) {
-        const dReal = new Date(det.recibo_caja_at);
-        if (!isNaN(dReal.getTime())) return dReal;
-      }
-    }
-    return new Date(p.created_at);
-  };
+  const obtenerFechaEfectivaCorte = (p: any, det: any) =>
+    obtenerFechaEfectivaCuadre(p, det, pagoPorId);
 
   const parseMontoNumero = (v: any): number => {
     if (typeof v === 'number') return isNaN(v) ? 0 : v;
@@ -448,7 +392,7 @@ export default function CorteCaja({ pagos, cajeros, isAdmin, currentUser, onBack
                           <td className={tdCls}>{fmtDateTime(p.created_at)}</td>
                           <td className={tdCls}>{fmtDate(det.fecha_banco || det.fecha_transaccion || p.created_at)}</td>
                           <td className={`${tdCls} font-semibold`}>{p.tipo}</td>
-                          <td className={tdCls}>{fmtDate(det.fecha_emision_override || det.factura_digital?.fecha_emision || det.recibo_caja?.[0]?.fechaEmision || det.fecha_transaccion || det.fecha_banco || p.created_at)}</td>
+                          <td className={tdCls}>{fmtDate(obtenerFechaEfectivaCorte(p, det).toISOString())}</td>
                           <td className={tdCls}>{det.cajero || det.analista || det.caja || '-'}</td>
                           <td className={tdCls}>{formatContribuyente(p, det)}</td>
                           <td className={tdCls}>{getNumeroRecibo(p, det)}</td>
@@ -499,7 +443,7 @@ export default function CorteCaja({ pagos, cajeros, isAdmin, currentUser, onBack
                           <td className={tdCls}>{fmtDateTime(p.created_at)}</td>
                           <td className={tdCls}>{fmtDate(det.fecha_banco || det.fecha_transaccion || p.created_at)}</td>
                           <td className={`${tdCls} font-semibold`}>{p.tipo}</td>
-                          <td className={tdCls}>{fmtDate(det.fecha_emision_override || det.factura_digital?.fecha_emision || det.recibo_caja?.[0]?.fechaEmision || det.fecha_transaccion || det.fecha_banco || p.created_at)}</td>
+                          <td className={tdCls}>{fmtDate(obtenerFechaEfectivaCorte(p, det).toISOString())}</td>
                           <td className={tdCls}>{det.cajero || det.analista || det.caja || '-'}</td>
                           <td className={tdCls}>{formatContribuyente(p, det)}</td>
                           <td className={tdCls}>{getNumeroRecibo(p, det)}</td>
@@ -550,7 +494,7 @@ export default function CorteCaja({ pagos, cajeros, isAdmin, currentUser, onBack
                           <td className={tdCls}>{fmtDateTime(p.created_at)}</td>
                           <td className={tdCls}>{fmtDate(det.fecha_banco || det.fecha_transaccion || p.created_at)}</td>
                           <td className={`${tdCls} font-semibold`}>{p.tipo}</td>
-                          <td className={tdCls}>{fmtDate(det.fecha_emision_override || det.factura_digital?.fecha_emision || det.recibo_caja?.[0]?.fechaEmision || det.fecha_transaccion || det.fecha_banco || p.created_at)}</td>
+                          <td className={tdCls}>{fmtDate(obtenerFechaEfectivaCorte(p, det).toISOString())}</td>
                           <td className={tdCls}>{det.cajero || det.analista || det.caja || '-'}</td>
                           <td className={tdCls}>{formatContribuyente(p, det)}</td>
                           <td className={tdCls}>{getNumeroRecibo(p, det)}</td>
