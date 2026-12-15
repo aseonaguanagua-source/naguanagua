@@ -2422,15 +2422,32 @@ export async function POST(request: Request) {
       const montoRet = conRetencion ? (retCalculada || parseFloat(String(detPago?.monto_retencion_iva || detPago?.retencion_iva || 0))) : 0;
       const efectivoTotal = (() => {
         const sfDescontar = saldoFavorGeneradoRaw > 0.05 ? saldoFavorGeneradoRaw : 0;
+        const esSfItem = (p: any) => /saldo\s*a\s*favor|nota\s*de\s*credito/.test(
+          String(p?.descripcion || p?.metodo || p?.tipo || p?.referencia || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        );
+        const sumBodyFp = Array.isArray(formasPago) && formasPago.length > 1
+          ? formasPago.filter((p: any) => !esSfItem(p)).reduce((s: number, p: any) => s + (parseFloat(String(p?.monto || 0)) || 0), 0)
+          : 0;
+        if (sumBodyFp > 0) {
+          const totConSf = Math.max(sumBodyFp, totalEfectivoPagado) + saldoFavorUsado;
+          return Math.max(0, totConSf >= (totalAPagar - montoRet + sfDescontar - 0.10) ? totConSf - sfDescontar : totConSf);
+        }
         if (Array.isArray(detPago?.pagos_agregados) && detPago.pagos_agregados.length > 0) {
-          const sumPagos = detPago.pagos_agregados.reduce((s: number, p: any) => s + (parseFloat(String(p?.monto || 0)) || 0), 0);
+          const sumPagos = Math.max(
+            detPago.pagos_agregados.filter((p: any) => !esSfItem(p)).reduce((s: number, p: any) => s + (parseFloat(String(p?.monto || 0)) || 0), 0),
+            totalEfectivoPagado
+          );
           const totConSf = sumPagos + saldoFavorUsado;
           return Math.max(0, totConSf >= (totalAPagar - montoRet + sfDescontar - 0.10) ? totConSf - sfDescontar : totConSf);
         }
         if (Array.isArray(detPago?.formasPago) && detPago.formasPago.length > 0) {
-          const sumFormas = detPago.formasPago.reduce((s: number, p: any) => s + (parseFloat(String(p?.monto || 0)) || 0), 0);
-          // Caja ya guarda formasPago[0].monto neto del sobrante; solo restar sfDescontar si formasPago trae el monto bruto con sobrante
-          return Math.max(0, sumFormas >= (totalAPagar - montoRet + sfDescontar - 0.10) ? sumFormas - sfDescontar : sumFormas);
+          const sumFormas = Math.max(
+            detPago.formasPago.filter((p: any) => !esSfItem(p)).reduce((s: number, p: any) => s + (parseFloat(String(p?.monto || 0)) || 0), 0),
+            totalEfectivoPagado
+          );
+          const totConSf = sumFormas + saldoFavorUsado;
+          return Math.max(0, totConSf >= (totalAPagar - montoRet + sfDescontar - 0.10) ? totConSf - sfDescontar : totConSf);
         }
         return Math.max(0, totalEfectivoPagado + saldoFavorUsado - sfDescontar);
       })();
@@ -2527,8 +2544,10 @@ export async function POST(request: Request) {
         if (tfhkaResponse?.resultado) {
           tfhkaResponse.resultado.fechaEmision = fechaEmisionDDMMYYYY;
         }
+        delete nuevosDetalles.factura_digital_error;
         nuevosDetalles.usar_formato_sistema_pdf = false;
-        nuevosDetalles.fecha_emision_override = fechaEmisionYMD;
+        delete nuevosDetalles.factura_digital_error;
+      nuevosDetalles.fecha_emision_override = fechaEmisionYMD;
         if (
           fechaPagoOverride &&
           /^\d{4}-\d{2}-\d{2}$/.test(String(fechaPagoOverride).trim()) &&
@@ -2568,6 +2587,7 @@ export async function POST(request: Request) {
     } else {
       console.log(`[SIMULACIÓN TFHKA] JSON generado:`, JSON.stringify(jsonTFHKA, null, 2));
 
+      delete nuevosDetalles.factura_digital_error;
       nuevosDetalles.fecha_emision_override = fechaEmisionYMD;
       nuevosDetalles.factura_digital = {
         emitida:          true,
