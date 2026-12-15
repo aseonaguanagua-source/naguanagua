@@ -127,9 +127,32 @@ export async function POST(req: Request) {
           await sb.from('facturas').update({ estado: 'Pendiente' }).in('id', detMerged.recibosIds);
         }
         if (Array.isArray(detMerged.cuotas) && detMerged.cuotas.length > 0) {
-          await sb.from('convenios_cuotas').update({ estado: 'Pendiente' }).in('id', detMerged.cuotas.map((c: any) => typeof c === 'object' ? (c.cuotaId || c.id) : c).filter(Boolean));
+          const cIdsRech = detMerged.cuotas.map((c: any) => typeof c === 'object' ? (c.cuotaId || c.id) : c).filter(Boolean);
+          if (cIdsRech.length > 0) {
+            await sb.from('convenios_cuotas').update({ estado: 'Pendiente' }).in('id', cIdsRech);
+          }
+          const convIdsRech = Array.from(new Set([
+            ...(Array.isArray(detMerged.conveniosIds) ? detMerged.conveniosIds : []),
+            ...detMerged.cuotas.map((c: any) => typeof c === 'object' ? c.convId : null).filter(Boolean),
+          ]));
+          for (const cid of convIdsRech) {
+            const [{ data: cInfo }, { data: cAll }] = await Promise.all([
+              sb.from('convenios_pago').select('id, numero, identidad, estado').eq('id', cid).maybeSingle(),
+              sb.from('convenios_cuotas').select('id, monto, estado').eq('convenio_id', cid),
+            ]);
+            const restNP = (cAll || []).filter((c: any) => !['pagado', 'pagada', 'anulado', 'anulada'].includes(String(c.estado || '').trim().toLowerCase()));
+            const saldoP = Math.round(restNP.reduce((s: number, c: any) => s + (parseFloat(String(c.monto || 0)) || 0), 0) * 100) / 100;
+            await sb.from('convenios_pago').update({ estado: restNP.length === 0 ? 'Pagado' : 'Al Día' }).eq('id', cid);
+            if (cInfo?.identidad) {
+              const { data: inmsC } = await sb.from('inmuebles').select('id, notas, deuda_congelada_bs').eq('identidad', cInfo.identidad).neq('estado', 'Eliminado');
+              const targets = (inmsC || []).filter((i: any) => cInfo.numero && String(i.notas || '').includes(cInfo.numero));
+              for (const t of targets) {
+                await sb.from('inmuebles').update({ deuda_congelada_bs: saldoP }).eq('id', t.id);
+              }
+            }
+          }
         }
-        if (Array.isArray(detMerged.conveniosIds) && detMerged.conveniosIds.length > 0) {
+        if (Array.isArray(detMerged.conveniosIds) && detMerged.conveniosIds.length > 0 && !(Array.isArray(detMerged.cuotas) && detMerged.cuotas.length > 0)) {
           await sb.from('convenios_pago').update({ estado: 'Al Día' }).in('id', detMerged.conveniosIds);
         }
         if (Array.isArray(detMerged.servicios) && detMerged.servicios.length > 0) {
@@ -1128,6 +1151,26 @@ export async function POST(req: Request) {
           if (Array.isArray(d.cuotas) && d.cuotas.length > 0) {
             const cIds = d.cuotas.map((c: any) => typeof c === 'object' ? (c.cuotaId || c.id) : c).filter(Boolean);
             if (cIds.length > 0) await sb.from('convenios_cuotas').update({ estado: 'Pagado' }).in('id', cIds);
+            const convIdsAprob = Array.from(new Set([
+              ...(Array.isArray(d.conveniosIds) ? d.conveniosIds : []),
+              ...d.cuotas.map((c: any) => typeof c === 'object' ? c.convId : null).filter(Boolean),
+            ]));
+            for (const cid of convIdsAprob) {
+              const [{ data: cInfo }, { data: cAll }] = await Promise.all([
+                sb.from('convenios_pago').select('id, numero, identidad, estado').eq('id', cid).maybeSingle(),
+                sb.from('convenios_cuotas').select('id, monto, estado').eq('convenio_id', cid),
+              ]);
+              const restNP = (cAll || []).filter((c: any) => !['pagado', 'pagada', 'anulado', 'anulada'].includes(String(c.estado || '').trim().toLowerCase()));
+              const saldoP = Math.round(restNP.reduce((s: number, c: any) => s + (parseFloat(String(c.monto || 0)) || 0), 0) * 100) / 100;
+              await sb.from('convenios_pago').update({ estado: restNP.length === 0 ? 'Pagado' : 'Al Día' }).eq('id', cid);
+              if (cInfo?.identidad) {
+                const { data: inmsC } = await sb.from('inmuebles').select('id, notas, deuda_congelada_bs').eq('identidad', cInfo.identidad).neq('estado', 'Eliminado');
+                const targets = (inmsC || []).filter((i: any) => cInfo.numero && String(i.notas || '').includes(cInfo.numero));
+                for (const t of targets) {
+                  await sb.from('inmuebles').update({ deuda_congelada_bs: saldoP }).eq('id', t.id);
+                }
+              }
+            }
           }
           if (Array.isArray(d.servicios) && d.servicios.length > 0) {
             await sb.from('servicios_especiales').update({ estado: 'Pagado' }).in('referencia', d.servicios.map((s: any) => typeof s === 'string' ? s : s.referencia).filter(Boolean));

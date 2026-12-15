@@ -753,14 +753,39 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ ok: false, error: updErr.message }, { status: 500 });
     }
 
-    if (convId && estado === 'Pagado') {
-      const { data: rest } = await supabase
-        .from('convenios_cuotas')
-        .select('id')
-        .eq('convenio_id', convId)
-        .neq('estado', 'Pagado');
-      if (!rest || rest.length === 0) {
+    if (convId) {
+      const [{ data: convInfo }, { data: cuotasAll }] = await Promise.all([
+        supabase.from('convenios_pago').select('id, numero, identidad, estado').eq('id', convId).maybeSingle(),
+        supabase.from('convenios_cuotas').select('id, monto, estado').eq('convenio_id', convId),
+      ]);
+      const restantesNoPagadas = (cuotasAll || []).filter(
+        (c: any) => !['pagado', 'pagada', 'anulado', 'anulada'].includes(String(c.estado || '').trim().toLowerCase())
+      );
+      const saldoPendiente = Math.round(
+        restantesNoPagadas.reduce((s: number, c: any) => s + (parseFloat(String(c.monto || 0)) || 0), 0) * 100
+      ) / 100;
+
+      if (restantesNoPagadas.length === 0) {
         await supabase.from('convenios_pago').update({ estado: 'Pagado' }).eq('id', convId);
+      } else if (convInfo?.estado === 'Pagado') {
+        await supabase.from('convenios_pago').update({ estado: 'Al Día' }).eq('id', convId);
+      }
+
+      if (convInfo?.identidad) {
+        const { data: inmsConv } = await supabase
+          .from('inmuebles')
+          .select('id, notas, deuda_congelada_bs, estado')
+          .eq('identidad', convInfo.identidad)
+          .neq('estado', 'Eliminado');
+        const matched = (inmsConv || []).filter((i: any) => convInfo.numero && String(i.notas || '').includes(convInfo.numero));
+        const targets = matched.length > 0
+          ? matched
+          : ((inmsConv || []).filter((i: any) => (parseFloat(String(i.deuda_congelada_bs || 0)) || 0) > 0).length === 1
+              ? (inmsConv || []).filter((i: any) => (parseFloat(String(i.deuda_congelada_bs || 0)) || 0) > 0)
+              : []);
+        for (const t of targets) {
+          await supabase.from('inmuebles').update({ deuda_congelada_bs: saldoPendiente }).eq('id', t.id);
+        }
       }
     }
 
