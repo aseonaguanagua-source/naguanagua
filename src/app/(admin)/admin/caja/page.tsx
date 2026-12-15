@@ -4152,9 +4152,15 @@ export default function CajaPage() {
             const mAp = parseFloat(ap.monto || detAp.monto_abonado || '0') || 0;
             if (mAp > 0) {
               const tipoAp = ap.tipo || 'Transferencia';
+              const fechaBancoAp =
+                (detAp.fecha_banco && /^\d{4}-\d{2}-\d{2}/.test(String(detAp.fecha_banco).trim()))
+                  ? String(detAp.fecha_banco).trim().slice(0, 10)
+                  : (detAp.fecha_transaccion
+                      ? String(detAp.fecha_transaccion).trim().slice(0, 10)
+                      : (ap.created_at ? String(ap.created_at).slice(0, 10) : fechaTransaccion));
               fpsList.unshift({
                 descripcion: tipoAp === 'Debito' ? 'TARJETA DE DÉBITO (ABONO PREVIO)' : `${tipoAp.toUpperCase()} (ABONO PREVIO)`,
-                fecha: ap.created_at || new Date().toISOString(),
+                fecha: fechaBancoAp,
                 forma: tipoAp === 'Debito' ? '05' : ['Credito', 'TMD', 'TVD'].includes(tipoAp) ? '06' : '03',
                 banco: ap.banco || undefined,
                 referencia: ap.referencia || undefined,
@@ -4167,7 +4173,8 @@ export default function CajaPage() {
                 bancoDestino: detAp.banco_destino || '',
                 referencia: ap.referencia || '',
                 monto: mAp,
-                fechaTransaccion: detAp.fecha_transaccion || (ap.created_at ? String(ap.created_at).slice(0, 10) : fechaTransaccion)
+                fecha: fechaBancoAp,
+                fechaTransaccion: fechaBancoAp
               });
             }
           });
@@ -5304,9 +5311,15 @@ export default function CajaPage() {
             const mAp = parseFloat(ap.monto || detAp.monto_abonado || '0') || 0;
             if (mAp > 0) {
               const tipoAp = ap.tipo || 'Transferencia';
+              const fechaBancoAp =
+                (detAp.fecha_banco && /^\d{4}-\d{2}-\d{2}/.test(String(detAp.fecha_banco).trim()))
+                  ? String(detAp.fecha_banco).trim().slice(0, 10)
+                  : (detAp.fecha_transaccion
+                      ? String(detAp.fecha_transaccion).trim().slice(0, 10)
+                      : (ap.created_at ? String(ap.created_at).slice(0, 10) : fechaTransaccion));
               fpsListT.push({
                 descripcion: tipoAp === 'Debito' ? 'TARJETA DE DÉBITO (ABONO PREVIO)' : `${tipoAp.toUpperCase()} (ABONO PREVIO)`,
-                fecha: detAp.fecha_transaccion || ap.created_at || new Date().toISOString(),
+                fecha: fechaBancoAp,
                 forma: tipoAp === 'Debito' ? '05' : ['Credito', 'TMD', 'TVD'].includes(tipoAp) ? '06' : '03',
                 banco: ap.banco || undefined,
                 referencia: ap.referencia || undefined,
@@ -5320,7 +5333,8 @@ export default function CajaPage() {
                 bancoDestino: detAp.banco_destino || '',
                 referencia: ap.referencia || '',
                 monto: mAp,
-                fechaTransaccion: detAp.fecha_transaccion || (ap.created_at ? String(ap.created_at).slice(0, 10) : fechaTransaccion),
+                fecha: fechaBancoAp,
+                fechaTransaccion: fechaBancoAp,
                 es_abono_previo: true
               });
             }

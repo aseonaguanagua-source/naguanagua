@@ -578,14 +578,26 @@ export async function GET(request: Request) {
             if (refAbonoBase && !current.referencias.includes(refAbonoBase)) {
               current.referencias.push(refAbonoBase);
             }
-            const fechaAbono = dA?.fecha_transaccion || dA?.fecha_banco || String(pAbono.created_at || '').slice(0, 10);
+            const fechaAbono =
+              (dA?.fecha_banco && /^\d{4}-\d{2}-\d{2}/.test(String(dA.fecha_banco).trim())
+                ? String(dA.fecha_banco).trim().slice(0, 10)
+                : '') ||
+              dA?.fecha_transaccion ||
+              String(pAbono.created_at || '').slice(0, 10);
             const tipoAbono = pAbono.tipo || (Array.isArray(dA?.formasPago) && dA.formasPago[0]?.descripcion) || 'Transferencia';
             const bancoAbono = pAbono.banco || (Array.isArray(dA?.formasPago) && dA.formasPago[0]?.banco) || '';
             const sumFpAbono = Array.isArray(dA?.formasPago) && dA.formasPago.length > 1
               ? dA.formasPago.reduce((s: number, fp: any) => s + (parseFloat(String(fp?.monto || 0)) || 0), 0)
               : 0;
             if (Array.isArray(dA?.formasPago) && dA.formasPago.length > 1 && Math.abs(sumFpAbono - montoSoloA) < 1.00) {
-              current.formasPago.push(...dA.formasPago);
+              current.formasPago.push(
+                ...dA.formasPago.map((fp: any) => ({
+                  ...fp,
+                  fecha: (fp?.fecha && /^\d{4}-\d{2}-\d{2}/.test(String(fp.fecha).trim()))
+                    ? String(fp.fecha).trim().slice(0, 10)
+                    : fechaAbono,
+                }))
+              );
             } else {
               current.formasPago.push({
                 forma: /d[eé]bito|punto/i.test(String(tipoAbono)) ? '05' : '03',
@@ -1591,7 +1603,12 @@ export async function GET(request: Request) {
       if (infoAbonos && Array.isArray(infoAbonos.formasPago) && infoAbonos.formasPago.length > 0) {
         const tieneMultiReal = Array.isArray(det.formasPago) && det.formasPago.length > 1;
         const montoPropio = parseFloat(String(pago.monto || 0)) || 0;
-        const fechaPropio = det.fecha_transaccion || det.fecha_banco || String(pago.created_at || '').slice(0, 10);
+        const fechaPropio =
+          (det.fecha_banco && /^\d{4}-\d{2}-\d{2}/.test(String(det.fecha_banco).trim())
+            ? String(det.fecha_banco).trim().slice(0, 10)
+            : '') ||
+          det.fecha_transaccion ||
+          String(pago.created_at || '').slice(0, 10);
         const tipoPropio = pago.tipo || (Array.isArray(det.formasPago) && det.formasPago[0]?.descripcion) || 'Transferencia';
         const bancoPropio = pago.banco || (Array.isArray(det.formasPago) && det.formasPago[0]?.banco) || '';
         const itemPropio = {
@@ -1610,19 +1627,46 @@ export async function GET(request: Request) {
             ...infoAbonos.formasPago,
           ]);
         } else {
+          const normRefKey = (raw: any) =>
+            String(raw || '').replace(/\s*\(\+[^)]*\)/g, '').trim().replace(/^0+/, '').toUpperCase();
+          const fechaRealPorRef = new Map<string, string>();
+          [itemPropio, ...infoAbonos.formasPago].forEach((fp: any) => {
+            const rk = normRefKey(fp?.referencia);
+            const f = String(fp?.fecha || fp?.fechaTransaccion || '').trim().slice(0, 10);
+            if (rk && /^\d{4}-\d{2}-\d{2}$/.test(f)) {
+              fechaRealPorRef.set(rk, f);
+            }
+          });
+          const fechaIngresoCaja = String(det.fecha_ingreso_caja || '').trim().slice(0, 10);
+          const fechaCreacionPago = String(pago.created_at || '').trim().slice(0, 10);
+          const repararFechaFp = (fp: any) => {
+            const rk = normRefKey(fp?.referencia);
+            const fReal = rk ? fechaRealPorRef.get(rk) : '';
+            if (!fReal) return fp;
+            const fAct = String(fp?.fecha || fp?.fechaTransaccion || '').trim().slice(0, 10);
+            const esFechaIngreso = !fAct || fAct === fechaIngresoCaja || fAct === fechaCreacionPago;
+            if (esFechaIngreso && fReal !== fAct) {
+              return {
+                ...fp,
+                fecha: fReal,
+                ...(fp?.fechaTransaccion !== undefined ? { fechaTransaccion: fReal } : {}),
+              };
+            }
+            return fp;
+          };
+          det.formasPago = det.formasPago.map(repararFechaFp);
+
           const refsExistentes = new Set(
-            det.formasPago.map((fp: any) =>
-              String(fp?.referencia || '').replace(/\s*\(\+[^)]*\)/g, '').trim().replace(/^0+/, '').toUpperCase()
-            ).filter(Boolean)
+            det.formasPago.map((fp: any) => normRefKey(fp?.referencia)).filter(Boolean)
           );
           const faltantes = [itemPropio, ...infoAbonos.formasPago].filter((fp: any) => {
-            const r = String(fp?.referencia || '').replace(/\s*\(\+[^)]*\)/g, '').trim().replace(/^0+/, '').toUpperCase();
+            const r = normRefKey(fp?.referencia);
             return r && !refsExistentes.has(r);
           });
           if (faltantes.length > 0) {
             det.formasPago = deduplicarFormasPagoList([...det.formasPago, ...faltantes]);
           }
-          det.pagos_agregados = deduplicarFormasPagoList(det.formasPago);
+          det.pagos_agregados = deduplicarFormasPagoList(det.formasPago.map(repararFechaFp));
         }
       }
 
