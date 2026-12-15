@@ -1066,6 +1066,45 @@ export async function POST(req: Request) {
                   }
                 }
               }
+
+              // Sincronizar contenedores padre N/A (!es_condominio) y unidades grupo en condominio_unidades
+              const padCodesAct = Array.from(new Set(
+                (inmsPrev || []).flatMap((i: any) => [i.padre_id, i.condominio_padre_id]).filter(Boolean)
+              ));
+              for (const pCod of padCodesAct) {
+                const { data: pInm } = await sb.from('inmuebles').select('id, inmueble, es_condominio').eq('inmueble', pCod).maybeSingle();
+                if (pInm && pInm.es_condominio !== true) {
+                  const { data: curKids } = await sb
+                    .from('inmuebles')
+                    .select('meses_deuda, deuda_mmv')
+                    .or(`condominio_padre_id.eq.${pCod},padre_id.eq.${pCod}`)
+                    .neq('estado', 'Eliminado');
+                  const maxKM = Math.max(0, ...(curKids || []).map((c: any) => parseInt(String(c.meses_deuda || 0), 10) || 0));
+                  const sumKM = Math.round((curKids || []).reduce((s: number, c: any) => s + (parseFloat(String(c.deuda_mmv || 0)) || 0), 0) * 10000) / 10000;
+                  if (maxKM === 0) {
+                    await sb.from('inmuebles').update({ meses_deuda: 0, deuda_mmv: 0, multa_bs: 0, deuda_congelada_bs: 0 }).eq('id', pInm.id);
+                  } else {
+                    await sb.from('inmuebles').update({ meses_deuda: maxKM, deuda_mmv: sumKM }).eq('id', pInm.id);
+                  }
+                }
+              }
+
+              const codsAct = Array.from(new Set((inmsPrev || []).map((i: any) => String(i.inmueble || '').toUpperCase()).filter(Boolean)));
+              if (codsAct.length > 0) {
+                const { data: uAfectadas } = await sb.from('condominio_unidades').select('padre_unidad_id').in('inmueble', codsAct);
+                const padUids = Array.from(new Set((uAfectadas || []).map((u: any) => u.padre_unidad_id).filter(Boolean)));
+                for (const pUid of padUids) {
+                  const { data: sibs } = await sb
+                    .from('condominio_unidades')
+                    .select('aseo_pendiente_desde, multa_meses')
+                    .eq('padre_unidad_id', pUid)
+                    .neq('estado', 'Eliminada');
+                  const fechas = (sibs || []).map((s: any) => s.aseo_pendiente_desde).filter(Boolean).sort();
+                  const minDesde = fechas.length > 0 ? fechas[0] : null;
+                  const maxMulta = Math.max(0, ...(sibs || []).map((s: any) => parseInt(String(s.multa_meses || 0), 10) || 0));
+                  await sb.from('condominio_unidades').update({ aseo_pendiente_desde: minDesde, multa_meses: minDesde ? maxMulta : 0 }).eq('id', pUid);
+                }
+              }
             }
           }
 

@@ -3121,7 +3121,20 @@ export default function CajaPage() {
       if (cod) s.add(cod);
       condominioHijos.forEach((h: any) => h?.inmueble && s.add(String(h.inmueble).toUpperCase()));
     }
-    return [...s].filter(c => codigosSeparados.has(c));
+    const inmByCode = new Map<string, any>();
+    [...(inmuebles || []), ...(condominioHijos || [])].forEach((inm: any) => {
+      const c = String(inm?.inmueble || inm?.codigo || '').trim().toUpperCase();
+      if (c && !inmByCode.has(c)) inmByCode.set(c, inm);
+    });
+    return [...s].filter(c => {
+      if (!codigosSeparados.has(c)) return false;
+      const inmObj = inmByCode.get(c);
+      if (inmObj && !inmObj.es_condominio && isCondominioPagoIndividual(inmObj)) return false;
+      if (!inmObj && foundUser?.condominio_padre_id && !foundUser?.es_condominio && isCondominioPagoIndividual(foundUser.condominio_padre_id)) {
+        return false;
+      }
+      return true;
+    });
   };
 
   const handlePayment = async () => {
@@ -4634,6 +4647,42 @@ export default function CajaPage() {
             // === PAGO COMPLETO DE LOS MESES SELECCIONADOS ===
             // NOTA: saldo_favor_bs ya fue actualizado atómicamente por descontarSaldoFavor / acreditarSaldoFavor arriba,
             // por lo que NO se debe sobreescribir a 0 aquí (para preservar el saldo a favor restante de Notas de Crédito).
+            const syncCondoUnidadDesdeCaja = async (codInmUpper: string, nuevoMeses: number, nuevaMultaBs: number) => {
+              if (!codInmUpper) return;
+              try {
+                if (nuevoMeses <= 0) {
+                  await supabase.from('condominio_unidades').update({ aseo_pendiente_desde: null, multa_meses: 0 }).ilike('inmueble', codInmUpper);
+                } else {
+                  const { pendienteDesdeParaMeses } = await import('@/lib/condominios/motor');
+                  await supabase.from('condominio_unidades').update({
+                    aseo_pendiente_desde: pendienteDesdeParaMeses(nuevoMeses),
+                    ...(nuevaMultaBs <= 0.01 ? { multa_meses: Math.max(0, nuevoMeses - 1) } : {})
+                  }).ilike('inmueble', codInmUpper);
+                }
+                const { data: uRow } = await supabase
+                  .from('condominio_unidades')
+                  .select('padre_unidad_id')
+                  .ilike('inmueble', codInmUpper)
+                  .maybeSingle();
+                if (uRow?.padre_unidad_id) {
+                  const { data: siblings } = await supabase
+                    .from('condominio_unidades')
+                    .select('aseo_pendiente_desde, multa_meses')
+                    .eq('padre_unidad_id', uRow.padre_unidad_id)
+                    .neq('estado', 'Eliminada');
+                  const fechas = (siblings || []).map((s: any) => s.aseo_pendiente_desde).filter(Boolean).sort();
+                  const minDesde = fechas.length > 0 ? fechas[0] : null;
+                  const maxMulta = Math.max(0, ...(siblings || []).map((s: any) => parseInt(String(s.multa_meses || 0), 10) || 0));
+                  await supabase.from('condominio_unidades').update({
+                    aseo_pendiente_desde: minDesde,
+                    multa_meses: minDesde ? maxMulta : 0,
+                  }).eq('id', uRow.padre_unidad_id);
+                }
+              } catch (eSyncU) {
+                console.warn('Error sincronizando condominio_unidades desde Caja:', eSyncU);
+              }
+            };
+
             for (const inm of userInmsClean) {
               const histRefsThisInm = histRefs.filter(r => r.includes(`-${inm.inmueble || inm.codigo}-`));
               const numMesesInm = Math.max(0, parseInt(String(inm.meses_deuda || 0)));
@@ -4650,6 +4699,7 @@ export default function CajaPage() {
                   meses_deuda: 0,
                   ...(notasLimpias !== undefined ? { notas: notasLimpias } : {}),
                 }).eq('id', inm.id);
+                await syncCondoUnidadDesdeCaja(codThisUpper, 0, 0);
               } else if (histRefsThisInm.length > 0) {
                 const nuevoMeses = Math.max(0, numMesesInm - histRefsThisInm.length);
                 const d = parseFloat(String(inm.deuda_mmv || 0));
@@ -4665,6 +4715,7 @@ export default function CajaPage() {
                   ...(notasRestantes !== undefined ? { notas: notasRestantes } : {}),
                 };
                 await supabase.from('inmuebles').update(updPartial).eq('id', inm.id);
+                await syncCondoUnidadDesdeCaja(codThisUpper, nuevoMeses, nuevaMultaBs);
               }
             }
 
@@ -4807,11 +4858,13 @@ export default function CajaPage() {
           }
 
           if (!esAbonoDebito) {
-            // Si algún inmueble pertenecía a un contenedor padre N/A (ej: URB033481) o condominio, limpiar también el contenedor padre si sus hijos ya no tienen deuda
-            const parentCodesToSync = Array.from(new Set(userInmsClean.map((i: any) => i.condominio_padre_id || i.padre_id).filter(Boolean)));
+            // Si algún inmueble pertenecía a un contenedor padre N/A (ej: URB033481, URB033698), sincronizar el contenedor padre si sus hijos ya no tienen deuda
+            const parentCodesToSync = Array.from(new Set(
+              userInmsClean.flatMap((i: any) => [i.padre_id, i.condominio_padre_id]).filter(Boolean)
+            ));
             for (const pCode of parentCodesToSync) {
-              const { data: parentInm } = await supabase.from('inmuebles').select('id, inmueble').eq('inmueble', pCode).maybeSingle();
-              if (parentInm) {
+              const { data: parentInm } = await supabase.from('inmuebles').select('id, inmueble, es_condominio').eq('inmueble', pCode).maybeSingle();
+              if (parentInm && parentInm.es_condominio !== true) {
                 const { data: currentChildren } = await supabase
                   .from('inmuebles')
                   .select('meses_deuda, deuda_mmv')

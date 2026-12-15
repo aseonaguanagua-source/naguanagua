@@ -2050,6 +2050,14 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                 }).eq('id', inm.id);
                 if (inmCod) {
                   await supabase.from('condominio_unidades').update({ aseo_pendiente_desde: null, multa_meses: 0 }).ilike('inmueble', inmCod);
+                  const { data: uRowSync } = await supabase.from('condominio_unidades').select('padre_unidad_id').ilike('inmueble', inmCod).maybeSingle();
+                  if (uRowSync?.padre_unidad_id) {
+                    const { data: sibs } = await supabase.from('condominio_unidades').select('aseo_pendiente_desde, multa_meses').eq('padre_unidad_id', uRowSync.padre_unidad_id).neq('estado', 'Eliminada');
+                    const fechas = (sibs || []).map((s: any) => s.aseo_pendiente_desde).filter(Boolean).sort();
+                    const minDesde = fechas.length > 0 ? fechas[0] : null;
+                    const maxMulta = Math.max(0, ...(sibs || []).map((s: any) => parseInt(String(s.multa_meses || 0), 10) || 0));
+                    await supabase.from('condominio_unidades').update({ aseo_pendiente_desde: minDesde, multa_meses: minDesde ? maxMulta : 0 }).eq('id', uRowSync.padre_unidad_id);
+                  }
                 }
                 if (det?.pago_principal_id) {
                   try {
@@ -2108,6 +2116,14 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
                     aseo_pendiente_desde: nuevoDesdeTarget,
                     ...(nuevaMultaBs <= 0.01 ? { multa_meses: Math.max(0, nuevoMeses - 1) } : {})
                   }).ilike('inmueble', inmCod);
+                  const { data: uRowSync2 } = await supabase.from('condominio_unidades').select('padre_unidad_id').ilike('inmueble', inmCod).maybeSingle();
+                  if (uRowSync2?.padre_unidad_id) {
+                    const { data: sibs2 } = await supabase.from('condominio_unidades').select('aseo_pendiente_desde, multa_meses').eq('padre_unidad_id', uRowSync2.padre_unidad_id).neq('estado', 'Eliminada');
+                    const fechas2 = (sibs2 || []).map((s: any) => s.aseo_pendiente_desde).filter(Boolean).sort();
+                    const minDesde2 = fechas2.length > 0 ? fechas2[0] : null;
+                    const maxMulta2 = Math.max(0, ...(sibs2 || []).map((s: any) => parseInt(String(s.multa_meses || 0), 10) || 0));
+                    await supabase.from('condominio_unidades').update({ aseo_pendiente_desde: minDesde2, multa_meses: minDesde2 ? maxMulta2 : 0 }).eq('id', uRowSync2.padre_unidad_id);
+                  }
 
                   // Si inmCod es un Condominio Matriz (pagado desde Soy Contribuyente o Caja General), sincronizar condominios y sus unidades centralizadas
                   const { data: condoMat } = await supabase.from('condominios').select('id, codigo, tipo, modalidad, cobro_tarifa_por_unidad, aseo_pendiente_desde').eq('codigo', inmCod).neq('estado', 'Eliminado').maybeSingle();
@@ -2148,8 +2164,8 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
             if (!esAbonoParcialConcil) {
               for (const pCode of Array.from(parentCodesToSync)) {
-                const { data: parentInm } = await supabase.from('inmuebles').select('id, inmueble, meses_deuda').eq('inmueble', pCode).maybeSingle();
-                if (parentInm) {
+                const { data: parentInm } = await supabase.from('inmuebles').select('id, inmueble, meses_deuda, es_condominio').eq('inmueble', pCode).maybeSingle();
+                if (parentInm && parentInm.es_condominio !== true) {
                   if (recibos.includes('RECIB-DEUDA')) {
                     await supabase.from('inmuebles').update({ deuda_mmv: 0, deuda_congelada_bs: 0, multa_bs: 0, meses_deuda: 0 })
                       .or(`condominio_padre_id.eq.${pCode},padre_id.eq.${pCode}`);
