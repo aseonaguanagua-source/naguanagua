@@ -494,6 +494,7 @@ export default function CuadreCaja({ pagos, cajeros, isAdmin, currentUser, contr
         return false;
       }
       const det = parseDet(p);
+      if (det?.es_subfactura_dividida === true) return false;
       // Excluir cajero de prueba (DZ-dzara) para coincidir 100% con Inicio, Presidencia y Reportes Oficiales
       const cajTest = String(det?.cajero || det?.analista || '').trim();
       if (/^(dz-)?dzara$|^c-dzara$/i.test(cajTest)) return false;

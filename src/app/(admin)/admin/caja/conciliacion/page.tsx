@@ -3342,6 +3342,7 @@ export default function ConciliacionPage() {
         if (p.tipo === 'Retencion de IVA') return false;
         if (String(p.referencia || '').startsWith('RET-')) return false;
         const det = parseDetalles(p.detalles);
+        if (det.es_subfactura_dividida === true) return false;
         if (det.pago_vinculado && p.banco === 'N/A') return false;
         if (!tieneTermino || filtros.estatus !== 'Todos') {
           const estNorm = String(p.estado || '').trim().toLowerCase();
@@ -3460,7 +3461,10 @@ export default function ConciliacionPage() {
     const condo = infoCondominioPago(pago, condos);
     const cajeroStr = det.cajero || det.caja || det.usuario || '';
     const cajeroInfo = cajeroStr ? ' Cajero => ' + cajeroStr : '';
-    const numDocReal = det.factura_digital?.numero_documento || det.factura_digital?.numero_control || det.doc_nro || det.numero_factura || det.recibo_caja?.[0]?.reciboNo || det.recibo_caja?.[0]?.controlWeb || det.recibo_no || '';
+    const subDocsStr = det.subfacturas_emitidas && typeof det.subfacturas_emitidas === 'object'
+      ? Object.values(det.subfacturas_emitidas).map((sf: any) => sf?.numero_documento || sf?.numero_control).filter(Boolean).join(' / ')
+      : '';
+    const numDocReal = subDocsStr || det.factura_digital?.numero_documento || det.factura_digital?.numero_control || det.doc_nro || det.numero_factura || det.recibo_caja?.[0]?.reciboNo || det.recibo_caja?.[0]?.controlWeb || det.recibo_no || '';
     const docInfo = 'id pago => ' + pago.id + ' Documento Nro. => ' + (numDocReal || '---') + cajeroInfo + ' Responsable => ' + (det.responsable || '---') + ' Analista => ' + (det.analista || '---');
     const esPendiente = pago.estado === 'Por Verificar' || pago.estado === 'Pendiente';
     const esAprobado = pago.estado === 'Aprobado';

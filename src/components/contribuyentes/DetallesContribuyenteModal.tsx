@@ -56,9 +56,9 @@ function formatPeriodosPagados(det: any, p?: any, serviciosEspList?: any[]): str
       (String(p?.referencia || '').startsWith('SRV-') ? String(p.referencia) : '');
     const matchedSrv = Array.isArray(serviciosEspList)
       ? serviciosEspList.find((s: any) =>
-          (ref && String(s?.referencia || '').trim().toUpperCase() === String(ref).trim().toUpperCase()) ||
-          (p?.id && String(s?.pago_id || '') === String(p.id))
-        )
+        (ref && String(s?.referencia || '').trim().toUpperCase() === String(ref).trim().toUpperCase()) ||
+        (p?.id && String(s?.pago_id || '') === String(p.id))
+      )
       : null;
 
     const rcArr = Array.isArray(det?.recibo_caja) ? det.recibo_caja : (det?.recibo_caja ? [det.recibo_caja] : []);
@@ -183,7 +183,7 @@ function formatPeriodosPagados(det: any, p?: any, serviciosEspList?: any[]): str
         return limpio;
       }
     }
-  } catch (_) {}
+  } catch (_) { }
 
   return '—';
 }
@@ -318,7 +318,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
 
         (preRows || []).forEach((pr: any) => {
           let det: any = {};
-          try { det = typeof pr.detalles === 'string' ? JSON.parse(pr.detalles) : (pr.detalles || {}); } catch {}
+          try { det = typeof pr.detalles === 'string' ? JSON.parse(pr.detalles) : (pr.detalles || {}); } catch { }
           if (det.cedula_doc) addDoc('Copia de Cédula / RIF', det.cedula_doc, 'CEDULA');
           if (det.rif_doc) addDoc('Documento RIF', det.rif_doc, 'RIF');
           if (det.ficha_doc) addDoc('Ficha Catastral Digitalizada', det.ficha_doc, 'FICHA');
@@ -425,21 +425,21 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
 
         const { data: todosRifRaw } = idVariants.length > 0
           ? await (async () => {
-              const rawDigits = ident.replace(/\D/g, '');
-              const allIdVariants = new Set<string>(idVariants);
-              if (rawDigits.length >= 4) {
-                ['V-', 'E-', 'J-', 'G-', 'V', 'E', 'J', 'G'].forEach(pre => {
-                  allIdVariants.add(`${pre}${rawDigits}`);
-                });
-                allIdVariants.add(rawDigits);
-              }
-              return supabase
-                .from('inmuebles')
-                .select('inmueble, tipo, actividad_principal, direccion, identidad, estado, meses_deuda, deuda_mmv, mmv_mes, padre_id, condominio_padre_id, es_condominio, numero_local, contribuyente')
-                .neq('estado', 'Eliminado')
-                .neq('estado', 'Inactivo')
-                .or(Array.from(allIdVariants).map(v => `identidad.eq.${v}`).join(','));
-            })()
+            const rawDigits = ident.replace(/\D/g, '');
+            const allIdVariants = new Set<string>(idVariants);
+            if (rawDigits.length >= 4) {
+              ['V-', 'E-', 'J-', 'G-', 'V', 'E', 'J', 'G'].forEach(pre => {
+                allIdVariants.add(`${pre}${rawDigits}`);
+              });
+              allIdVariants.add(rawDigits);
+            }
+            return supabase
+              .from('inmuebles')
+              .select('inmueble, tipo, actividad_principal, direccion, identidad, estado, meses_deuda, deuda_mmv, mmv_mes, padre_id, condominio_padre_id, es_condominio, numero_local, contribuyente')
+              .neq('estado', 'Eliminado')
+              .neq('estado', 'Inactivo')
+              .or(Array.from(allIdVariants).map(v => `identidad.eq.${v}`).join(','));
+          })()
           : { data: null };
 
         const todosRif = todosRifRaw ? sanitizeNAParentLinks(todosRifRaw) : null;
@@ -584,9 +584,9 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                 if (isMounted) {
                   setCondominiosModalInfo(Array.from(groupedCondos.values()));
                 }
-              } catch (_) {}
+              } catch (_) { }
             }
-          } catch (_) {}
+          } catch (_) { }
         }
 
         if (isMounted) {
@@ -620,7 +620,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
             } else {
               setClaveWeb('');
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       } catch (err) {
         console.error('Error cargando inmuebles del contribuyente:', err);
@@ -767,7 +767,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
       const res = await fetch(`/api/admin/documentos/listar-notas-credito?identidad=${encodeURIComponent(ident)}&codigo=${encodeURIComponent(code)}`);
       const j = await res.json();
       if (j.ok && Array.isArray(j.notas)) setNotasDb(j.notas);
-    } catch (e) {}
+    } catch (e) { }
   };
 
   const handleCrearNota = async () => {
@@ -972,7 +972,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
             criticidad: 'MEDIA'
           }
         }]);
-      } catch (_) {}
+      } catch (_) { }
 
       // 4. Refrescar datos en el modal y globalmente
       setRefreshKey(k => k + 1);
@@ -1033,10 +1033,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
         const hijos = hijosByPadre.get(inm.inmueble) || [];
         const isNA = /^(N\/?A|NA|NINGUNA|SIN ACTIVIDAD|-)$/i.test((inm.actividad_principal || '').trim()) || hijos.length > 0;
         const sumHijosMMV = hijos.reduce((acc, h) => acc + (parseFloat(h.mmv_mes) || 0), 0);
-        
+
         // La tarifa del N/A es la sumatoria exacta de las actividades de sus hijos
-        const mmvTotal = (isNA && hijos.length > 0 && sumHijosMMV > 0) 
-          ? sumHijosMMV 
+        const mmvTotal = (isNA && hijos.length > 0 && sumHijosMMV > 0)
+          ? sumHijosMMV
           : (parseFloat(inm.mmv_mes) || 0.91);
 
         const mesesPadre = parseInt(inm.meses_deuda || '0');
@@ -1131,34 +1131,23 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
       let multaMes = 0;
 
       if (isNAParent && hijos && hijos.length > 0) {
-        // EXACTO COMO EN CAJA: cada actividad hija aporta según sus propios meses_deuda (si ya fue pagada, suma 0)
-        const mesesPadreOrig = Math.max(0, parseInt(String(inm.meses_deuda || '0'), 10) || 0);
-        const anyHijoConDeudaPropia = hijos.some((h: any) => (parseInt(String(h.meses_deuda || '0'), 10) || 0) > 0);
+        // EXACTO COMO EN CAJA: Suma de las cuotas redondeadas individuales de cada actividad comercial
         hijos.forEach((h: any) => {
-          if (isTerrenoInm(h)) return;
-          const hMeses = anyHijoConDeudaPropia
-            ? Math.max(0, parseInt(String(h.meses_deuda || '0'), 10) || 0)
-            : mesesPadreOrig;
-          if (hMeses <= 0) return;
           const hRes = isResidencialInm(h);
-          const hEsExon = esExon || isExoneradoTotalMultas(h.notas);
-          const hCantExon = getMesesExoneradosCount(h.notas);
-          const hMesesConMulta = hEsExon ? 0 : Math.max(0, hMeses - 1 - hCantExon);
           const hBase = Math.round(calcularMensualidad(h, tasaEfectiva) * 100) / 100;
           const hIva = hRes ? 0 : Math.round((hBase * 0.16) * 100) / 100;
           const hMora = hRes ? 0.10 : 0.12;
-          const hMulta = hEsExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
-          totalBase += Math.round((hBase * hMeses) * 100) / 100;
-          totalIva += Math.round((hIva * hMeses) * 100) / 100;
+          const hMulta = esExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
+          baseMes += hBase;
+          ivaMes += hIva;
           if (!hRes && (h.agente_retencion === true || String(h.agente_retencion) === 'true')) {
-            totalIvaRetencionable += Math.round((hIva * hMeses) * 100) / 100;
+            ivaMesRetencionable += hIva;
           }
-          totalMultas += Math.round((hMulta * hMesesConMulta) * 100) / 100;
+          multaMes += hMulta;
         });
-        return;
       } else {
-        const rawBase = isNAParent 
-          ? calcularMensualidad({ ...inm, mmv_mes: mmvTotal, cant_inmuebles: 1, isNAParent: true }, tasaEfectiva) 
+        const rawBase = isNAParent
+          ? calcularMensualidad({ ...inm, mmv_mes: mmvTotal, cant_inmuebles: 1, isNAParent: true }, tasaEfectiva)
           : calcularMensualidad({ ...inm, cant_inmuebles: inm.es_condominio ? (isNA ? 1 : inm.cant_inmuebles) : 1 }, tasaEfectiva);
         baseMes = Math.round(rawBase * 100) / 100;
         ivaMes = esRes ? 0 : Math.round((baseMes * 0.16) * 100) / 100;
@@ -1231,20 +1220,12 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
       let ivaMes = 0;
       let multaMes = 0;
       if (isNAParent && hijos && hijos.length > 0) {
-        const mesesPadreOrig = Math.max(0, parseInt(String(inm.meses_deuda || '0'), 10) || 0);
-        const anyHijoConDeudaPropia = hijos.some((h: any) => (parseInt(String(h.meses_deuda || '0'), 10) || 0) > 0);
         hijos.forEach((h: any) => {
-          if (isTerrenoInm(h)) return;
-          const hMeses = anyHijoConDeudaPropia
-            ? Math.max(0, parseInt(String(h.meses_deuda || '0'), 10) || 0)
-            : mesesPadreOrig;
-          if (hMeses <= 0) return;
           const hRes = isResidencialInm(h);
-          const hEsExon = esExon || isExoneradoTotalMultas(h.notas);
           const hBase = Math.round(calcularMensualidad(h, tasaEfectiva) * 100) / 100;
           const hIva = hRes ? 0 : Math.round((hBase * 0.16) * 100) / 100;
           const hMora = hRes ? 0.10 : 0.12;
-          const hMulta = hEsExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
+          const hMulta = esExon ? 0 : Math.round((hBase * hMora) * 100) / 100;
           baseMes += hBase;
           ivaMes += hIva;
           multaMes += hMulta;
@@ -1319,11 +1300,11 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center z-50 p-2 sm:p-4 animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden max-h-[92vh] flex flex-col border border-slate-200">
-        
+
         {/* ══ ENCABEZADO PRINCIPAL (MODERNO & PROFESIONAL) ══ */}
         <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white p-5 sm:p-6 shrink-0 relative overflow-hidden">
           <div className="absolute right-0 top-0 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
-          
+
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 relative z-10">
             <div className="space-y-1.5 flex-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -1346,11 +1327,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                   </span>
                 )}
 
-                <span className={`text-xs font-black px-2.5 py-0.5 rounded-md border ${
-                  resumenDeudaInmuebles.totalPagar > 0.01
-                    ? 'bg-rose-950/80 text-rose-300 border-rose-800'
-                    : 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
-                }`}>
+                <span className={`text-xs font-black px-2.5 py-0.5 rounded-md border ${resumenDeudaInmuebles.totalPagar > 0.01
+                  ? 'bg-rose-950/80 text-rose-300 border-rose-800'
+                  : 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
+                  }`}>
                   {resumenDeudaInmuebles.totalPagar > 0.01 ? `MORA (${resumenDeudaInmuebles.mesesMax}m)` : 'SOLVENTE'}
                 </span>
               </div>
@@ -1550,40 +1530,44 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
             { id: 'perfil', label: 'Perfil y Contacto', icon: Users },
             { id: 'inmuebles', label: `Inmuebles (${unifiedInmuebles.length}${realActivitiesCount > unifiedInmuebles.length ? ` · ${realActivitiesCount} act.` : ''})`, icon: Building2 },
             { id: 'deuda', label: `Estado de Cuenta (${recibosPendientesDisplay.length} recibos)`, icon: DollarSign },
-            { id: 'pagos', label: `Historial de Pagos (${pagosDb.filter((p: any) => {
-              if (filtroInmueblePago === 'todos') return true;
-              let det: any = {};
-              try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch {}
-              let cods = codigosDePago(det, p);
-              if (cods.length === 0 && det?.pago_vinculado) {
-                const parentPago = pagosDb.find((x: any) => x.id === det.pago_vinculado);
-                if (parentPago) {
-                  let pDet: any = {};
-                  try { pDet = typeof parentPago.detalles === 'string' ? JSON.parse(parentPago.detalles) : (parentPago.detalles || {}); } catch {}
-                  cods = codigosDePago(pDet, parentPago);
+            {
+              id: 'pagos', label: `Historial de Pagos (${pagosDb.filter((p: any) => {
+                if (filtroInmueblePago === 'todos') return true;
+                let det: any = {};
+                try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch { }
+                let cods = codigosDePago(det, p);
+                if (cods.length === 0 && det?.pago_vinculado) {
+                  const parentPago = pagosDb.find((x: any) => x.id === det.pago_vinculado);
+                  if (parentPago) {
+                    let pDet: any = {};
+                    try { pDet = typeof parentPago.detalles === 'string' ? JSON.parse(parentPago.detalles) : (parentPago.detalles || {}); } catch { }
+                    cods = codigosDePago(pDet, parentPago);
+                  }
                 }
-              }
-              if (cods.length === 0) return true;
-              const targetUpper = filtroInmueblePago.toUpperCase();
-              const fichaCodes = new Set(inmueblesList.map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean));
-              if (fichaCodes.has(targetUpper)) {
-                return cods.some(c => fichaCodes.has(c));
-              }
-              return cods.includes(targetUpper);
-            }).length})`, icon: Receipt },
-            { id: 'servicios', label: `Servicios y Convenios (${serviciosEspDb.length + (conveniosDb.length > 0 ? conveniosDb.filter(c => {
-              if (c.estado === 'Anulado') return false;
-              const cIdClean = (c.identidad || '').replace(/\D/g, '');
-              const vIdClean = (viewData?.Identidad || '').replace(/\D/g, '');
-              const vInms = [viewData?.CodCont, viewData?.inmueble, ...(inmueblesList || []).map((i: any) => i.inmueble)].filter(Boolean);
-              return (vIdClean.length >= 4 && (cIdClean === vIdClean || cIdClean.includes(vIdClean) || vIdClean.includes(cIdClean))) ||
-                     vInms.some(cd => cd && (c.numero || '').toUpperCase().includes(String(cd).replace(/\D/g, '')));
-            }).length : (conveniosGlobal || []).filter(c => {
-              if (c.estado === 'Anulado') return false;
-              const cIdClean = (c.identidad || '').replace(/\D/g, '');
-              const vIdClean = (viewData?.Identidad || '').replace(/\D/g, '');
-              return vIdClean.length >= 4 && cIdClean === vIdClean;
-            }).length)})`, icon: FileText },
+                if (cods.length === 0) return true;
+                const targetUpper = filtroInmueblePago.toUpperCase();
+                const fichaCodes = new Set(inmueblesList.map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean));
+                if (fichaCodes.has(targetUpper)) {
+                  return cods.some(c => fichaCodes.has(c));
+                }
+                return cods.includes(targetUpper);
+              }).length})`, icon: Receipt
+            },
+            {
+              id: 'servicios', label: `Servicios y Convenios (${serviciosEspDb.length + (conveniosDb.length > 0 ? conveniosDb.filter(c => {
+                if (c.estado === 'Anulado') return false;
+                const cIdClean = (c.identidad || '').replace(/\D/g, '');
+                const vIdClean = (viewData?.Identidad || '').replace(/\D/g, '');
+                const vInms = [viewData?.CodCont, viewData?.inmueble, ...(inmueblesList || []).map((i: any) => i.inmueble)].filter(Boolean);
+                return (vIdClean.length >= 4 && (cIdClean === vIdClean || cIdClean.includes(vIdClean) || vIdClean.includes(cIdClean))) ||
+                  vInms.some(cd => cd && (c.numero || '').toUpperCase().includes(String(cd).replace(/\D/g, '')));
+              }).length : (conveniosGlobal || []).filter(c => {
+                if (c.estado === 'Anulado') return false;
+                const cIdClean = (c.identidad || '').replace(/\D/g, '');
+                const vIdClean = (viewData?.Identidad || '').replace(/\D/g, '');
+                return vIdClean.length >= 4 && cIdClean === vIdClean;
+              }).length)})`, icon: FileText
+            },
             { id: 'notas', label: `Notas de Crédito (${notasDb.length})`, icon: CreditCard },
           ].map(tab => {
             const Icon = tab.icon;
@@ -1592,11 +1576,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`py-3 px-3.5 text-xs font-extrabold border-b-2 flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
-                  isAct
-                    ? 'border-emerald-600 text-emerald-800 bg-white shadow-2xs'
-                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
-                }`}
+                className={`py-3 px-3.5 text-xs font-extrabold border-b-2 flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${isAct
+                  ? 'border-emerald-600 text-emerald-800 bg-white shadow-2xs'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                  }`}
               >
                 <Icon className={`w-4 h-4 ${isAct ? 'text-emerald-600' : 'text-slate-400'}`} />
                 {tab.label}
@@ -1668,13 +1651,12 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                             const isCurrentSelected = currentCodes.includes(String(inmRif.inmueble || '').trim().toUpperCase());
                             const meses = parseInt(inmRif.meses_deuda || '0');
                             const actClean = cleanClasificacionActividad(inmRif.actividad_principal) || inmRif.actividad_principal || 'No especificada';
-                            
+
                             return (
-                              <tr 
-                                key={iIdx} 
-                                className={`transition-colors ${
-                                  isCurrentSelected ? 'bg-indigo-600/20' : 'hover:bg-indigo-900/20'
-                                }`}
+                              <tr
+                                key={iIdx}
+                                className={`transition-colors ${isCurrentSelected ? 'bg-indigo-600/20' : 'hover:bg-indigo-900/20'
+                                  }`}
                               >
                                 <td className="px-3.5 py-2.5 whitespace-nowrap">
                                   <div className="flex items-center gap-1.5">
@@ -1749,7 +1731,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                
+
                 {/* Tarjeta de Información Fiscal */}
                 <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -2061,8 +2043,8 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                         ivaMes += hIva;
                       });
                     } else {
-                      const rawBase = isNAParent 
-                        ? calcularMensualidad({ ...inm, mmv_mes: mmvTotal, cant_inmuebles: 1, isNAParent: true }, tasaEfectiva) 
+                      const rawBase = isNAParent
+                        ? calcularMensualidad({ ...inm, mmv_mes: mmvTotal, cant_inmuebles: 1, isNAParent: true }, tasaEfectiva)
                         : calcularMensualidad({ ...inm, cant_inmuebles: inm.es_condominio ? (inm.actividad_principal?.toUpperCase() === 'N/A' ? 1 : inm.cant_inmuebles) : 1 }, tasaEfectiva);
                       baseMes = Math.round(rawBase * 100) / 100;
                       ivaMes = esRes ? 0 : Math.round((baseMes * 0.16) * 100) / 100;
@@ -2074,16 +2056,15 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
 
                     if (isNAParent) {
                       return (
-                        <div 
-                          key={idx} 
-                          className={`bg-white rounded-2xl border transition-all overflow-hidden ${
-                            isSelected 
-                              ? 'border-indigo-400 ring-2 ring-indigo-200 shadow-md' 
-                              : 'border-indigo-200/90 shadow-2xs hover:shadow-sm'
-                          }`}
+                        <div
+                          key={idx}
+                          className={`bg-white rounded-2xl border transition-all overflow-hidden ${isSelected
+                            ? 'border-indigo-400 ring-2 ring-indigo-200 shadow-md'
+                            : 'border-indigo-200/90 shadow-2xs hover:shadow-sm'
+                            }`}
                         >
                           {/* Encabezado Matriz N/A */}
-                          <div 
+                          <div
                             onClick={() => {
                               setSelectedInmCode(inm.inmueble);
                               toggleExpandNA(inm.inmueble);
@@ -2102,9 +2083,8 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
                                   {hijos.length} {hijos.length === 1 ? 'actividad/local' : 'actividades/locales'} agrupados
                                 </span>
-                                <span className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${
-                                  meses > 0 ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                }`}>
+                                <span className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${meses > 0 ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                  }`}>
                                   {meses > 0 ? `${meses} meses de deuda` : 'Al día'}
                                 </span>
                               </div>
@@ -2238,9 +2218,9 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                             <td className="px-3 py-2.5 text-center whitespace-nowrap">
                                               <div className="inline-flex items-center gap-1.5">
                                                 <div className="w-16 bg-slate-200 rounded-full h-2 overflow-hidden">
-                                                  <div 
-                                                    className="bg-indigo-600 h-2 rounded-full" 
-                                                    style={{ width: `${Math.min(100, pct)}%` }} 
+                                                  <div
+                                                    className="bg-indigo-600 h-2 rounded-full"
+                                                    style={{ width: `${Math.min(100, pct)}%` }}
                                                   />
                                                 </div>
                                                 <span className="font-bold text-[10px] text-slate-600 w-9 text-right">
@@ -2251,7 +2231,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
 
                                             <td className="px-3 py-2.5 text-center whitespace-nowrap">
                                               <div className="inline-flex items-center gap-1.5">
-                                                                               <button
+                                                <button
                                                   type="button"
                                                   onClick={async () => {
                                                     const condoCod = prompt(`Indique el CÓDIGO del Condominio al cual desea transferir el local ${hijo.inmueble}:`);
@@ -2363,9 +2343,8 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                               </span>
                             )
                           ) : (
-                            <span className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
-                              meses > 0 ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
-                            }`}>
+                            <span className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full ${meses > 0 ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+                              }`}>
                               {meses > 0 ? `${meses} meses de deuda` : 'Al día'}
                             </span>
                           )}
@@ -2472,7 +2451,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
              ══════════════════════════════════════════════════════ */}
           {activeTab === 'deuda' && (
             <div className="space-y-4 animate-in fade-in duration-150">
-              
+
               {/* Tarjeta Ejecutiva de Deuda */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div className="space-y-1">
@@ -2633,11 +2612,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                 )}
                               </td>
                               <td className="px-4 py-2.5 text-center">
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  f.estado === 'Abonado' ? 'bg-amber-100 text-amber-800' :
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${f.estado === 'Abonado' ? 'bg-amber-100 text-amber-800' :
                                   f.estado === 'Por Verificar' ? 'bg-blue-100 text-blue-800' :
-                                  'bg-yellow-100 text-yellow-800'
-                                }`}>
+                                    'bg-yellow-100 text-yellow-800'
+                                  }`}>
                                   {f.estado || 'Pendiente'}
                                 </span>
                               </td>
@@ -2689,7 +2667,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                     const parentPago = pagosDb.find((x: any) => x.id === detObj.pago_vinculado);
                     if (parentPago) {
                       let pDet: any = {};
-                      try { pDet = typeof parentPago.detalles === 'string' ? JSON.parse(parentPago.detalles) : (parentPago.detalles || {}); } catch {}
+                      try { pDet = typeof parentPago.detalles === 'string' ? JSON.parse(parentPago.detalles) : (parentPago.detalles || {}); } catch { }
                       return codigosDePago(pDet, parentPago);
                     }
                   }
@@ -2697,9 +2675,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                 };
 
                 const pagosFiltrados = pagosDb.filter((p: any) => {
-                  if (filtroInmueblePago === 'todos') return true;
                   let det: any = {};
-                  try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch {}
+                  try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch { }
+                  if (det?.es_subfactura_dividida === true) return false;
+                  if (filtroInmueblePago === 'todos') return true;
                   const cods = resolverCodsPago(det, p);
                   if (cods.length === 0) return true; // Mostrar si es un pago general
                   const targetUpper = filtroInmueblePago.toUpperCase();
@@ -2764,7 +2743,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                             <tbody className="divide-y divide-slate-100">
                               {pagosFiltrados.map((p, idx) => {
                                 let det: any = {};
-                                try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch {}
+                                try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch { }
                                 const facturaDigital = det.factura_digital;
                                 const periodoTexto = formatPeriodosPagados(det, p, serviciosEspDb);
                                 const codsPago = resolverCodsPago(det, p);
@@ -2806,89 +2785,87 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                     <td className="px-4 py-2.5 font-mono font-bold text-slate-800">
                                       {p.referencia || p.id}
                                     </td>
-                              <td className="px-4 py-2.5 text-slate-700">
-                                <span className="font-semibold">{p.metodo || p.tipo || 'Pago'}</span>
-                                {p.banco && <span className="text-slate-400 block text-[10px]">{p.banco}</span>}
-                              </td>
-                              <td className="px-4 py-2.5">
-                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border ${
-                                  periodoTexto.includes('Servicio Especial') || periodoTexto.includes('Inspección') || periodoTexto.includes('Visto Bueno') || periodoTexto.includes('Tala y Poda') || (Array.isArray(det?.servicios) && det.servicios.length > 0)
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold'
-                                    : periodoTexto.includes('Retención')
-                                    ? 'bg-purple-50 text-purple-800 border-purple-200/80'
-                                    : periodoTexto.includes('Multa')
-                                    ? 'bg-amber-50 text-amber-800 border-amber-200/80'
-                                    : 'bg-sky-50 text-sky-800 border-sky-200/80'
-                                }`}>
-                                  <Calendar className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                                  <span>{periodoTexto}</span>
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 text-right font-black text-emerald-700 whitespace-nowrap">
-                                {montoInmuebleEspecifico !== null ? (
-                                  <div>
-                                    <span>Bs. {formatBs(montoInmuebleEspecifico)}</span>
-                                    <span className="block text-[10px] font-semibold text-slate-500">
-                                      ({targetCodFiltro} · Total Ref: Bs. {formatBs(p.monto)})
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <div>
-                                    <span>Bs. {formatBs(p.monto)}</span>
-                                    {esPagoConjunto && (
-                                      <span className="block text-[10px] font-semibold text-slate-500">
-                                        {Object.entries(desglosePorInm).map(([c, m]) => `${c}: Bs. ${formatBs(m)}`).join(' · ')}
+                                    <td className="px-4 py-2.5 text-slate-700">
+                                      <span className="font-semibold">{p.metodo || p.tipo || 'Pago'}</span>
+                                      {p.banco && <span className="text-slate-400 block text-[10px]">{p.banco}</span>}
+                                    </td>
+                                    <td className="px-4 py-2.5">
+                                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border ${periodoTexto.includes('Servicio Especial') || periodoTexto.includes('Inspección') || periodoTexto.includes('Visto Bueno') || periodoTexto.includes('Tala y Poda') || (Array.isArray(det?.servicios) && det.servicios.length > 0)
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold'
+                                        : periodoTexto.includes('Retención')
+                                          ? 'bg-purple-50 text-purple-800 border-purple-200/80'
+                                          : periodoTexto.includes('Multa')
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                                            : 'bg-sky-50 text-sky-800 border-sky-200/80'
+                                        }`}>
+                                        <Calendar className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                                        <span>{periodoTexto}</span>
                                       </span>
-                                    )}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="px-4 py-2.5 text-center">
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  p.estado === 'Aprobado' || p.estado === 'Conciliado' ? 'bg-emerald-100 text-emerald-800' :
-                                  p.estado === 'Por Verificar' ? 'bg-amber-100 text-amber-800' :
-                                  'bg-slate-100 text-slate-600'
-                                }`}>
-                                  {p.estado || 'Procesado'}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 text-center">
-                                {facturaDigital?.url ? (
-                                  <a
-                                    href={facturaDigital.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded border border-blue-200 transition-colors"
-                                  >
-                                    <ExternalLink className="w-3 h-3" />
-                                    <span>Ver Factura TFHKA</span>
-                                  </a>
-                                ) : (p.estado === 'Rechazado' || p.estado === 'Anulado' || facturaDigital?.anulada) ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200" title={p.estado === 'Rechazado' ? 'Pago rechazado / no emitido' : 'Factura o pago anulado'}>
-                                    <span>{p.estado === 'Rechazado' ? '🚫 Pago Rechazado' : '🚫 Anulado'}</span>
-                                  </span>
-                                ) : (facturaDigital?.pendiente || facturaDigital?.emitida === false || (!facturaDigital && (p.estado === 'Aprobado' || p.estado === 'Conciliado') && p.tipo !== 'Retencion de IVA' && !String(p.referencia || '').startsWith('RET-'))) ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200" title="Pago conciliado en banco. Listo para emitir en Facturación Electrónica.">
-                                    <span>⏳ Pendiente Emisión</span>
-                                  </span>
-                                ) : (p.tipo === 'Retencion de IVA' || String(p.referencia || '').startsWith('RET-')) ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200" title="Comprobante de Retención de IVA 75%">
-                                    <span>📄 Retención 75% IVA</span>
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px]">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  );
+                                    </td>
+                                    <td className="px-4 py-2.5 text-right font-black text-emerald-700 whitespace-nowrap">
+                                      {montoInmuebleEspecifico !== null ? (
+                                        <div>
+                                          <span>Bs. {formatBs(montoInmuebleEspecifico)}</span>
+                                          <span className="block text-[10px] font-semibold text-slate-500">
+                                            ({targetCodFiltro} · Total Ref: Bs. {formatBs(p.monto)})
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        <div>
+                                          <span>Bs. {formatBs(p.monto)}</span>
+                                          {esPagoConjunto && (
+                                            <span className="block text-[10px] font-semibold text-slate-500">
+                                              {Object.entries(desglosePorInm).map(([c, m]) => `${c}: Bs. ${formatBs(m)}`).join(' · ')}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="px-4 py-2.5 text-center">
+                                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${p.estado === 'Aprobado' || p.estado === 'Conciliado' ? 'bg-emerald-100 text-emerald-800' :
+                                        p.estado === 'Por Verificar' ? 'bg-amber-100 text-amber-800' :
+                                          'bg-slate-100 text-slate-600'
+                                        }`}>
+                                        {p.estado || 'Procesado'}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-2.5 text-center">
+                                      {facturaDigital?.url ? (
+                                        <a
+                                          href={facturaDigital.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded border border-blue-200 transition-colors"
+                                        >
+                                          <ExternalLink className="w-3 h-3" />
+                                          <span>Ver Factura TFHKA</span>
+                                        </a>
+                                      ) : (p.estado === 'Rechazado' || p.estado === 'Anulado' || facturaDigital?.anulada) ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200" title={p.estado === 'Rechazado' ? 'Pago rechazado / no emitido' : 'Factura o pago anulado'}>
+                                          <span>{p.estado === 'Rechazado' ? '🚫 Pago Rechazado' : '🚫 Anulado'}</span>
+                                        </span>
+                                      ) : (facturaDigital?.pendiente || facturaDigital?.emitida === false || (!facturaDigital && (p.estado === 'Aprobado' || p.estado === 'Conciliado') && p.tipo !== 'Retencion de IVA' && !String(p.referencia || '').startsWith('RET-'))) ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200" title="Pago conciliado en banco. Listo para emitir en Facturación Electrónica.">
+                                          <span>⏳ Pendiente Emisión</span>
+                                        </span>
+                                      ) : (p.tipo === 'Retencion de IVA' || String(p.referencia || '').startsWith('RET-')) ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200" title="Comprobante de Retención de IVA 75%">
+                                          <span>📄 Retención 75% IVA</span>
+                                        </span>
+                                      ) : (
+                                        <span className="text-slate-400 text-[11px]">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
               })()}
             </div>
           )}
@@ -2898,7 +2875,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
              ══════════════════════════════════════════════════════ */}
           {activeTab === 'servicios' && (
             <div className="space-y-6 animate-in fade-in duration-150">
-              
+
               {/* Servicios Especiales e Inspecciones */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -2937,11 +2914,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                               <td className="px-4 py-2.5 text-slate-700 font-medium">{s.descripcion}</td>
                               <td className="px-4 py-2.5 text-slate-500">{s.fecha || '---'}</td>
                               <td className="px-4 py-2.5 text-center">
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  s.estado === 'Pagado' ? 'bg-emerald-100 text-emerald-800' :
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${s.estado === 'Pagado' ? 'bg-emerald-100 text-emerald-800' :
                                   s.estado === 'Por Verificar' ? 'bg-amber-100 text-amber-800' :
-                                  'bg-rose-100 text-rose-800'
-                                }`}>
+                                    'bg-rose-100 text-rose-800'
+                                  }`}>
                                   {s.estado || 'Pendiente'}
                                 </span>
                               </td>
@@ -3005,7 +2981,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                             cuotasList = Array.isArray(parsed)
                               ? [...parsed].sort((a: any, b: any) => String(a?.fecha || '').localeCompare(String(b?.fecha || '')))
                               : [];
-                          } catch (_) {}
+                          } catch (_) { }
                         }
                         const totalPagadoConv = cuotasList
                           .filter((c: any) => String(c?.estado || '').toLowerCase().includes('pag'))
@@ -3101,9 +3077,8 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                             </td>
                                             <td className="px-3 py-2 text-right font-black text-slate-900">Bs. {formatBs(cuota.monto)}</td>
                                             <td className="px-3 py-2 text-center">
-                                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                                isPagada ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                                              }`}>
+                                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isPagada ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                                }`}>
                                                 {cEstado}
                                               </span>
                                             </td>
@@ -3134,7 +3109,7 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                 <div>
                   <h3 className="font-extrabold text-slate-800 text-sm">Control de Notas de Crédito y Saldos a Favor</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Saldo a Favor actual: <strong className="text-emerald-700 font-black">Bs. {formatBs(saldoFavorEfectivo)}</strong>
+                    Saldo a Favor actual: <strong className="text-emerald-700 font-black">Bs. {formatBs(viewData.SaldoFavor || 0)}</strong>
                   </p>
                 </div>
                 <button

@@ -85,6 +85,7 @@ const dmy = (iso: string) => { const [y, m, d] = String(iso || '').slice(0, 10).
 const esAnulado = (p: any) => {
   if (['Anulado', 'Reversado', 'Condonado', 'Rechazado', 'Por Verificar', 'Pendiente'].includes(String(p.estado || ''))) return true;
   const det = parseDet(p);
+  if (det?.es_subfactura_dividida === true) return true;
   const caj = String(det?.cajero || det?.analista || '').trim();
   if (/^(dz-)?dzara$|^c-dzara$/i.test(caj)) return true;
   if (det?.monto_reporte != null && Number(det.monto_reporte) <= 0 && (Number(p?.monto) || 0) <= 0) return true;
@@ -1197,7 +1198,10 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
 
         // Requisito 2: Para usuarios con recibo o factura, sale el número de factura o recibo asociado
         const ctrlStr = String(fd.numero_control || '').trim();
-        let nroDoc = fd.numero_documento || 
+        const subDocsStr = det.subfacturas_emitidas && typeof det.subfacturas_emitidas === 'object'
+          ? Object.values(det.subfacturas_emitidas).map((sf: any) => sf?.numero_documento || sf?.numero_control).filter(Boolean).join(' / ')
+          : '';
+        let nroDoc = subDocsStr || fd.numero_documento || 
                      (ctrlStr ? docByControlFromRet.get(ctrlStr) : '') ||
                      mapaDocsAudit.get(String(p.id)) ||
                      mapaDocsAudit.get(String(det.pago_principal_id || '')) ||

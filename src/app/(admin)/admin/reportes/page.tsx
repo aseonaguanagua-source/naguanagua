@@ -764,6 +764,7 @@ export default function ReportesPage() {
       if (p.estado === 'Anulado' || p.estado === 'Reversado' || p.estado === 'Condonado' || p.estado === 'Rechazado') return false;
       if (isSaldoR(p) || isRetencionR(p)) return false;
       const det = getDetR(p);
+      if (det?.es_subfactura_dividida === true) return false;
       const cajTest = String(det?.cajero || det?.analista || '').trim();
       if (/^(dz-)?dzara$|^c-dzara$/i.test(cajTest)) return false;
       if (det?.monto_reporte != null && Number(det.monto_reporte) <= 0 && (Number(p?.monto) || 0) <= 0) return false;

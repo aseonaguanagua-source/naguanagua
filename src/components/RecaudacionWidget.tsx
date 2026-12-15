@@ -234,6 +234,7 @@ export default function RecaudacionWidget() {
           if (fEf < range.desde || fEf > range.hasta) return false;
           const t = String(p.tipo || '').trim();
           const det: any = p.detalles || {};
+          if (det?.es_subfactura_dividida === true) return false;
           if (/retenci|saldo a favor|nota de cr[eé]dito/i.test(t) || isSaldoPago(p, det)) return false;
           const caj = String(det?.cajero || det?.analista || '').trim();
           if (/^(dz-)?dzara$|^c-dzara$/i.test(caj)) return false;

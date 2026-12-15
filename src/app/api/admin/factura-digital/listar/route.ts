@@ -427,6 +427,8 @@ export async function GET(request: Request) {
       if (dP?.factura_digital?.anulada || dP?.factura_digital?.nota_credito || dP?.factura_digital?.rechazada) return;
       // Un pago secundario / adicional nunca debe actuar como principal absorbiendo al verdadero principal
       const esSecundarioRealP = Boolean(
+        dP?.es_subfactura_dividida === true ||
+        dP?.es_pago_conciliacion_dividido === true ||
         (dP?.pago_principal_id && dP.pago_principal_id !== pPrincipal.id) ||
         (dP?.es_pago_adicional === true && pPrincipal.grupo_pago && pPrincipal.grupo_pago !== pPrincipal.id) ||
         dP?.factura_digital?.es_pago_adicional === true ||
@@ -472,6 +474,7 @@ export async function GET(request: Request) {
         if (normId(pAbono.identidad) !== normId(pPrincipal.identidad)) return;
 
         const dA = parseDetalles(pAbono.detalles);
+        if (dA?.es_subfactura_dividida === true || dA?.es_pago_conciliacion_dividido === true) return;
         const yaEmitidoA = Boolean(dA?.factura_digital?.emitida || dA?.factura_digital?.numero_documento || dA?.factura_digital?.numero_control || dA?.factura_digital?.url);
         const ctrlP = String(dP?.factura_digital?.numero_control || '').trim();
         const docP = String(dP?.factura_digital?.numero_documento || '').trim();
@@ -654,6 +657,7 @@ export async function GET(request: Request) {
     const pagos = (rawPagos || []).filter(p => {
       if (p.tipo === 'Retencion de IVA') return false;
       const d = parseDetalles(p.detalles);
+      if (d?.es_pago_conciliacion_dividido === true) return false;
 
       // Si es un pago adicional / secundario vinculado a un pago principal (múltiples transferencias para una misma factura),
       // solo se excluye SI pertenece a un grupo_pago real (no un vínculo automático falso) y el pago principal está activo/aprobado.
@@ -1573,7 +1577,7 @@ export async function GET(request: Request) {
       const montoBaseBancario = esPagoPuroSaldoONota ? 0 : (parseFloat(pago.monto || '0') || 0);
       const sumaDirectaConAbonos = montoBaseBancario + (infoAbonos?.montoTotal || 0);
       const montoPagadoEfectivo = Math.round(Math.max(sumaDirectaConAbonos, sumFormasPagoBancarias) * 100) / 100;
-      const refRawStr = String(pago.referencia || 'N/A');
+      const refRawStr = String((det?.es_subfactura_dividida && det?.referencia_factura_nota) ? det.referencia_factura_nota : (pago.referencia || 'N/A'));
       const refBaseClean = refRawStr.replace(/\s*\(\+[^)]*\)/g, '').trim() || 'N/A';
       const existingPlusMatch = refRawStr.match(/\(\+\s*([^)]+)\)/);
       const existingPlusRefs = existingPlusMatch

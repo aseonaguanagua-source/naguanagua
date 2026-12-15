@@ -59,6 +59,7 @@ export const generarCuadreCajaPDF = (
     }
     let det: any = {};
     try { det = (typeof p.detalles === 'string' ? JSON.parse(p.detalles) : p.detalles) || {}; } catch {}
+    if (det?.es_subfactura_dividida === true) return false;
     const caj = String(det?.cajero || det?.analista || '').trim();
     if (/^(dz-)?dzara$|^c-dzara$/i.test(caj)) return false;
     if (det?.monto_reporte != null && Number(det.monto_reporte) <= 0 && (Number(p?.monto) || 0) <= 0) return false;

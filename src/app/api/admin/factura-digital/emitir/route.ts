@@ -1708,7 +1708,9 @@ export async function POST(request: Request) {
     const tipoPago = String(formaPagoOverride || pagoRow?.tipo || fp0.descripcion || 'Transferencia').trim();
     const bancoRaw = String(bancoOverride || pagoRow?.banco || fp0.banco || '').trim();
     const bancoPago = bancoRaw.toLowerCase() === tipoPago.toLowerCase() ? '' : bancoRaw;
-    const refPago = String(referencia || pagoRow?.referencia || fp0.referencia || '').trim();
+    const refPago = (detPago?.es_subfactura_dividida && detPago?.referencia_factura_nota)
+      ? String(detPago.referencia_factura_nota).trim()
+      : String(referencia || pagoRow?.referencia || fp0.referencia || '').trim();
     const fTxP = String(detPago.fecha_transaccion || '').slice(0, 10);
     const fBancoP = String(detPago.fecha_banco || '').slice(0, 10);
     const fIngP = String(detPago.fecha_ingreso_caja || pagoRow?.created_at || '').slice(0, 10);
@@ -2861,7 +2863,7 @@ export async function POST(request: Request) {
     const updatePayload: any = { detalles: nuevosDetalles };
     if (pm?.estado === 'Anulado') updatePayload.estado = 'Aprobado';
     if (identidad && String(identidad).trim()) updatePayload.identidad = String(identidad).trim().toUpperCase();
-    if (referencia && String(referencia).trim()) {
+    if (referencia && String(referencia).trim() && !detPago?.es_subfactura_dividida) {
       const cleanRefUpdate = String(referencia).replace(/\s*\(\+.*$/, '').trim();
       if (cleanRefUpdate) updatePayload.referencia = cleanRefUpdate;
     }
@@ -2876,6 +2878,32 @@ export async function POST(request: Request) {
     }
 
     await supabase.from('pagos_reportados').update(updatePayload).eq('id', pagoId);
+    if (detPago?.es_subfactura_dividida && detPago?.pago_conciliacion_padre_id && nuevosDetalles.factura_digital?.emitida) {
+      try {
+        const { data: padreRow } = await supabase
+          .from('pagos_reportados')
+          .select('id, detalles')
+          .eq('id', detPago.pago_conciliacion_padre_id)
+          .maybeSingle();
+        if (padreRow) {
+          let pDet: any = padreRow.detalles || {};
+          if (typeof pDet === 'string') { try { pDet = JSON.parse(pDet); } catch { pDet = {}; } }
+          pDet.subfacturas_emitidas = {
+            ...(pDet.subfacturas_emitidas || {}),
+            [pagoId]: {
+              codigo: codigoContribuyente || detPago.codigo_inmueble || '',
+              numero_documento: nuevosDetalles.factura_digital.numero_documento || null,
+              numero_control: nuevosDetalles.factura_digital.numero_control || null,
+              url: nuevosDetalles.factura_digital.url || null,
+              monto_total: totalAPagar,
+            }
+          };
+          await supabase.from('pagos_reportados').update({ detalles: pDet }).eq('id', padreRow.id);
+        }
+      } catch (eSubPad) {
+        console.warn('Aviso actualizando subfacturas_emitidas en pago padre:', eSubPad);
+      }
+    }
     if (esLiberadoSinPlanilla || conRetencion) {
       await supabase
         .from('pagos_reportados')
@@ -3085,7 +3113,7 @@ export async function POST(request: Request) {
       ].map((s: any) => String(typeof s === 'string' ? s : s?.referencia || '').trim().toUpperCase()).filter(Boolean);
       const serviciosPrin = extraerSrvsEmit(detPago);
 
-      if (finalIdentidad) {
+      if (finalIdentidad && !detPago?.es_subfactura_dividida) {
         const { data: abonosCand } = await supabase
           .from('pagos_reportados')
           .select('id, monto, referencia, estado, created_at, detalles')
