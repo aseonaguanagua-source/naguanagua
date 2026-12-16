@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin as supabase } from "@/lib/supabaseAdmin";
 import { getIdentidadVariantsExact, isFictitiousEmail } from "@/lib/formatters";
-import { checkPortalMantenimiento, MENSAJE_MANTENIMIENTO_PORTAL, esCondominioDoc, MENSAJE_CONDOMINIO_BLOQUEADO } from '@/lib/portalConfig';
+import { checkPortalMantenimiento, MENSAJE_MANTENIMIENTO_PORTAL } from '@/lib/portalConfig';
 
 export async function POST(request: Request) {
   try {
@@ -19,8 +19,6 @@ export async function POST(request: Request) {
     if (!identidad || identidad.length < 2) {
       return NextResponse.json({ error: "Identidad requerida" }, { status: 400 });
     }
-
-    const esCondoPromise = esCondominioDoc(identidad);
 
     // Coincidencia exacta de prefijo (V con V, J con J, G con G) o por código directo (URB.../AURI...)
     const rawIdentUpper = String(identidad).trim().toUpperCase();
@@ -82,49 +80,12 @@ export async function POST(request: Request) {
       .or(orCondoTbl)
       .neq("estado", "Eliminado")
       .limit(10);
-    let condoMatrizRow = (cMatrizList && cMatrizList.length > 0)
+    const condoMatrizRow = (cMatrizList && cMatrizList.length > 0)
       ? (cMatrizList.find((c: any) => String(c.codigo || '').toUpperCase() === rawIdentUpper) || cMatrizList[0])
       : null;
 
-    // Si es una unidad individual hija de un condominio, dirigir a Call Center.
-    // Pero si es el CONDOMINIO MATRIZ (Junta de Condominio / Administradora con RIF matriz o código URB),
-    // SÍ se le permite ingresar con su contraseña legítima al portal para consultar y pagar su estado de cuenta.
-    let esCondo = await esCondoPromise;
-    let esCondoMatriz = Boolean(condoMatrizRow) || Boolean(records && records.some((r: any) => r.es_condominio));
-
-    // Si ingresó con cédula V/E bloqueada por condominio pero tiene un comercio independiente bajo J-<dígitos>,
-    // redirigir la sesión a su cuenta comercial independiente.
-    if (!isCodeSearch && esCondo && !isSehileExact && !esCondoMatriz && /^[VE]/i.test(rawIdentUpper)) {
-      const digitsOnly = rawIdentUpper.replace(/\D/g, '');
-      if (digitsOnly) {
-        const jFilter = `identidad.eq.J-${digitsOnly},identidad.eq.J${digitsOnly}`;
-        const { data: jRecs } = await supabase
-          .from("inmuebles")
-          .select("inmueble, contribuyente, cod_cont, clave_portal, identidad, correo_electronico, telefono, estado, condominio_padre_id, padre_id, es_condominio")
-          .or(jFilter)
-          .not("estado", "ilike", "eliminado%")
-          .not("estado", "ilike", "inactivo%")
-          .not("estado", "ilike", "desactivado%")
-          .limit(50);
-        const jIndep = (jRecs || []).filter((r: any) => !r.condominio_padre_id && !r.padre_id && !r.es_condominio);
-        if (jIndep.length > 0) {
-          records = jIndep;
-          const { data: jContrib } = await supabase
-            .from("contribuyentes")
-            .select("nombre, identidad, email, telefono, clave_portal, observaciones")
-            .or(jFilter)
-            .limit(1);
-          if (jContrib && jContrib.length > 0) contribRec = jContrib[0];
-          condoMatrizRow = null;
-          esCondo = false;
-          esCondoMatriz = false;
-        }
-      }
-    }
-
-    if (esCondo && !isSehileExact && !esCondoMatriz) {
-      return NextResponse.json({ error: MENSAJE_CONDOMINIO_BLOQUEADO }, { status: 403 });
-    }
+    // Permitir el ingreso normal con Cédula, RIF o código; cada módulo del portal aplica las reglas según cada propiedad
+    const esCondoMatriz = Boolean(condoMatrizRow) || Boolean(records && records.some((r: any) => r.es_condominio));
 
     // Si no está en inmuebles ni en contribuyentes, buscar en condominios o condominio_unidades
     let condoRec: any = null;

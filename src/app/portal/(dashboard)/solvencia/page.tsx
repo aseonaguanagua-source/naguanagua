@@ -52,14 +52,46 @@ export default function SolvenciaPage() {
         : null;
 
       // 1. Cargar inmuebles directamente de Supabase (garantiza datos en tiempo real)
-      const { data: inms } = await supabase
-        .from('inmuebles')
-        .select('*')
-        .in('identidad', variants);
+      const [{ data: inms }, { data: condoUnits }] = await Promise.all([
+        supabase.from('inmuebles').select('*').in('identidad', variants),
+        supabase.from('condominio_unidades').select('inmueble, propietario, identidad, actividad, tarifa_mmv, condominios!inner(codigo)').neq('estado', 'Eliminada').in('identidad', variants),
+      ]);
 
-      if ((inms && inms.length > 0) || ownCondoRow) {
+      const inmsMerged = [...(inms || [])];
+      if (condoUnits && condoUnits.length > 0) {
+        const condoParentMap = new Map<string, string>();
+        condoUnits.forEach((u: any) => {
+          const c = String(u.inmueble || '').trim().toUpperCase();
+          const pCod = String(u.condominios?.codigo || '').trim().toUpperCase();
+          if (c && pCod) condoParentMap.set(c, pCod);
+        });
+        for (let idx = 0; idx < inmsMerged.length; idx++) {
+          const c = String(inmsMerged[idx].inmueble || '').trim().toUpperCase();
+          const pCod = condoParentMap.get(c);
+          if (pCod && !inmsMerged[idx].condominio_padre_id && c !== pCod) {
+            inmsMerged[idx] = { ...inmsMerged[idx], condominio_padre_id: pCod };
+          }
+        }
+        condoUnits.forEach((u: any) => {
+          const c = String(u.inmueble || '').trim().toUpperCase();
+          if (c && !inmsMerged.some((i: any) => String(i.inmueble || '').trim().toUpperCase() === c)) {
+            inmsMerged.push({
+              id: `cu-${c}`,
+              inmueble: c,
+              identidad: u.identidad || doc,
+              contribuyente: u.propietario || currentName,
+              actividad_principal: u.actividad || 'INMUEBLE EN CONDOMINIO',
+              mmv_mes: Number(u.tarifa_mmv) || 0.91,
+              estado: 'Activo',
+              condominio_padre_id: String(u.condominios?.codigo || '').trim().toUpperCase() || null,
+            });
+          }
+        });
+      }
+
+      if (inmsMerged.length > 0 || ownCondoRow) {
         // Excluir inmuebles eliminados
-        const noEliminados = (inms || []).filter((i: any) => i.estado !== 'Eliminado');
+        const noEliminados = inmsMerged.filter((i: any) => i.estado !== 'Eliminado');
         const ownCondoCode = String(ownCondoRow?.codigo || '').trim().toUpperCase();
         const tieneInmIndep = noEliminados.some((i: any) => !i.condominio_padre_id && !i.padre_id && !i.es_condominio);
         const esSesionCondoPadre = Boolean(ownCondoRow && (isCondoMasterSession || !tieneInmIndep || noEliminados.some((i: any) => i.es_condominio && String(i.inmueble).toUpperCase() === ownCondoCode)));

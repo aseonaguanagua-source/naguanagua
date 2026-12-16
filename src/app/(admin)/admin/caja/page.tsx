@@ -6581,8 +6581,12 @@ export default function CajaPage() {
                           } else {
                             await supabase.from('inmuebles').update({ agente_retencion: val }).eq('identidad', foundUser.Identidad).is('condominio_padre_id', null);
                             if (foundUser.CodCont) {
-                              await supabase.from('inmuebles').update({ agente_retencion: val }).eq('inmueble', foundUser.CodCont);
-                              await supabase.from('condominios').update({ agente_retencion: val }).eq('codigo', foundUser.CodCont);
+                              const cods = String(foundUser.CodCont).split(/\s+/).map((c: string) => c.trim()).filter(Boolean);
+                              if (cods.length > 0) {
+                                await supabase.from('inmuebles').update({ agente_retencion: val }).in('inmueble', cods);
+                                await supabase.from('inmuebles').update({ agente_retencion: val }).in('padre_id', cods);
+                                await supabase.from('condominios').update({ agente_retencion: val }).in('codigo', cods);
+                              }
                             }
                             if (foundUser.Identidad) {
                               await supabase.from('condominios').update({ agente_retencion: val }).eq('identidad', foundUser.Identidad);

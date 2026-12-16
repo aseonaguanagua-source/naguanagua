@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin as supabase } from '@/lib/supabaseAdmin';
 import { getIdentidadVariantsExact, isFictitiousEmail, formatPhoneNumber } from '@/lib/formatters';
-import { checkPortalMantenimiento, MENSAJE_MANTENIMIENTO_PORTAL, esCondominioDoc, MENSAJE_CONDOMINIO_BLOQUEADO } from '@/lib/portalConfig';
+import { checkPortalMantenimiento, MENSAJE_MANTENIMIENTO_PORTAL } from '@/lib/portalConfig';
 
 export async function POST(request: Request) {
   try {
@@ -16,10 +16,6 @@ export async function POST(request: Request) {
     
     if (!identidad || !correo || !telefono || !clave) {
       return NextResponse.json({ error: 'Todos los campos son obligatorios: Correo, Teléfono y Contraseña.' }, { status: 400 });
-    }
-
-    if (await esCondominioDoc(identidad)) {
-      return NextResponse.json({ error: MENSAJE_CONDOMINIO_BLOQUEADO }, { status: 403 });
     }
 
     const cleanEmail = correo.trim().toLowerCase();
@@ -144,11 +140,19 @@ export async function POST(request: Request) {
         .limit(1);
 
       if (condoData && condoData.length > 0) {
+        const cId = condoData[0].identidad || String(identidad).trim().toUpperCase();
+        await supabase.from('contribuyentes').upsert([{
+          identidad: cId,
+          nombre: condoData[0].propietario || cId,
+          email: cleanEmail,
+          telefono: cleanPhone,
+          clave_portal: clave,
+        }], { onConflict: 'identidad' });
         return NextResponse.json({
           status: 'success',
           nombre: condoData[0].propietario,
           codigo: condoData[0].inmueble || condoData[0].identidad,
-          identidad: condoData[0].identidad
+          identidad: cId
         });
       }
 

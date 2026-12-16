@@ -2854,8 +2854,22 @@ function ContribuyentesPageContent() {
 
   const handleEdit = async (row: any) => {
     if (row.isCondoChild || row.condominio_padre_id) {
-      alert(`⚠️ Esta unidad pertenece al Condominio "${row.condominio_padre_nombre || row.condominio_padre_id}".\n\nPor normativa técnica y operativa, las unidades filiales dentro de condominios deben editarse y gestionarse exclusivamente desde el módulo de Condominios.`);
-      return;
+      let permiteIndep = isCondominioPagoIndividual(row);
+      if (!permiteIndep && row.condominio_padre_id) {
+        try {
+          const { data: cParent } = await supabase
+            .from('condominios')
+            .select('permite_pago_por_unidad')
+            .eq('codigo', String(row.condominio_padre_id).trim().toUpperCase())
+            .neq('estado', 'Eliminado')
+            .maybeSingle();
+          if (cParent?.permite_pago_por_unidad) permiteIndep = true;
+        } catch (_) {}
+      }
+      if (!permiteIndep) {
+        alert(`⚠️ Esta unidad pertenece al Condominio "${row.condominio_padre_nombre || row.condominio_padre_id}".\n\nPor normativa técnica y operativa, las unidades filiales dentro de condominios deben editarse y gestionarse exclusivamente desde el módulo de Condominios.`);
+        return;
+      }
     }
     let telefonoPrefijo = '0414';
     let telefonoNumero = '';
@@ -2942,6 +2956,7 @@ function ContribuyentesPageContent() {
       if (dbData && dbData.length > 0) {
         const byCode = new Map(misInmuebles.map((i: any) => [i.inmueble, i]));
         dbData.forEach((di: any) => {
+          if (codes.length === 0 && !row.condominio_padre_id && !row.es_condominio && di.condominio_padre_id) return;
           byCode.set(di.inmueble, di);
         });
         misInmuebles = Array.from(byCode.values());
@@ -3027,7 +3042,9 @@ function ContribuyentesPageContent() {
           direccion: inm.direccion || '',
           telefono: inm.telefono || '',
           correo_electronico: inm.correo_electronico || '',
-          agente_retencion: inm.agente_retencion === true || String(inm.agente_retencion) === 'true'
+          agente_retencion: inm.agente_retencion === true || String(inm.agente_retencion) === 'true',
+          condominio_padre_id: inm.condominio_padre_id || null,
+          es_condominio: Boolean(inm.es_condominio)
         };
         loc.__orig = { 
           uso: loc.uso, 
@@ -3041,7 +3058,9 @@ function ContribuyentesPageContent() {
           direccion: loc.direccion,
           telefono: loc.telefono,
           correo_electronico: loc.correo_electronico,
-          padre_id: loc.padre_id
+          padre_id: loc.padre_id,
+          condominio_padre_id: loc.condominio_padre_id,
+          es_condominio: loc.es_condominio
         };
         return loc;
       });

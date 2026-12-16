@@ -556,16 +556,24 @@ export async function PATCH(req: Request) {
           .eq('es_condominio', true);
       }
 
-      // 3. Si se desmarca agente_retencion en el condominio, o se actualiza a nivel del condominio,
-      // sincronizar también en las unidades hijas asociadas al condominio para que no queden con retención forzada
-      await sb.from('inmuebles')
+      // 3. Sincronizar en las unidades hijas asociadas al condominio que compartan el RIF del condominio
+      // (sin alterar nunca estado ni condominio_padre_id, y sin forzar retención a locales de propietarios con RIF distinto)
+      const qHijosAgente = sb.from('inmuebles')
         .update({ agente_retencion: nuevoAgente })
         .eq('condominio_padre_id', antes.codigo);
+      if (condoIdent) {
+        const condoIdSinGuion = String(condoIdent).replace(/-/g, '').trim().toUpperCase();
+        await qHijosAgente.or(`identidad.eq.${condoIdent},identidad.eq.${condoIdSinGuion}`);
+      } else {
+        await qHijosAgente;
+      }
 
-      for (let i = 0; i < codigosHijosSync.length; i += 200) {
-        await sb.from('inmuebles')
-          .update({ agente_retencion: nuevoAgente })
-          .in('inmueble', codigosHijosSync.slice(i, i + 200));
+      if (!condoIdent) {
+        for (let i = 0; i < codigosHijosSync.length; i += 200) {
+          await sb.from('inmuebles')
+            .update({ agente_retencion: nuevoAgente })
+            .in('inmueble', codigosHijosSync.slice(i, i + 200));
+        }
       }
     }
 

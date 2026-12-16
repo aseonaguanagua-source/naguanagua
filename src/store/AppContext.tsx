@@ -1630,7 +1630,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               if (local.uso !== 'Residencial' && !isTerrenoInm(act) && !(mmv > 0)) throw new Error(`No hay tarifa en la ordenanza para "${act}" (${local.codigo}).`);
               updatePayload.actividad_principal = act;
               updatePayload.tipo = tipoDeUso(local.uso);
-              if (!data.isCondominio) {
+              if (!data.isCondominio && !o.es_condominio) {
                 updatePayload.clasificacion = local.uso === 'Residencial' ? 'Individual' : 'Comercial';
               }
               updatePayload.mmv_mes = mmv;
@@ -1639,7 +1639,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               cambios.push(`${local.codigo}: ${o.actividad || o.tipoResidencia || '-'} → ${act} (${mmv} MMV)`);
             }
 
-            if (data.isCondominio === false && !esContenedorNA) {
+            if (data.isCondominio === false && data.__explicitCondoToggle === true && !esContenedorNA) {
               updatePayload.es_condominio = false;
               updatePayload.clasificacion = local.uso === 'Residencial' ? 'Individual' : 'Comercial';
             }
@@ -1724,12 +1724,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 sumaDeudaMmvHijos += dh;
               });
             }
+            let esNaCondominio = Boolean(data.isCondominio);
+            if (!esNaCondominio && data.__explicitCondoToggle !== true) {
+              const { data: cRowNa } = await supabase
+                .from('condominios')
+                .select('id')
+                .eq('codigo', naCode)
+                .neq('estado', 'Eliminado')
+                .maybeSingle();
+              if (cRowNa?.id) esNaCondominio = true;
+            }
             const updNa: any = {
               actividad_principal: 'N/A',
               padre_id: null,
-              condominio_padre_id: null,
-              es_condominio: false,
-              clasificacion: nuevaClasificacion === 'Residencial' ? 'Individual' : 'Comercial',
+              ...(esNaCondominio
+                ? { es_condominio: true, clasificacion: 'Condominio' }
+                : {
+                    condominio_padre_id: null,
+                    es_condominio: false,
+                    clasificacion: nuevaClasificacion === 'Residencial' ? 'Individual' : 'Comercial',
+                  }),
               meses_deuda: maxMesesHijos,
               deuda_mmv: Math.round(sumaDeudaMmvHijos * 10000) / 10000,
               cant_inmuebles: hijosLocales.length,
@@ -1751,10 +1765,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }], { onConflict: 'identidad' });
 
             await supabase.from('inmuebles').update(updNa).eq('inmueble', naCode);
-            await supabase.from('inmuebles').update({ cant_inmuebles: hijosLocales.length, padre_id: naCode }).in(
-              'inmueble',
-              hijosLocales.map((h: any) => h.codigo).filter(Boolean)
-            );
+            if (esNaCondominio) {
+              try {
+                await supabase.from('condominios').update({ agente_retencion: updNa.agente_retencion }).eq('codigo', naCode);
+              } catch (_) {}
+            } else {
+              await supabase.from('inmuebles').update({ cant_inmuebles: hijosLocales.length, padre_id: naCode }).in(
+                'inmueble',
+                hijosLocales.map((h: any) => h.codigo).filter(Boolean)
+              );
+            }
           }
         }
       } else {
@@ -1865,6 +1885,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             await supabase.from('condominios').update({ agente_retencion: esAgenteVal }).in('codigo', codigosPropios);
           }
           await supabase.from('condominios').update({ agente_retencion: esAgenteVal }).eq('identidad', identidadExacta);
+        } catch (_) {}
+      } else if (Array.isArray(data.locales) && data.locales.length > 0 && data.isCondominio) {
+        const esAgenteCondo = data.locales.some((l: any) => l.agente_retencion === true);
+        const condoCodesSync = Array.from(new Set([
+          ...(Array.isArray(data.__naParentCodes) ? data.__naParentCodes : []),
+          ...codigosPropios,
+        ].map((c: any) => String(c || '').trim().toUpperCase()).filter(Boolean)));
+        try {
+          if (condoCodesSync.length > 0) {
+            await supabase.from('condominios').update({ agente_retencion: esAgenteCondo }).in('codigo', condoCodesSync);
+          }
         } catch (_) {}
       }
 

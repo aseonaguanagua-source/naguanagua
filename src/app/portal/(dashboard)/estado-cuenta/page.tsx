@@ -1410,6 +1410,9 @@ export default function EstadoCuentaPage() {
     ? (Number(misInmuebles[0]?.cant_inmuebles) || Number(condoMatrizFicha?.condo?.cant_declarada) || clusters.length)
     : clusters.length;
 
+  const soloUnidadesCondominio = !condoMatrizFicha && clusters.length > 0 && clusters.every((c: any) => c.esCondominio);
+  const ocultarDescargaGeneral = !condoMatrizFicha && (soloUnidadesCondominio || (selectedLocal !== 'TODOS' && displayedClusters.length > 0 && displayedClusters.every((c: any) => c.esCondominio)));
+
   return (
     <div className="space-y-5 max-w-4xl mx-auto pb-16">
       
@@ -1437,13 +1440,15 @@ export default function EstadoCuentaPage() {
               </select>
             </div>
           )}
-          <button 
-            onClick={() => handleDownloadPDF(selectedLocal)}
-            className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl text-sm font-black transition-all shadow-md hover:shadow-red-500/30 cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            {selectedLocal === 'TODOS' ? 'DESCARGAR CONSOLIDADO (PDF)' : `DESCARGAR ${selectedLocal} (PDF)`}
-          </button>
+          {!ocultarDescargaGeneral && (
+            <button 
+              onClick={() => handleDownloadPDF(selectedLocal)}
+              className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl text-sm font-black transition-all shadow-md hover:shadow-red-500/30 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              {selectedLocal === 'TODOS' ? 'DESCARGAR CONSOLIDADO (PDF)' : `DESCARGAR ${selectedLocal} (PDF)`}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1463,12 +1468,14 @@ export default function EstadoCuentaPage() {
       )}
 
       {/* Resumen Financiero */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className={"rounded-xl border p-4 text-center shadow-sm " + (allRecibosGrupos.length > 0 ? "bg-red-50 border-red-200" : "bg-emerald-50 border-emerald-200")}>
-          <div className={"text-[10px] font-bold uppercase mb-1 " + (allRecibosGrupos.length > 0 ? "text-red-500" : "text-emerald-500")}>Recibos Pend.</div>
-          <div className={"text-lg font-bold " + (allRecibosGrupos.length > 0 ? "text-red-700" : "text-emerald-700")}>{allRecibosGrupos.length}</div>
-          <div className={"text-[10px] mt-1 font-semibold " + (allRecibosGrupos.length > 0 ? "text-red-600" : "text-emerald-600")}>
-            {allRecibosGrupos.length > 0 ? "Bs. " + formatBs(totalPendBs) : "Al día ✓"}
+      <div className="grid grid-cols-2 lg:col-span-1 lg:grid-cols-4 gap-3">
+        <div className={"rounded-xl border p-4 text-center shadow-sm " + (allRecibosGrupos.length > 0 ? "bg-red-50 border-red-200" : soloUnidadesCondominio ? "bg-purple-50 border-purple-200" : "bg-emerald-50 border-emerald-200")}>
+          <div className={"text-[10px] font-bold uppercase mb-1 " + (allRecibosGrupos.length > 0 ? "text-red-500" : soloUnidadesCondominio ? "text-purple-600" : "text-emerald-500")}>Recibos Pend.</div>
+          <div className={"text-lg font-bold " + (allRecibosGrupos.length > 0 ? "text-red-700" : soloUnidadesCondominio ? "text-purple-800" : "text-emerald-700")}>
+            {soloUnidadesCondominio && allRecibosGrupos.length === 0 ? 'Condominio' : allRecibosGrupos.length}
+          </div>
+          <div className={"text-[10px] mt-1 font-semibold " + (allRecibosGrupos.length > 0 ? "text-red-600" : soloUnidadesCondominio ? "text-purple-700" : "text-emerald-600")}>
+            {allRecibosGrupos.length > 0 ? "Bs. " + formatBs(totalPendBs) : soloUnidadesCondominio ? "Liquidación por Condominio" : "Al día ✓"}
           </div>
           <div className="text-[9px] text-slate-400 font-medium mt-0.5">recibos por local</div>
         </div>
@@ -1484,12 +1491,17 @@ export default function EstadoCuentaPage() {
             {serviciosPendientes.length > 0 ? "Bs. " + formatBs(totalServiciosBs) : "Sin pendientes"}
           </div>
         </div>
-        <div className={"col-span-2 lg:col-span-1 rounded-xl border p-4 text-center shadow-sm " + (pagosPorVerificar.length > 0 ? "bg-amber-500 border-amber-600" : deudaTotalEstimada > 0 ? "bg-red-600 border-red-700" : "bg-emerald-600 border-emerald-700")}>
+        <div className={"col-span-2 lg:col-span-1 rounded-xl border p-4 text-center shadow-sm " + (pagosPorVerificar.length > 0 ? "bg-amber-500 border-amber-600" : deudaTotalEstimada > 0 ? "bg-red-600 border-red-700" : soloUnidadesCondominio ? "bg-purple-700 border-purple-800" : "bg-emerald-600 border-emerald-700")}>
           <div className="text-[10px] font-bold text-white/80 uppercase mb-1">Deuda Total</div>
           {pagosPorVerificar.length > 0 ? (
             <>
               <div className="text-sm font-bold text-white">⏳ En Verificación</div>
               <div className="text-[10px] text-white/80 mt-1">{pagosPorVerificar.length} pago{pagosPorVerificar.length > 1 ? 's' : ''} por confirmar</div>
+            </>
+          ) : soloUnidadesCondominio && deudaTotalEstimada === 0 ? (
+            <>
+              <div className="text-sm font-bold text-white">🏢 Condominio</div>
+              <div className="text-[10px] text-white/80 mt-1">Consultar vía Call Center</div>
             </>
           ) : (
             <>
@@ -1585,15 +1597,17 @@ export default function EstadoCuentaPage() {
                         </div>
                       </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadPDF(cluster.localId)}
-                      className="flex items-center gap-1.5 text-xs bg-red-600 hover:bg-red-700 text-white font-bold py-1.5 px-3 rounded-lg shadow-sm transition-transform active:scale-95 cursor-pointer"
-                      title={`Descargar Estado de Cuenta para ${cluster.localId}`}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Descargar</span> PDF Local
-                    </button>
+                    {(!cluster.esCondominio || Boolean(condoMatrizFicha)) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPDF(cluster.localId)}
+                        className="flex items-center gap-1.5 text-xs bg-red-600 hover:bg-red-700 text-white font-bold py-1.5 px-3 rounded-lg shadow-sm transition-transform active:scale-95 cursor-pointer"
+                        title={`Descargar Estado de Cuenta para ${cluster.localId}`}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Descargar</span> PDF Local
+                      </button>
+                    )}
                     {hasMultiple && (
                       <button
                         type="button"

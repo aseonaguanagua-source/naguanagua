@@ -59,7 +59,63 @@ export default function DatosContribuyentePage() {
           .order('id', { ascending: true });
 
         const codigoExclusivo = typeof window !== 'undefined' ? (localStorage.getItem('portal_codigo_exclusivo') || '').trim().toUpperCase() : '';
-        const inmsData = (inmsDataRaw || []).filter((i: any) => {
+        const { data: condoUnits } = codigoExclusivo
+          ? { data: [] as any[] }
+          : await supabase.from('condominio_unidades').select('inmueble, propietario, identidad, actividad, tarifa_mmv, condominios!inner(codigo, nombre)').neq('estado', 'Eliminada').or(orFilter);
+
+        let allDashRaw: any[] = [...(inmsDataRaw || [])];
+        if (condoUnits && condoUnits.length > 0) {
+          const condoCodes = condoUnits.map((u: any) => u.inmueble).filter(Boolean);
+          const condoParentMap = new Map<string, string>();
+          condoUnits.forEach((u: any) => {
+            const c = String(u.inmueble || '').trim().toUpperCase();
+            const pCod = String(u.condominios?.codigo || '').trim().toUpperCase();
+            if (c && pCod) condoParentMap.set(c, pCod);
+          });
+          const missingCodes = condoCodes.filter((c: string) => !allDashRaw.some((i: any) => i.inmueble === c));
+          if (missingCodes.length > 0) {
+            const { data: extraInms } = await supabase
+              .from('inmuebles')
+              .select('id, identidad, inmueble, contribuyente, cant_inmuebles, mmv_mes, deuda_mmv, deuda_congelada_bs, clasificacion, tipo, correo_electronico, telefono, direccion, actividad_principal, agente_retencion, multa_bs, meses_deuda, es_condominio, condominio_padre_id, padre_id, estado')
+              .in('inmueble', missingCodes);
+            if (extraInms) allDashRaw.push(...extraInms);
+          }
+          condoUnits.forEach((u: any) => {
+            const c = String(u.inmueble || '').trim().toUpperCase();
+            if (c && !allDashRaw.some((i: any) => String(i.inmueble || '').trim().toUpperCase() === c)) {
+              const pCod = String(u.condominios?.codigo || '').trim().toUpperCase();
+              const actStr = String(u.actividad || '').trim();
+              const esResU = /apartamento|apto|casa|quinta|vivienda|residencial/i.test(actStr);
+              allDashRaw.push({
+                id: `cu-${c}`,
+                identidad: u.identidad || fullDoc,
+                inmueble: c,
+                contribuyente: u.propietario || contribData?.nombre || nombre,
+                cant_inmuebles: 1,
+                mmv_mes: Number(u.tarifa_mmv) || 0.91,
+                deuda_mmv: 0,
+                deuda_congelada_bs: 0,
+                clasificacion: 'Condominio',
+                tipo: esResU ? 'RESIDENCIAL' : 'COMERCIAL',
+                actividad_principal: actStr || 'INMUEBLE EN CONDOMINIO',
+                es_condominio: false,
+                condominio_padre_id: pCod || null,
+                padre_id: null,
+                estado: 'Activo',
+              });
+            }
+          });
+          allDashRaw = allDashRaw.map((i: any) => {
+            const codUp = String(i.inmueble || '').trim().toUpperCase();
+            const pCod = condoParentMap.get(codUp);
+            if (pCod && !i.condominio_padre_id && codUp !== pCod) {
+              return { ...i, condominio_padre_id: pCod };
+            }
+            return i;
+          });
+        }
+
+        const inmsData = allDashRaw.filter((i: any) => {
           const est = (i.estado || 'Activo').trim().toLowerCase();
           if (est === 'eliminado' || est === 'inactivo' || est === 'desactivado') return false;
           if (codigoExclusivo) {

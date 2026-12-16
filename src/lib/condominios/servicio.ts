@@ -691,7 +691,7 @@ export async function cargarCondominio(codigo: string) {
   const { data: inm } = await sb.from('inmuebles').select('agente_retencion, telefono, correo_electronico, notas, clave_portal, saldo_favor_bs').eq('inmueble', condo.codigo).limit(1).maybeSingle();
   if (inm) {
     condo.clave_portal = inm.clave_portal || '';
-    condo.agente_retencion = Boolean(condo.agente_retencion || inm.agente_retencion);
+    condo.agente_retencion = Boolean(condo.agente_retencion);
     condo.telefono = condo.telefono || inm.telefono || '';
     condo.correo = condo.correo || inm.correo_electronico || '';
     if (!condo.notas && inm.notas) {
@@ -975,7 +975,7 @@ export async function resumenGeneral() {
     const codUpper = String(c.codigo || '').trim().toUpperCase();
     const infCondo = infoInmuebles.get(codUpper);
     c.notas_inmueble = infCondo?.notas || '';
-    c.agente_retencion = Boolean(c.agente_retencion || infCondo?.agente_retencion);
+    c.agente_retencion = Boolean(c.agente_retencion);
     const tcCfg = mapaTasasCongeladas[codUpper] || null;
     const tcActiva = resolverTasaCongelada(tcCfg, hoyYMD);
     c.tasa_congelada_config = tcCfg;
