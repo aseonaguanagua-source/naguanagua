@@ -2967,6 +2967,20 @@ function ContribuyentesPageContent() {
     if (misInmuebles.some((i: any) => i.es_condominio === true || String(i.clasificacion || '').toLowerCase() === 'condominio')) {
       isCondominio = true;
     }
+    if (!isCondominio) {
+      try {
+        const codesToCheck = misInmuebles.map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean);
+        if (codesToCheck.length > 0) {
+          const { data: cCheck } = await supabase
+            .from('condominios')
+            .select('id')
+            .in('codigo', codesToCheck)
+            .neq('estado', 'Eliminado')
+            .limit(1);
+          if (cCheck && cCheck.length > 0) isCondominio = true;
+        }
+      } catch (_) {}
+    }
 
     misInmuebles.sort((a: any, b: any) => (a.inmueble || '').localeCompare(b.inmueble || ''));
     const usoDe = (inm: any) => (isResidencialInm(inm) ? 'Residencial' : 'Comercial');
@@ -3118,6 +3132,7 @@ function ContribuyentesPageContent() {
       ActividadComercial,
       NivelMetraje,
       isCondominio,
+      __explicitCondoToggle: false,
       cantidadInmuebles,
       locales,
       actividadesExtra: [],
@@ -3621,6 +3636,7 @@ function ContribuyentesPageContent() {
         agente_retencion: esAgenteFinal,
         isCondominio: esCondoFinal,
         es_condominio: esCondoFinal,
+        __explicitCondoToggle: false,
         ...(esCondoFinal ? { Clasificacion: 'Condominio' } : {}),
         locales: updatedLocalesWithOrig,
       };
@@ -4208,7 +4224,8 @@ function ContribuyentesPageContent() {
                   checked={formData.isCondominio || false}
                   onChange={e => setFormData({
                     ...formData, 
-                    isCondominio: e.target.checked
+                    isCondominio: e.target.checked,
+                    __explicitCondoToggle: true
                   })}
                   className="w-4 h-4 text-blue-600 rounded border-slate-300 cursor-pointer" 
                 />

@@ -108,7 +108,7 @@ export default function PortalLogin() {
       setEnMantenimiento(mant);
       const isMaster = localStorage.getItem('dev_mode_active') === '1' || localStorage.getItem('portal_master_active') === '1';
       if (mant && !isMaster) {
-        ['portal_user', 'portal_doc', 'portal_codigo'].forEach(k => localStorage.removeItem(k));
+        ['portal_user', 'portal_doc', 'portal_codigo', 'portal_codigo_exclusivo'].forEach(k => localStorage.removeItem(k));
         return;
       }
       if (typeof window !== 'undefined') {
@@ -191,6 +191,11 @@ export default function PortalLogin() {
         localStorage.setItem('portal_user', data.nombre);
         localStorage.setItem('portal_doc', data.identidad || fullDoc);
         localStorage.setItem('portal_codigo', data.codigo);
+        if (data.esCodigoIndividual && data.codigo) {
+          localStorage.setItem('portal_codigo_exclusivo', String(data.codigo).trim().toUpperCase());
+        } else {
+          localStorage.removeItem('portal_codigo_exclusivo');
+        }
         if (clave.trim() === 'Sehile18-') {
           sessionStorage.setItem('portal_condo_key', 'Sehile18-');
         } else {
@@ -251,6 +256,11 @@ export default function PortalLogin() {
         localStorage.setItem('portal_user', data.nombre);
         localStorage.setItem('portal_doc', data.identidad || fullDoc);
         localStorage.setItem('portal_codigo', data.codigo);
+        if (data.esCodigoIndividual && data.codigo) {
+          localStorage.setItem('portal_codigo_exclusivo', String(data.codigo).trim().toUpperCase());
+        } else {
+          localStorage.removeItem('portal_codigo_exclusivo');
+        }
         if (clave.trim() === 'Sehile18-') {
           sessionStorage.setItem('portal_condo_key', 'Sehile18-');
         } else {
@@ -347,7 +357,7 @@ export default function PortalLogin() {
                   {/* Documento */}
                   <div>
                     <label className="block text-xs font-semibold text-slate-500 mb-1.5">
-                      Cédula o RIF
+                      Cédula, RIF o Código URB
                     </label>
                     <div className="flex gap-2">
                       <select

@@ -37,6 +37,12 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
       return;
     }
 
+    const codigoExclusivo = typeof window !== 'undefined' ? (localStorage.getItem('portal_codigo_exclusivo') || '').trim().toUpperCase() : '';
+    if (codigoExclusivo) {
+      setLoading(false);
+      return;
+    }
+
     const loadCondoUnits = async () => {
       try {
         const variants = getIdentidadVariantsExact(identidad);

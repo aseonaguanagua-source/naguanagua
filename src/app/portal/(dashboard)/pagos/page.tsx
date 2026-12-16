@@ -252,8 +252,11 @@ export default function DondePagarPage() {
 
         // A. Inmuebles y facturas pendientes
         const { data: inmsDB } = await supabase.from('inmuebles').select('*').or(orFilter);
+        const codigoExclusivo = typeof window !== 'undefined' ? (localStorage.getItem('portal_codigo_exclusivo') || '').trim().toUpperCase() : '';
         // Consultar también unidades de condominios asociadas a esta identidad
-        const { data: condoUnits } = await supabase.from('condominio_unidades').select('inmueble, multa_meses, condominios!inner(codigo, nombre)').neq('estado', 'Eliminada').or(orFilter);
+        const { data: condoUnits } = codigoExclusivo
+          ? { data: [] as any[] }
+          : await supabase.from('condominio_unidades').select('inmueble, multa_meses, condominios!inner(codigo, nombre)').neq('estado', 'Eliminada').or(orFilter);
         let allInms = [...(inmsDB || [])];
         if (condoUnits && condoUnits.length > 0) {
           const condoCodes = condoUnits.map(u => u.inmueble).filter(Boolean);
@@ -293,6 +296,13 @@ export default function DondePagarPage() {
           return est !== 'eliminado' && est !== 'inactivo' && est !== 'desactivado';
         };
         allInms = allInms.filter(isActivoInm);
+        if (codigoExclusivo) {
+          allInms = allInms.filter((i: any) => {
+            const c = String(i.inmueble || '').trim().toUpperCase();
+            const p = String(i.padre_id || '').trim().toUpperCase();
+            return c === codigoExclusivo || p === codigoExclusivo;
+          });
+        }
 
         const ownCondoCode = String(ownCondoRow?.codigo || '').trim().toUpperCase();
         const tieneInmIndep = allInms.some((i: any) => !i.condominio_padre_id && !i.padre_id && !i.es_condominio);
@@ -876,7 +886,8 @@ export default function DondePagarPage() {
         monthlyGroups,
         singleItems: []
       };
-    }).filter((g) => g.allReceiptRefs.length > 0 || (g as any).isCondo);
+    }).filter((g) => !(g as any).isCondo || g.allReceiptRefs.length > 0 || (g as any).isCondo)
+      .sort((a, b) => Number(Boolean((a as any).isCondo)) - Number(Boolean((b as any).isCondo)));
   }, [userInms, rawRecibos, localClustersMap, pagosPorVerificar, effectiveTcmmv, reglasCobro, condoNames]);
 
   // Por defecto expandir el primer local
@@ -1930,7 +1941,11 @@ export default function DondePagarPage() {
                           </div>
                         ) : (
                           <div className="flex items-center gap-2 self-end sm:self-center">
-                            {group.allReceiptRefs.length > 0 && group.allReceiptRefs.every(r => isItemPending(r)) ? (
+                            {group.allReceiptRefs.length === 0 ? (
+                              <span className="text-[11px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg whitespace-nowrap">
+                                ✅ Al día (Bs. 0,00)
+                              </span>
+                            ) : group.allReceiptRefs.every(r => isItemPending(r)) ? (
                               <span className="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg whitespace-nowrap">
                                 En Verificación Bancaria
                               </span>
@@ -2076,7 +2091,11 @@ export default function DondePagarPage() {
                             </div>
                           )}
                           {/* CASO 1: Local Unificado (Múltiples Actividades en el mismo local agrupadas por MES) */}
-                          {group.isUnified ? (
+                          {group.allReceiptRefs.length === 0 ? (
+                            <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-xs font-medium text-emerald-800">
+                              Este inmueble no posee recibos pendientes por pagar.
+                            </div>
+                          ) : group.isUnified ? (
                             group.monthlyGroups.map((month) => {
                               const isMonthSelected = month.receiptRefs.every(r => selectedReceiptRefs.includes(r));
                               const isPending = month.anyPending;

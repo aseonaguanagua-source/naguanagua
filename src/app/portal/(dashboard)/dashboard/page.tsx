@@ -58,9 +58,16 @@ export default function DatosContribuyentePage() {
           .or(orFilter)
           .order('id', { ascending: true });
 
+        const codigoExclusivo = typeof window !== 'undefined' ? (localStorage.getItem('portal_codigo_exclusivo') || '').trim().toUpperCase() : '';
         const inmsData = (inmsDataRaw || []).filter((i: any) => {
           const est = (i.estado || 'Activo').trim().toLowerCase();
-          return est !== 'eliminado' && est !== 'inactivo' && est !== 'desactivado';
+          if (est === 'eliminado' || est === 'inactivo' || est === 'desactivado') return false;
+          if (codigoExclusivo) {
+            const c = String(i.inmueble || '').trim().toUpperCase();
+            const p = String(i.padre_id || '').trim().toUpperCase();
+            return c === codigoExclusivo || p === codigoExclusivo;
+          }
+          return true;
         });
 
         setInmueblesList(inmsData as InmuebleBasic[]);

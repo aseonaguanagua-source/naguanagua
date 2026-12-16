@@ -91,8 +91,11 @@ export default function EstadoCuentaPage() {
 
           // 1. Inmuebles, Facturas y Contribuyente en tiempo real
           const { data: inmsDB } = await supabase.from('inmuebles').select('*').or(orFilter);
+          const codigoExclusivo = typeof window !== 'undefined' ? (localStorage.getItem('portal_codigo_exclusivo') || '').trim().toUpperCase() : '';
           // Consultar también unidades de condominios asociadas a esta identidad
-          const { data: condoUnits } = await supabase.from('condominio_unidades').select('inmueble, multa_meses, condominios!inner(codigo, nombre)').neq('estado', 'Eliminada').or(orFilter);
+          const { data: condoUnits } = codigoExclusivo
+            ? { data: [] as any[] }
+            : await supabase.from('condominio_unidades').select('inmueble, multa_meses, condominios!inner(codigo, nombre)').neq('estado', 'Eliminada').or(orFilter);
           let allInms = [...(inmsDB || [])];
           if (condoUnits && condoUnits.length > 0) {
             const condoCodes = condoUnits.map(u => u.inmueble).filter(Boolean);
@@ -132,6 +135,13 @@ export default function EstadoCuentaPage() {
             return est !== 'eliminado' && est !== 'inactivo' && est !== 'desactivado';
           };
           allInms = allInms.filter(isActivoInm);
+          if (codigoExclusivo) {
+            allInms = allInms.filter((i: any) => {
+              const c = String(i.inmueble || '').trim().toUpperCase();
+              const p = String(i.padre_id || '').trim().toUpperCase();
+              return c === codigoExclusivo || p === codigoExclusivo;
+            });
+          }
 
           const ownCondoCode = String(ownCondoRow?.codigo || '').trim().toUpperCase();
           const tieneInmIndep = allInms.some((i: any) => !i.condominio_padre_id && !i.padre_id && !i.es_condominio);

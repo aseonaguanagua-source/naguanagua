@@ -1822,7 +1822,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (data.esAgenteRetencion !== undefined) {
           upd.agente_retencion = data.esAgenteRetencion === true;
         }
-        if (data.isCondominio === false) {
+        if (data.isCondominio === false && data.__explicitCondoToggle === true) {
           upd.es_condominio = false;
           upd.clasificacion = nuevaClasificacion === 'Residencial' ? 'Individual' : 'Comercial';
         }
@@ -1871,7 +1871,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // 4. Clasificar o desmarcar como Condominio ÚNICAMENTE cuando cambió la casilla "Clasificado como Condominio"
       const origIsCondo = Boolean(orig.isCondominio || orig.es_condominio || String(orig.Clasificacion || '').toLowerCase() === 'condominio');
       const nowIsCondo = Boolean(data.isCondominio);
-      if (nowIsCondo !== origIsCondo) {
+      if (nowIsCondo !== origIsCondo && (nowIsCondo || data.__explicitCondoToggle === true)) {
         const naCodesList = Array.isArray(data.__naParentCodes)
           ? data.__naParentCodes.map((c: string) => String(c || '').trim().toUpperCase()).filter(Boolean)
           : [];

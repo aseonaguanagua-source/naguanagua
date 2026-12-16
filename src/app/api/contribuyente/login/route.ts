@@ -60,7 +60,7 @@ export async function POST(request: Request) {
       .or(orFilter)
       .limit(1);
 
-    const contribRec = contribRecs && contribRecs.length > 0 ? contribRecs[0] : null;
+    let contribRec = contribRecs && contribRecs.length > 0 ? contribRecs[0] : null;
 
     // Si no encontró activos en inmuebles, pero tampoco en contribuyentes, buscar cualquier inmueble para verificar si está totalmente inactivo o suspendido
     if ((!records || records.length === 0) && !contribRec) {
@@ -82,15 +82,46 @@ export async function POST(request: Request) {
       .or(orCondoTbl)
       .neq("estado", "Eliminado")
       .limit(10);
-    const condoMatrizRow = (cMatrizList && cMatrizList.length > 0)
+    let condoMatrizRow = (cMatrizList && cMatrizList.length > 0)
       ? (cMatrizList.find((c: any) => String(c.codigo || '').toUpperCase() === rawIdentUpper) || cMatrizList[0])
       : null;
 
     // Si es una unidad individual hija de un condominio, dirigir a Call Center.
     // Pero si es el CONDOMINIO MATRIZ (Junta de Condominio / Administradora con RIF matriz o código URB),
     // SÍ se le permite ingresar con su contraseña legítima al portal para consultar y pagar su estado de cuenta.
-    const esCondo = await esCondoPromise;
-    const esCondoMatriz = Boolean(condoMatrizRow) || Boolean(records && records.some((r: any) => r.es_condominio));
+    let esCondo = await esCondoPromise;
+    let esCondoMatriz = Boolean(condoMatrizRow) || Boolean(records && records.some((r: any) => r.es_condominio));
+
+    // Si ingresó con cédula V/E bloqueada por condominio pero tiene un comercio independiente bajo J-<dígitos>,
+    // redirigir la sesión a su cuenta comercial independiente.
+    if (!isCodeSearch && esCondo && !isSehileExact && !esCondoMatriz && /^[VE]/i.test(rawIdentUpper)) {
+      const digitsOnly = rawIdentUpper.replace(/\D/g, '');
+      if (digitsOnly) {
+        const jFilter = `identidad.eq.J-${digitsOnly},identidad.eq.J${digitsOnly}`;
+        const { data: jRecs } = await supabase
+          .from("inmuebles")
+          .select("inmueble, contribuyente, cod_cont, clave_portal, identidad, correo_electronico, telefono, estado, condominio_padre_id, padre_id, es_condominio")
+          .or(jFilter)
+          .not("estado", "ilike", "eliminado%")
+          .not("estado", "ilike", "inactivo%")
+          .not("estado", "ilike", "desactivado%")
+          .limit(50);
+        const jIndep = (jRecs || []).filter((r: any) => !r.condominio_padre_id && !r.padre_id && !r.es_condominio);
+        if (jIndep.length > 0) {
+          records = jIndep;
+          const { data: jContrib } = await supabase
+            .from("contribuyentes")
+            .select("nombre, identidad, email, telefono, clave_portal, observaciones")
+            .or(jFilter)
+            .limit(1);
+          if (jContrib && jContrib.length > 0) contribRec = jContrib[0];
+          condoMatrizRow = null;
+          esCondo = false;
+          esCondoMatriz = false;
+        }
+      }
+    }
+
     if (esCondo && !isSehileExact && !esCondoMatriz) {
       return NextResponse.json({ error: MENSAJE_CONDOMINIO_BLOQUEADO }, { status: 403 });
     }
@@ -187,6 +218,7 @@ export async function POST(request: Request) {
         nombre: user.contribuyente,
         codigo: user.cod_cont || user.identidad,
         identidad: user.identidad,
+        esCodigoIndividual: Boolean(isCodeSearch && !esCondoMatriz && records && records.length > 0),
         message: "Primer ingreso: por favor actualice su correo, teléfono y configure su contraseña."
       });
     }
@@ -219,6 +251,7 @@ export async function POST(request: Request) {
             nombre: user.contribuyente,
             codigo: user.cod_cont || user.identidad,
             identidad: user.identidad,
+            esCodigoIndividual: Boolean(isCodeSearch && !esCondoMatriz && records && records.length > 0),
             correo: hasValidEmail ? email : '',
             telefono: hasValidPhone ? phone : '',
             message: "Para continuar, debe actualizar su correo electrónico y número de teléfono."
@@ -230,7 +263,8 @@ export async function POST(request: Request) {
         status: "success",
         nombre: user.contribuyente,
         codigo: user.cod_cont || user.identidad,
-        identidad: user.identidad
+        identidad: user.identidad,
+        esCodigoIndividual: Boolean(isCodeSearch && !esCondoMatriz && records && records.length > 0)
       });
     } else {
       return NextResponse.json({ error: "Contraseña incorrecta" }, { status: 401 });

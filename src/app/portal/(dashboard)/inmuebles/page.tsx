@@ -54,8 +54,11 @@ export default function InmueblesPage() {
           .or(orFilter)
           .neq('estado', 'Eliminado');
 
+        const codigoExclusivo = typeof window !== 'undefined' ? (localStorage.getItem('portal_codigo_exclusivo') || '').trim().toUpperCase() : '';
         // Consultar también unidades de condominios asociadas a esta identidad
-        const { data: condoUnits } = await supabase.from('condominio_unidades').select('inmueble, condominios!inner(codigo)').neq('estado', 'Eliminada').or(orFilter);
+        const { data: condoUnits } = codigoExclusivo
+          ? { data: [] as any[] }
+          : await supabase.from('condominio_unidades').select('inmueble, condominios!inner(codigo)').neq('estado', 'Eliminada').or(orFilter);
         let allInmsRaw = [...(inmsDB || [])];
         if (condoUnits && condoUnits.length > 0) {
           const condoCodes = condoUnits.map((u: any) => u.inmueble).filter(Boolean);
@@ -90,6 +93,13 @@ export default function InmueblesPage() {
         };
 
         let inmsFinal: InmuebleBasic[] = allInmsRaw.filter(isActivo);
+        if (codigoExclusivo) {
+          inmsFinal = inmsFinal.filter((i: any) => {
+            const c = String(i.inmueble || '').trim().toUpperCase();
+            const p = String(i.padre_id || '').trim().toUpperCase();
+            return c === codigoExclusivo || p === codigoExclusivo;
+          });
+        }
 
         // Si es condominio, traer únicamente el condominio activo de la sesión (si hay varios con el mismo RIF) y sus unidades filiales
         const portalCodigo = typeof window !== 'undefined' ? (localStorage.getItem('portal_codigo') || '').trim().toUpperCase() : '';
