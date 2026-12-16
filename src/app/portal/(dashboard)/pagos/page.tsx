@@ -886,8 +886,7 @@ export default function DondePagarPage() {
         monthlyGroups,
         singleItems: []
       };
-    }).filter((g) => !(g as any).isCondo || g.allReceiptRefs.length > 0 || (g as any).isCondo)
-      .sort((a, b) => Number(Boolean((a as any).isCondo)) - Number(Boolean((b as any).isCondo)));
+    }).filter((g) => !(g as any).isCondo);
   }, [userInms, rawRecibos, localClustersMap, pagosPorVerificar, effectiveTcmmv, reglasCobro, condoNames]);
 
   // Por defecto expandir el primer local

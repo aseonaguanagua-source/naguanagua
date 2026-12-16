@@ -30,6 +30,7 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
   const [tasasCongeladas, setTasasCongeladas] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  const [esVistaMatriz, setEsVistaMatriz] = useState(false);
 
   useEffect(() => {
     if (!identidad) {
@@ -61,6 +62,7 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
           (ownCondoRows || []).map((c: any) => String(c?.codigo || '').trim().toUpperCase()).filter(Boolean)
         );
         if (isCondoMasterSession && ownCondoRows && ownCondoRows.length > 0) {
+          setEsVistaMatriz(true);
           const ownMatch = ownCondoRows.find((r: any) => portalCodigo && String(r.codigo || '').toUpperCase() === portalCodigo.toUpperCase()) || ownCondoRows[0];
           const esAbonoOIndiv = Boolean(
             ownMatch?.permite_abonos !== false ||
@@ -83,6 +85,17 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
           return;
         }
 
+        const esMatrizReal = ownCondoCodesSet.size > 0;
+        setEsVistaMatriz(esMatrizReal);
+
+        const rawIdentTrim = String(identidad).trim().toUpperCase();
+        const digitsOnly = rawIdentTrim.replace(/\D/g, '');
+        const portalUserFirst = typeof window !== 'undefined'
+          ? (localStorage.getItem('portal_user') || '').replace(/^\d+\s*-\s*(?=[A-Za-z])/, '').trim().toUpperCase().split(/\s+/)[0] || ''
+          : '';
+        const shouldCheckCedulaV = !esMatrizReal && /^[JVE]/i.test(rawIdentTrim) && digitsOnly.length >= 6 && digitsOnly.length <= 8;
+        const vFilter = `identidad.eq.V-${digitsOnly},identidad.eq.V${digitsOnly}`;
+
         // 1. Inmuebles con condominio_padre_id
         const { data: inms } = await supabase
           .from('inmuebles')
@@ -98,10 +111,31 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
           .or(orFilter)
           .neq('estado', 'Eliminada');
 
+        const inmsExtraV: any[] = [];
+        const cUnitsExtraV: any[] = [];
+        if (shouldCheckCedulaV && portalUserFirst.length >= 3) {
+          const [{ data: vInms }, { data: vCUnits }] = await Promise.all([
+            supabase
+              .from('inmuebles')
+              .select('inmueble, contribuyente, condominio_padre_id, actividad_principal, multa_bs, meses_deuda, numero_local, estado')
+              .or(vFilter)
+              .not('condominio_padre_id', 'is', null)
+              .neq('estado', 'Eliminado'),
+            supabase
+              .from('condominio_unidades')
+              .select('inmueble, propietario, identidad, actividad, numero, multa_meses, condominios!inner(codigo, nombre)')
+              .or(vFilter)
+              .neq('estado', 'Eliminada'),
+          ]);
+          const matchFirst = (nom: any) => String(nom || '').trim().toUpperCase().split(/\s+/)[0] === portalUserFirst;
+          (vInms || []).forEach((x: any) => { if (matchFirst(x.contribuyente)) inmsExtraV.push(x); });
+          (vCUnits || []).forEach((x: any) => { if (matchFirst(x.propietario)) cUnitsExtraV.push(x); });
+        }
+
         const items: CondoUnitInfo[] = [];
         const condoCodesToFetch = new Set<string>();
 
-        (inms || []).forEach((i: any) => {
+        ([...(inms || []), ...inmsExtraV]).forEach((i: any) => {
           if (i.condominio_padre_id) {
             const pCodUpper = String(i.condominio_padre_id).trim().toUpperCase();
             if (ownCondoCodesSet.has(pCodUpper)) return;
@@ -119,7 +153,7 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
           }
         });
 
-        (cUnits || []).forEach((u: any) => {
+        ([...(cUnits || []), ...cUnitsExtraV]).forEach((u: any) => {
           const cCod = u.condominios?.codigo || '';
           const cCodUpper = String(cCod).trim().toUpperCase();
           if (cCod && ownCondoCodesSet.has(cCodUpper)) return;
@@ -170,22 +204,27 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
           }
         }
 
-        // Mostrar el aviso con enlace a WhatsApp únicamente para condominios que se cancelan por abono o por individual y a los hijos de ellos
-        const itemsFiltrados = items.filter(it => {
-          const k = String(it.condominioCodigo || '').toUpperCase();
-          const cfg = mapModalidad[k];
-          if (!cfg) return true;
-          return cfg.permite_abonos || cfg.modalidad === 'INDIVIDUAL' || cfg.modalidad === 'MIXTO_COMERCIAL' || cfg.permite_pago_por_unidad;
-        });
-
-        setCondoUnits(itemsFiltrados);
-        const allCondoCodes = Array.from(new Set(items.map(it => String(it.condominioCodigo || '').trim().toUpperCase()).filter(Boolean)));
-        if (allCondoCodes.length > 0) {
-          try {
-            const rTc = await fetch(`/api/admin/condominios/congelar-tasa?codigos=${encodeURIComponent(allCondoCodes.join(','))}`, { cache: 'no-store' });
-            const jTc = await rTc.json();
-            if (jTc?.tasas) setTasasCongeladas(jTc.tasas);
-          } catch {}
+        // Para el RIF matriz, mantener filtro de modalidad y tasas congeladas;
+        // para usuarios internos con inmuebles fuera del condominio, mostrar solo la notificación limpia sin exponer detalles internos.
+        if (esMatrizReal) {
+          const itemsFiltrados = items.filter(it => {
+            const k = String(it.condominioCodigo || '').toUpperCase();
+            const cfg = mapModalidad[k];
+            if (!cfg) return true;
+            return cfg.permite_abonos || cfg.modalidad === 'INDIVIDUAL' || cfg.modalidad === 'MIXTO_COMERCIAL' || cfg.permite_pago_por_unidad;
+          });
+          setCondoUnits(itemsFiltrados);
+          const allCondoCodes = Array.from(new Set(items.map(it => String(it.condominioCodigo || '').trim().toUpperCase()).filter(Boolean)));
+          if (allCondoCodes.length > 0) {
+            try {
+              const rTc = await fetch(`/api/admin/condominios/congelar-tasa?codigos=${encodeURIComponent(allCondoCodes.join(','))}`, { cache: 'no-store' });
+              const jTc = await rTc.json();
+              if (jTc?.tasas) setTasasCongeladas(jTc.tasas);
+            } catch {}
+          }
+        } else {
+          setCondoUnits(items);
+          setTasasCongeladas({});
         }
       } catch (err) {
         console.error('Error cargando unidades de condominio portal:', err);
@@ -216,13 +255,15 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
                 {condoUnits.length} {condoUnits.length === 1 ? 'Inmueble filial' : 'Inmuebles filiales'}
               </span>
             </h3>
-            <button
-              onClick={() => setExpanded(!expanded)}
-              className="text-xs font-bold text-amber-800 hover:text-amber-950 flex items-center gap-1 cursor-pointer bg-amber-200/60 hover:bg-amber-200 px-2.5 py-1 rounded-lg transition-colors"
-            >
-              {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              {expanded ? 'Ocultar detalles' : 'Ver inmuebles vinculados'}
-            </button>
+            {esVistaMatriz && (
+              <button
+                onClick={() => setExpanded(!expanded)}
+                className="text-xs font-bold text-amber-800 hover:text-amber-950 flex items-center gap-1 cursor-pointer bg-amber-200/60 hover:bg-amber-200 px-2.5 py-1 rounded-lg transition-colors"
+              >
+                {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                {expanded ? 'Ocultar detalles' : 'Ver inmuebles vinculados'}
+              </button>
+            )}
           </div>
 
           <p className="text-xs text-amber-900/90 leading-relaxed font-medium">
@@ -230,7 +271,7 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
             <strong className="text-amber-950"> {condominiosUnicos.join(', ')}</strong>.
           </p>
 
-          {Object.entries(tasasCongeladas)
+          {esVistaMatriz && Object.entries(tasasCongeladas)
             .filter(([, v]) => v?.activa)
             .map(([cod, v]) => {
               const nom = condoUnits.find(u => u.condominioCodigo.toUpperCase() === cod)?.condominioNombre || cod;
@@ -266,7 +307,7 @@ export default function DeudaCondominiosPortal({ identidad }: { identidad: strin
         </div>
       </div>
 
-      {expanded && (
+      {esVistaMatriz && expanded && (
         <div className="pt-3 border-t border-amber-200/80 mt-3 space-y-2">
           <div className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
             Detalle de Inmuebles dentro de Condominio:

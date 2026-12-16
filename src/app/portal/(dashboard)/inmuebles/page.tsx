@@ -6,6 +6,7 @@ import { getIdentidadVariantsExact } from '@/lib/formatters';
 import { isResidencialInm, cleanClasificacionActividad, isCondominioPagoIndividual } from '@/lib/calculos';
 import { mesesPendientes } from '@/lib/condominios/motor';
 import { groupInmueblesByLocal, InmuebleClusterGroup, InmuebleBasic } from '@/lib/cajaHelpers';
+import { isCondominioInm } from '@/lib/recibosContribuyente';
 import DeudaCondominiosPortal from '@/components/DeudaCondominiosPortal';
 
 export default function InmueblesPage() {
@@ -206,6 +207,9 @@ export default function InmueblesPage() {
               }
             }
           }
+        } else {
+          // Usuario normal: mostrar únicamente inmuebles por fuera del condominio
+          inmsFinal = inmsFinal.filter((i: any) => !isCondominioInm(i, inmsFinal));
         }
 
         // Si hay locales contenedores o inmuebles padre, traer sus actividades hijas vinculadas por padre_id

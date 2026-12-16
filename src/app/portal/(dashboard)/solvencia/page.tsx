@@ -4,6 +4,7 @@ import { Award, Printer, AlertTriangle, CheckCircle2, RefreshCw, Building2, Shie
 import { supabase } from '@/lib/supabase';
 import { getIdentidadVariants, formatActividad } from '@/lib/formatters';
 import { isCondominioPagoIndividual } from '@/lib/calculos';
+import { isCondominioInm } from '@/lib/recibosContribuyente';
 import { inmuebleTieneDeuda } from '@/lib/solvencia';
 import { generarSolvenciaPDF } from '@/lib/pdfGenerator';
 import Link from 'next/link';
@@ -54,7 +55,7 @@ export default function SolvenciaPage() {
       // 1. Cargar inmuebles directamente de Supabase (garantiza datos en tiempo real)
       const [{ data: inms }, { data: condoUnits }] = await Promise.all([
         supabase.from('inmuebles').select('*').in('identidad', variants),
-        supabase.from('condominio_unidades').select('inmueble, propietario, identidad, actividad, tarifa_mmv, condominios!inner(codigo)').neq('estado', 'Eliminada').in('identidad', variants),
+        supabase.from('condominio_unidades').select('inmueble, condominios!inner(codigo)').neq('estado', 'Eliminada').in('identidad', variants),
       ]);
 
       const inmsMerged = [...(inms || [])];
@@ -72,21 +73,6 @@ export default function SolvenciaPage() {
             inmsMerged[idx] = { ...inmsMerged[idx], condominio_padre_id: pCod };
           }
         }
-        condoUnits.forEach((u: any) => {
-          const c = String(u.inmueble || '').trim().toUpperCase();
-          if (c && !inmsMerged.some((i: any) => String(i.inmueble || '').trim().toUpperCase() === c)) {
-            inmsMerged.push({
-              id: `cu-${c}`,
-              inmueble: c,
-              identidad: u.identidad || doc,
-              contribuyente: u.propietario || currentName,
-              actividad_principal: u.actividad || 'INMUEBLE EN CONDOMINIO',
-              mmv_mes: Number(u.tarifa_mmv) || 0.91,
-              estado: 'Activo',
-              condominio_padre_id: String(u.condominios?.codigo || '').trim().toUpperCase() || null,
-            });
-          }
-        });
       }
 
       if (inmsMerged.length > 0 || ownCondoRow) {
@@ -152,11 +138,13 @@ export default function SolvenciaPage() {
           setSelectedInmId(ownCondoCode);
           if (cleanCondoName) setContribuyenteNombre(cleanCondoName);
         } else {
+          // Usuario normal: mostrar únicamente inmuebles por fuera del condominio
+          const fueraDeCondo = noEliminados.filter((i: any) => !isCondominioInm(i, noEliminados));
           // Mapear hijos asociados por padre_id
           const hijosPorPadre = new Map<string, any[]>();
           const codigosHijos = new Set<string>();
 
-          noEliminados.forEach((i: any) => {
+          fueraDeCondo.forEach((i: any) => {
             if (i.padre_id && i.estado !== 'Eliminado') {
               const list = hijosPorPadre.get(i.padre_id) || [];
               list.push(i);
@@ -166,7 +154,7 @@ export default function SolvenciaPage() {
           });
 
           // Construir inmuebles procesados: agrupar los N/A con sus actividades hijas
-          const procesados = noEliminados
+          const procesados = fueraDeCondo
             .filter((i: any) => !codigosHijos.has(i.inmueble))
             .map((padre: any) => {
               const actividadesHijas = hijosPorPadre.get(padre.inmueble) || [];

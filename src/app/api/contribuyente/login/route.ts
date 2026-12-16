@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin as supabase } from "@/lib/supabaseAdmin";
 import { getIdentidadVariantsExact, isFictitiousEmail } from "@/lib/formatters";
-import { checkPortalMantenimiento, MENSAJE_MANTENIMIENTO_PORTAL } from '@/lib/portalConfig';
+import { checkPortalMantenimiento, MENSAJE_MANTENIMIENTO_PORTAL, esCondominioDoc, MENSAJE_CONDOMINIO_BLOQUEADO } from '@/lib/portalConfig';
 
 export async function POST(request: Request) {
   try {
@@ -19,6 +19,8 @@ export async function POST(request: Request) {
     if (!identidad || identidad.length < 2) {
       return NextResponse.json({ error: "Identidad requerida" }, { status: 400 });
     }
+
+    const esCondoPromise = esCondominioDoc(identidad);
 
     // Coincidencia exacta de prefijo (V con V, J con J, G con G) o por código directo (URB.../AURI...)
     const rawIdentUpper = String(identidad).trim().toUpperCase();
@@ -84,8 +86,13 @@ export async function POST(request: Request) {
       ? (cMatrizList.find((c: any) => String(c.codigo || '').toUpperCase() === rawIdentUpper) || cMatrizList[0])
       : null;
 
-    // Permitir el ingreso normal con Cédula, RIF o código; cada módulo del portal aplica las reglas según cada propiedad
-    const esCondoMatriz = Boolean(condoMatrizRow) || Boolean(records && records.some((r: any) => r.es_condominio));
+    // Si es una unidad individual hija de un condominio (sin inmuebles fuera de condominio), dirigir a Call Center.
+    // Si es el CONDOMINIO MATRIZ o tiene inmuebles independientes fuera de condominio, permitir el ingreso.
+    const esCondo = await esCondoPromise;
+    const esCondoMatriz = Boolean(condoMatrizRow) || Boolean(records && records.some((r: any) => r.es_condominio && !r.condominio_padre_id));
+    if (esCondo && !isSehileExact && !esCondoMatriz) {
+      return NextResponse.json({ error: MENSAJE_CONDOMINIO_BLOQUEADO }, { status: 403 });
+    }
 
     // Si no está en inmuebles ni en contribuyentes, buscar en condominios o condominio_unidades
     let condoRec: any = null;
