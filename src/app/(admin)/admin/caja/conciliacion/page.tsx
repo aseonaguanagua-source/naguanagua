@@ -1847,6 +1847,7 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
 
         // Consultar abonos hermanos ya aprobados del mismo contribuyente/inmueble/recibos/servicios
         let sumaAbonosHermanos = 0;
+        let sumaSaldoUsadoHermanos = 0;
         const abonosHermanosToMark: any[] = [];
         try {
           if (idVariants.length > 0 && (det.es_abono || abonoPrevioPago > 0 || recibos.length > 0 || allSrvRefs.length > 0)) {
@@ -1881,7 +1882,9 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
               const esHermanoAbonoAbierto = !tieneFacturaEmitidaHermano && !dh?.abono_completado && (dh?.es_abono === true || dh?.pago_parcial === true);
               if (esVinculadoExplicito || ((comparteRec || comparteSrv || comparteCod) && esHermanoAbonoAbierto && diffDias <= 25)) {
                 sumaAbonosHermanos += parseFloat(String(h.monto || dh?.monto_abonado || 0)) || 0;
-                abonosHermanosToMark.push({ id: h.id, detalles: dh });
+                const hSf = parseFloat(String(dh?.saldo_usado ?? dh?.descuentoSaldoFavor ?? dh?.descuento_saldo_favor ?? dh?.saldo_favor_usado ?? 0)) || 0;
+                if (hSf > 0) sumaSaldoUsadoHermanos += hSf;
+                abonosHermanosToMark.push({ id: h.id, detalles: dh, monto: h.monto });
               }
             }
           }
@@ -1889,31 +1892,78 @@ function ModalConciliacion({ pago, onClose, onSuccess }: { pago: Pago; onClose: 
           console.warn('Error consultando abonos hermanos en conciliación:', eHerm);
         }
 
+        const saldoEfectivoParaCobertura = saldoUsadoPago > 0 ? saldoUsadoPago : sumaSaldoUsadoHermanos;
         const montoObjetivoConcil = parseFloat(String(det.total_seleccionado || det.monto_factura || det.monto_neto_factura || 0)) || 0;
-        const dineroTotalCubierto = montoConciliadoNum + retencionIvaPago + saldoUsadoPago + Math.max(abonoPrevioPago, otrosPagosGrupoMonto, sumaAbonosHermanos);
+        const dineroTotalCubierto = montoConciliadoNum + retencionIvaPago + saldoEfectivoParaCobertura + Math.max(abonoPrevioPago, otrosPagosGrupoMonto, sumaAbonosHermanos);
         const abonoCompletadoConHermanos = montoObjetivoConcil > 0 && dineroTotalCubierto >= montoObjetivoConcil - 1.00;
         const esAbonoParcialConcil = !abonoCompletadoConHermanos && (!!det.es_abono || (montoConciliadoNum > 0 && montoObjetivoConcil > 0 && dineroTotalCubierto < montoObjetivoConcil - 1.00));
 
         if (abonoCompletadoConHermanos && (det.es_abono || abonosHermanosToMark.length > 0)) {
           try {
             const abonoPrevCalc = Math.round(Math.max(abonoPrevioPago, sumaAbonosHermanos) * 100) / 100;
-            const integradosIds = Array.from(new Set([
-              ...(Array.isArray(det.pagos_integrados_ids) ? det.pagos_integrados_ids : []),
-              ...abonosHermanosToMark.map((hm: any) => hm.id)
-            ]));
-            det.es_abono = false;
-            det.abono_completado = true;
-            if (abonoPrevCalc > 0) det.abono_previo_descontado = abonoPrevCalc;
-            if (integradosIds.length > 0) det.pagos_integrados_ids = integradosIds;
-            updatedDet.es_abono = false;
-            updatedDet.abono_completado = true;
-            if (abonoPrevCalc > 0) updatedDet.abono_previo_descontado = abonoPrevCalc;
-            if (integradosIds.length > 0) updatedDet.pagos_integrados_ids = integradosIds;
-            const detUpd = { ...det, es_abono: false, abono_completado: true };
-            await supabase.from('pagos_reportados').update({ detalles: detUpd }).eq('id', pago.id);
-            for (const hm of abonosHermanosToMark) {
-              const dHm = { ...(hm.detalles || {}), es_abono: true, abono_completado: true, completado_con_pago_id: hm.detalles?.completado_con_pago_id || pago.id };
-              await supabase.from('pagos_reportados').update({ detalles: dHm }).eq('id', hm.id);
+            const hmPrinDesignado = det.completado_con_pago_id
+              ? abonosHermanosToMark.find((hm: any) => String(hm.id) === String(det.completado_con_pago_id))
+              : null;
+
+            if (hmPrinDesignado) {
+              // Caja ya designó a hmPrinDesignado como el pago consolidador posterior: preservar jerarquía sin crear ciclo
+              const dPrin = { ...(hmPrinDesignado.detalles || {}) };
+              delete dPrin.completado_con_pago_id;
+              dPrin.es_abono = false;
+              dPrin.abono_completado = true;
+              const prinSfAct = parseFloat(String(dPrin.saldo_usado ?? dPrin.descuentoSaldoFavor ?? 0)) || 0;
+              if (prinSfAct <= 0 && saldoEfectivoParaCobertura > 0) {
+                dPrin.saldo_usado = saldoEfectivoParaCobertura;
+              }
+              const integradosPrin = Array.from(new Set([
+                ...(Array.isArray(dPrin.pagos_integrados_ids) ? dPrin.pagos_integrados_ids : []),
+                pago.id,
+                ...abonosHermanosToMark.filter((hm: any) => hm.id !== hmPrinDesignado.id).map((hm: any) => hm.id),
+              ]));
+              if (integradosPrin.length > 0) dPrin.pagos_integrados_ids = integradosPrin;
+              await supabase.from('pagos_reportados').update({ detalles: dPrin }).eq('id', hmPrinDesignado.id);
+
+              det.es_abono = true;
+              det.abono_completado = true;
+              det.completado_con_pago_id = hmPrinDesignado.id;
+              delete det.pagos_integrados_ids;
+              updatedDet.es_abono = true;
+              updatedDet.abono_completado = true;
+              updatedDet.completado_con_pago_id = hmPrinDesignado.id;
+              delete updatedDet.pagos_integrados_ids;
+              const detUpd = { ...det };
+              await supabase.from('pagos_reportados').update({ detalles: detUpd }).eq('id', pago.id);
+
+              for (const hm of abonosHermanosToMark) {
+                if (hm.id === hmPrinDesignado.id) continue;
+                const dHm = { ...(hm.detalles || {}), es_abono: true, abono_completado: true, completado_con_pago_id: hmPrinDesignado.id };
+                delete dHm.pagos_integrados_ids;
+                await supabase.from('pagos_reportados').update({ detalles: dHm }).eq('id', hm.id);
+              }
+            } else {
+              const integradosIds = Array.from(new Set([
+                ...(Array.isArray(det.pagos_integrados_ids) ? det.pagos_integrados_ids : []),
+                ...abonosHermanosToMark.map((hm: any) => hm.id)
+              ]));
+              det.es_abono = false;
+              det.abono_completado = true;
+              delete det.completado_con_pago_id;
+              if (abonoPrevCalc > 0) det.abono_previo_descontado = abonoPrevCalc;
+              if (integradosIds.length > 0) det.pagos_integrados_ids = integradosIds;
+              if (saldoUsadoPago <= 0 && sumaSaldoUsadoHermanos > 0) det.saldo_usado = sumaSaldoUsadoHermanos;
+              updatedDet.es_abono = false;
+              updatedDet.abono_completado = true;
+              delete updatedDet.completado_con_pago_id;
+              if (abonoPrevCalc > 0) updatedDet.abono_previo_descontado = abonoPrevCalc;
+              if (integradosIds.length > 0) updatedDet.pagos_integrados_ids = integradosIds;
+              if (saldoUsadoPago <= 0 && sumaSaldoUsadoHermanos > 0) updatedDet.saldo_usado = sumaSaldoUsadoHermanos;
+              const detUpd = { ...det, es_abono: false, abono_completado: true };
+              await supabase.from('pagos_reportados').update({ detalles: detUpd }).eq('id', pago.id);
+              for (const hm of abonosHermanosToMark) {
+                const dHm = { ...(hm.detalles || {}), es_abono: true, abono_completado: true, completado_con_pago_id: pago.id };
+                delete dHm.pagos_integrados_ids;
+                await supabase.from('pagos_reportados').update({ detalles: dHm }).eq('id', hm.id);
+              }
             }
             if (allSrvRefs.length > 0) {
               const { data: srvsComp } = await supabase.from('servicios_especiales').select('id, referencia, monto, monto_bs').in('referencia', allSrvRefs);

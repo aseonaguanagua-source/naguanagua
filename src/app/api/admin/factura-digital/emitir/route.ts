@@ -204,7 +204,17 @@ export async function POST(request: Request) {
             .reduce((s: number, fp: any) => s + (parseFloat(String(fp?.monto || 0)) || 0), 0)
         : 0;
       const abonoPrevioDescontado = parseFloat(String(dm?.abono_previo_descontado || 0)) || 0;
-      const sfUsadoEnPago = parseFloat(String(dm?.saldo_usado ?? dm?.descuentoSaldoFavor ?? dm?.descuento_saldo_favor ?? dm?.saldo_favor_usado ?? dm?.nota_credito_usada ?? dm?.monto_saldo_favor ?? 0)) || 0;
+      let sfUsadoEnPago = parseFloat(String(dm?.saldo_usado ?? dm?.descuentoSaldoFavor ?? dm?.descuento_saldo_favor ?? dm?.saldo_favor_usado ?? dm?.nota_credito_usada ?? dm?.monto_saldo_favor ?? 0)) || 0;
+      if (sfUsadoEnPago === 0 && Array.isArray(dm?.pagos_agregados)) {
+        sfUsadoEnPago = dm.pagos_agregados
+          .filter((pa: any) => esSaldoONotaPreCheck(pa?.metodo || pa?.tipo || pa?.descripcion || pa?.referencia))
+          .reduce((s: number, pa: any) => s + (parseFloat(String(pa?.monto || 0)) || 0), 0);
+      }
+      if (sfUsadoEnPago === 0 && Array.isArray(dm?.formasPago)) {
+        sfUsadoEnPago = dm.formasPago
+          .filter((fp: any) => esSaldoONotaPreCheck(fp?.descripcion || fp?.tipo || fp?.metodo || fp?.referencia))
+          .reduce((s: number, fp: any) => s + (parseFloat(String(fp?.monto || 0)) || 0), 0);
+      }
       const retIvaEnPago = parseFloat(String(dm?.monto_retencion_iva || dm?.retencion_iva || 0)) || 0;
 
       // Buscar pagos secundarios/hermanos aprobados del mismo grupo_pago o vinculados a este pagoId
@@ -225,6 +235,10 @@ export async function POST(request: Request) {
           (Array.isArray(dm?.pagos_integrados_ids) && dm.pagos_integrados_ids.includes(h.id));
         if (esHermano) {
           sumaPagosHermanos += parseFloat(String(h.monto || 0)) || 0;
+          if (sfUsadoEnPago === 0) {
+            const sfH = parseFloat(String(dh?.saldo_usado ?? dh?.descuentoSaldoFavor ?? dh?.descuento_saldo_favor ?? dh?.saldo_favor_usado ?? 0)) || 0;
+            if (sfH > 0) sfUsadoEnPago = sfH;
+          }
         }
       }
 

@@ -303,16 +303,41 @@ export async function GET(request: Request) {
       // Paso 1: identificar los pagos principales cuya Fecha de Emisión cae estrictamente en [rangoIniYmd, rangoFinYmd]
       const inRangeMainIds = new Set<string>();
       const parsedDetMap = new Map<string, any>();
+      const rawByIdMap = new Map<string, any>();
       for (const p of rawPagos) {
-        const det = parseDetalles(p.detalles);
-        parsedDetMap.set(String(p.id), det);
+        parsedDetMap.set(String(p.id), parseDetalles(p.detalles));
+        rawByIdMap.set(String(p.id), p);
+      }
+      const esGanadorCircular = (pA: any, detA: any, pB: any, detB: any): boolean => {
+        const esAbonoFalseA = detA?.es_abono === false ? 1 : 0;
+        const esAbonoFalseB = detB?.es_abono === false ? 1 : 0;
+        if (esAbonoFalseA !== esAbonoFalseB) return esAbonoFalseA > esAbonoFalseB;
+        const intLenA = Array.isArray(detA?.pagos_integrados_ids) ? detA.pagos_integrados_ids.length : 0;
+        const intLenB = Array.isArray(detB?.pagos_integrados_ids) ? detB.pagos_integrados_ids.length : 0;
+        if (intLenA !== intLenB) return intLenA > intLenB;
+        const tA = new Date(pA?.created_at || 0).getTime();
+        const tB = new Date(pB?.created_at || 0).getTime();
+        if (tA !== tB) return tA > tB;
+        return String(pA?.id || '') > String(pB?.id || '');
+      };
+      for (const p of rawPagos) {
+        const det = parsedDetMap.get(String(p.id));
         if (p.tipo === 'Retencion de IVA') continue;
+        const compId = det?.completado_con_pago_id ? String(det.completado_con_pago_id) : '';
+        const otherRow = compId && compId !== String(p.id) ? rawByIdMap.get(compId) : null;
+        const otherDet = compId ? parsedDetMap.get(compId) : null;
+        const esCircularGanador = Boolean(
+          otherRow &&
+          otherDet?.completado_con_pago_id &&
+          String(otherDet.completado_con_pago_id) === String(p.id) &&
+          esGanadorCircular(p, det, otherRow, otherDet)
+        );
         const esHijoSec = Boolean(
           (det?.pago_principal_id && String(det.pago_principal_id) !== String(p.id)) ||
           det?.es_pago_adicional === true ||
           det?.factura_digital?.es_pago_adicional === true ||
           det?.factura_digital?.es_copia_integrada === true ||
-          (det?.es_abono && det?.abono_completado && det?.completado_con_pago_id && String(det.completado_con_pago_id) !== String(p.id))
+          (det?.es_abono && det?.abono_completado && compId && compId !== String(p.id) && !esCircularGanador)
         );
         if (esHijoSec) continue;
 
@@ -366,7 +391,7 @@ export async function GET(request: Request) {
 
     // 1.1) Detectar abonos parciales / transferencias complementarias que fueron absorbidos por un pago principal
     const abonosAbsorbidosIds = new Set<string>();
-    const abonosInfoPorPagoPrincipal = new Map<string, { montoTotal: number; referencias: string[]; formasPago: any[]; ids: string[] }>();
+    const abonosInfoPorPagoPrincipal = new Map<string, { montoTotal: number; saldoFavorTotal: number; referencias: string[]; formasPago: any[]; ids: string[] }>();
 
     const deduplicarFormasPagoList = (lista: any[]): any[] => {
       if (!Array.isArray(lista)) return [];
@@ -507,6 +532,19 @@ export async function GET(request: Request) {
         const vinculoAjenoId = dA?.pago_principal_id || dA?.pago_integrador_id || dA?.completado_con_pago_id || dA?.factura_digital?.unificada_en_pago_id;
         if (!esVinculoExplicito && vinculoAjenoId && String(vinculoAjenoId) !== String(pPrincipal.id)) return;
 
+        // Si ambos se apuntan mutuamente (vínculo circular heredado), elegir determinísticamente quién absorbe a quién
+        const esCircularMutuo = Boolean(
+          dP?.completado_con_pago_id && String(dP.completado_con_pago_id) === String(pAbono.id) &&
+          dA?.completado_con_pago_id && String(dA.completado_con_pago_id) === String(pPrincipal.id)
+        );
+        if (esCircularMutuo) {
+          const scoreP = (dP?.es_abono === false ? 100 : 0) + (Array.isArray(dP?.pagos_integrados_ids) ? dP.pagos_integrados_ids.length : 0);
+          const scoreA = (dA?.es_abono === false ? 100 : 0) + (Array.isArray(dA?.pagos_integrados_ids) ? dA.pagos_integrados_ids.length : 0);
+          if (scoreA > scoreP || (scoreA === scoreP && new Date(pAbono.created_at || 0).getTime() > new Date(pPrincipal.created_at || 0).getTime())) {
+            return;
+          }
+        }
+
         if (yaEmitidoA && !esVinculoExplicito) return;
 
         const montoSoloA = parseFloat(String(pAbono.monto || 0)) || 0;
@@ -571,10 +609,14 @@ export async function GET(request: Request) {
 
         if (absorcionValida && ordenTemporalValido) {
           abonosAbsorbidosIds.add(pAbono.id);
-          const current = abonosInfoPorPagoPrincipal.get(pPrincipal.id) || { montoTotal: 0, referencias: [], formasPago: [], ids: [] };
+          const current = abonosInfoPorPagoPrincipal.get(pPrincipal.id) || { montoTotal: 0, saldoFavorTotal: 0, referencias: [], formasPago: [], ids: [] };
           if (!current.ids.includes(pAbono.id)) {
             current.ids.push(pAbono.id);
             current.montoTotal += montoSoloA;
+            const sfAbono = parseFloat(String(dA?.saldo_usado ?? dA?.descuentoSaldoFavor ?? dA?.descuento_saldo_favor ?? dA?.saldo_favor_usado ?? dA?.nota_credito_usada ?? dA?.monto_saldo_favor ?? 0)) || 0;
+            if (sfAbono > 0) {
+              current.saldoFavorTotal = Math.round((current.saldoFavorTotal + sfAbono) * 100) / 100;
+            }
             if (refAbonoBase && !current.referencias.includes(refAbonoBase)) {
               current.referencias.push(refAbonoBase);
             }
@@ -589,7 +631,7 @@ export async function GET(request: Request) {
             const sumFpAbono = Array.isArray(dA?.formasPago) && dA.formasPago.length > 1
               ? dA.formasPago.reduce((s: number, fp: any) => s + (parseFloat(String(fp?.monto || 0)) || 0), 0)
               : 0;
-            if (Array.isArray(dA?.formasPago) && dA.formasPago.length > 1 && Math.abs(sumFpAbono - montoSoloA) < 1.00) {
+            if (Array.isArray(dA?.formasPago) && dA.formasPago.length > 1 && Math.abs(sumFpAbono - (montoSoloA + sfAbono)) < 1.00) {
               current.formasPago.push(
                 ...dA.formasPago.map((fp: any) => ({
                   ...fp,
@@ -609,6 +651,17 @@ export async function GET(request: Request) {
                 referencia: refAbonoBase,
                 fecha: fechaAbono,
               });
+              if (sfAbono > 0) {
+                current.formasPago.push({
+                  forma: '99',
+                  descripcion: 'COMPENSACIÓN (NOTA DE CRÉDITO / SALDO A FAVOR)',
+                  tipo: 'Saldo a Favor',
+                  metodo: 'Saldo a Favor',
+                  monto: sfAbono,
+                  referencia: 'NC-SALDO-FAVOR',
+                  fecha: fechaAbono,
+                });
+              }
             }
             current.formasPago = deduplicarFormasPagoList(current.formasPago);
           }
@@ -779,6 +832,9 @@ export async function GET(request: Request) {
         sfAplicadoP = d.formasPago
           .filter((fp: any) => /saldo\s*a\s*favor|nota\s*de\s*cr[eé]dito/i.test(String(fp?.descripcion || fp?.tipo || fp?.metodo || fp?.referencia || '')))
           .reduce((s: number, fp: any) => s + (parseFloat(String(fp?.monto || 0)) || 0), 0);
+      }
+      if (sfAplicadoP === 0 && (infoAbPrev?.saldoFavorTotal || 0) > 0) {
+        sfAplicadoP = infoAbPrev!.saldoFavorTotal;
       }
       const retGuardadaP = parseFloat(String(d?.monto_retencion_iva || d?.retencion_iva || d?.factura_digital?.retencion?.retenido || 0)) || 0;
       const montoPagoBaseP = parseFloat(String(p.monto || 0)) || 0;
@@ -1439,6 +1495,9 @@ export async function GET(request: Request) {
             .filter((fp: any) => esMetodoSaldoONota(fp?.descripcion || fp?.tipo || fp?.metodo))
             .reduce((sum: number, fp: any) => sum + (parseFloat(String(fp.monto || 0)) || 0), 0);
         }
+        if (sf === 0 && (abonosInfoPorPagoPrincipal.get(pago.id)?.saldoFavorTotal || 0) > 0) {
+          sf = abonosInfoPorPagoPrincipal.get(pago.id)!.saldoFavorTotal;
+        }
         return Math.round(sf * 100) / 100;
       })();
 
@@ -1575,6 +1634,9 @@ export async function GET(request: Request) {
         : (fd?.retencion?.estado || (retRow ? (retRow.estado === 'Pendiente' ? 'planilla_recibida' : String(retRow.estado).toLowerCase()) : null));
 
       const infoAbonos = abonosInfoPorPagoPrincipal.get(pago.id);
+      if (sfUsado === 0 && (infoAbonos?.saldoFavorTotal || 0) > 0 && !det.saldo_usado) {
+        det.saldo_usado = infoAbonos!.saldoFavorTotal;
+      }
       if (Array.isArray(det.formasPago) && det.formasPago.length > 1) {
         det.formasPago = deduplicarFormasPagoList(det.formasPago);
       }
