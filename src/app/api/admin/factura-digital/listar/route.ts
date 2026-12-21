@@ -1044,7 +1044,7 @@ export async function GET(request: Request) {
       const [{ data: inms }, { data: cus }] = await Promise.all([
         supabase
           .from('inmuebles')
-          .select('inmueble, tipo, clasificacion, actividad_principal, direccion, correo_electronico, contribuyente, identidad, agente_retencion, multa_bs, notas')
+          .select('inmueble, padre_id, tipo, clasificacion, actividad_principal, direccion, correo_electronico, contribuyente, identidad, agente_retencion, multa_bs, notas')
           .in('inmueble', slice),
         supabase
           .from('condominio_unidades')
@@ -1760,7 +1760,20 @@ export async function GET(request: Request) {
           documento: docFinal,
           subtipo: clasif.subtipo,
           mixto: clasif.mixto,
-          inmuebles: clasif.inmuebles.length > 0 ? clasif.inmuebles : (esModoCondominio && condo?.codigo ? [String(condo.codigo).trim().toUpperCase()] : []),
+          inmuebles: (() => {
+            if (clasif.inmuebles.length > 0) {
+              if (!det.es_seleccion_actividades) {
+                return Array.from(new Set(
+                  clasif.inmuebles.map((c: string) => {
+                    const inmObj = inmMap.get(c);
+                    return String(inmObj?.padre_id || c).trim().toUpperCase();
+                  }).filter(Boolean)
+                ));
+              }
+              return clasif.inmuebles;
+            }
+            return esModoCondominio && condo?.codigo ? [String(condo.codigo).trim().toUpperCase()] : [];
+          })(),
           mesesServicio: clasif.mesesServicio,
           tieneMulta: clasif.tieneMulta,
           // Factura fiscal

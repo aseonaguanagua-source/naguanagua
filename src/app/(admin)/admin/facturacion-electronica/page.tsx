@@ -2095,6 +2095,35 @@ export default function FacturacionElectronicaPage() {
                                   Pago conjunto: {entriesDesglose.map(([c, m]) => `${c} (Bs ${fmtBs(m)})`).join(' + ')}
                                 </span>
                               )}
+                              {!pago.facturaEmitida && !pago.facturaAnulada && !pago.condominio && pago.inmuebles.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!confirm(`¿Dividir este pago en ${pago.inmuebles.length} facturas independientes (1 por cada código principal: ${pago.inmuebles.join(', ')}) sin alterar Conciliación?`)) return;
+                                    try {
+                                      const res = await fetch('/api/admin/factura-digital/dividir-por-codigo', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                          pagoId: pago.pagoId || pago.id,
+                                          usuario: adminUser?.usuario || 'Administrador',
+                                        }),
+                                      });
+                                      const d = await res.json();
+                                      if (!res.ok || !d.success) {
+                                        alert(d.error || 'No se pudo dividir el pago.');
+                                        return;
+                                      }
+                                      loadPagos();
+                                    } catch (e: any) {
+                                      alert('Error de conexión: ' + e.message);
+                                    }
+                                  }}
+                                  className="block mt-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                                >
+                                  Dividir en {pago.inmuebles.length} facturas (1 por código)
+                                </button>
+                              )}
                             </div>
                           );
                         })()}
