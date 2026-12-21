@@ -53,6 +53,19 @@ export const codigosDePago = (det: any, p?: any): string[] => {
   if (!det && !p) return [];
   const d = det || {};
 
+  const addSplitCodes = (raw: any) => {
+    if (!raw) return;
+    if (Array.isArray(raw)) {
+      raw.forEach(addSplitCodes);
+      return;
+    }
+    String(raw)
+      .split(/[,;]+/)
+      .map(part => part.trim().toUpperCase())
+      .filter(Boolean)
+      .forEach(code => s.add(code));
+  };
+
   // Determinar si es un pago individual de un local/hijo (modo CONTRIBUYENTE o RIF distinto al del condominio padre)
   const pIdClean = cleanId(p?.identidad);
   const condoIdClean = cleanId(d.condominio?.identidad);
@@ -63,39 +76,41 @@ export const codigosDePago = (det: any, p?: any): string[] => {
       d.condominio.lineas.length === 1) ||
     (pIdClean && condoIdClean && pIdClean !== condoIdClean);
 
+  let tieneCondoGeneral = false;
   if (!esComercialHijo) {
     // 1. Condominios residenciales / cobro general de junta: priorizar el código principal del condominio (ej. URB005770)
-    if (d.condominio?.codigo) s.add(String(d.condominio.codigo).trim().toUpperCase());
-    if (d.condominio_codigo) s.add(String(d.condominio_codigo).trim().toUpperCase());
-    if (d.cod_condominio) s.add(String(d.cod_condominio).trim().toUpperCase());
+    if (d.condominio?.codigo) { addSplitCodes(d.condominio.codigo); tieneCondoGeneral = true; }
+    if (d.condominio_codigo) { addSplitCodes(d.condominio_codigo); tieneCondoGeneral = true; }
+    if (d.cod_condominio) { addSplitCodes(d.cod_condominio); tieneCondoGeneral = true; }
   }
 
-  // 2. Campos directos de inmueble principal
-  if (d.cod_inmueble) s.add(String(d.cod_inmueble).trim().toUpperCase());
-  if (d.codigo_inmueble) s.add(String(d.codigo_inmueble).trim().toUpperCase());
-  if (d.inmueble) s.add(String(d.inmueble).trim().toUpperCase());
-  if (p?.inmueble) s.add(String(p.inmueble).trim().toUpperCase());
+  // 2. Campos directos de inmueble principal (soporta listas separadas por coma ej. "AURI004069, AURI004068")
+  addSplitCodes(d.cod_inmueble);
+  addSplitCodes(d.codigo_inmueble);
+  addSplitCodes(d.inmueble);
+  addSplitCodes(p?.inmueble);
 
   // 3. Si es local/hijo individual, buscar primero en las líneas hijas antes de usar el código del condominio padre
   if (esComercialHijo && Array.isArray(d.condominio?.lineas)) {
     d.condominio.lineas.forEach((l: any) => {
-      if (l?.inmueble) s.add(String(l.inmueble).trim().toUpperCase());
+      if (l?.inmueble) addSplitCodes(l.inmueble);
     });
   }
 
-  // Si ya tenemos el código principal (o de condominio), NO expandir las líneas hijas individuales
-  if (s.size > 0) {
+  // Si es junta de condominio o local comercial hijo ya resuelto, NO expandir las líneas hijas ni recibos internos
+  if ((tieneCondoGeneral || esComercialHijo) && s.size > 0) {
     return [...s].filter(Boolean);
   }
 
   // 3b. Solo si no hay código principal, buscar en líneas hijas
   if (Array.isArray(d.condominio?.lineas)) {
     d.condominio.lineas.forEach((l: any) => {
-      if (l?.inmueble) s.add(String(l.inmueble).trim().toUpperCase());
+      if (l?.inmueble) addSplitCodes(l.inmueble);
     });
   }
 
-  // 4. Array de recibos y mapa de montos pagados (fuente autoritativa de lo cobrado en la transacción)
+  // 4. Array de recibos y mapa de montos pagados (fuente autoritativa de lo cobrado en la transacción,
+  //    incluso cuando cod_inmueble solo guardó el primer inmueble en un pago conjunto)
   const addFromRefStr = (rawRef: any) => {
     const str = String(rawRef || '').toUpperCase().trim();
     const m = str.match(/^(?:RECIB-HIST-(.+)-M\d+|MULTA-(.+?)(?:-M\d+)?|CM-(.+?)-\d{4}-\d{2}|CONDO-(.+?)-\d+)$/);
@@ -103,7 +118,7 @@ export const codigosDePago = (det: any, p?: any): string[] => {
       s.add(m[1] || m[2] || m[3] || m[4]);
     } else if (/^[A-Z]{3,4}\d{4,8}$/.test(str)) {
       s.add(str);
-    } else if (/^(?:SRV|SERV)[-_]/i.test(str)) {
+    } else if (s.size === 0 && /^(?:SRV|SERV)[-_]/i.test(str)) {
       s.add(str);
     }
   };

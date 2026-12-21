@@ -714,7 +714,12 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
             // Extraer códigos URB/AURI específicos asociados al pago
             const pagoCodes = new Set<string>();
             [detObj.cod_inmueble, detObj.codigo_inmueble, detObj.inmueble, detObj.cod_inmueble_hijo_original, p.cod_inmueble].forEach((c: any) => {
-              if (c) pagoCodes.add(String(c).trim().toLowerCase());
+              if (c) {
+                String(c).split(/[,;]+/).forEach((part: string) => {
+                  const clean = part.trim().toLowerCase();
+                  if (clean) pagoCodes.add(clean);
+                });
+              }
             });
             if (Array.isArray(detObj.recibos)) {
               detObj.recibos.forEach((r: any) => {
@@ -1532,9 +1537,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
             { id: 'deuda', label: `Estado de Cuenta (${recibosPendientesDisplay.length} recibos)`, icon: DollarSign },
             {
               id: 'pagos', label: `Historial de Pagos (${pagosDb.filter((p: any) => {
-                if (filtroInmueblePago === 'todos') return true;
                 let det: any = {};
                 try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch { }
+                if (det?.es_subfactura_dividida === true) return false;
+                if (filtroInmueblePago === 'todos') return true;
                 let cods = codigosDePago(det, p);
                 if (cods.length === 0 && det?.pago_vinculado) {
                   const parentPago = pagosDb.find((x: any) => x.id === det.pago_vinculado);
@@ -1545,12 +1551,19 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                   }
                 }
                 if (cods.length === 0) return true;
+                const padreMap = new Map<string, string>();
+                [...inmueblesList, ...todosInmueblesRif, ...otrosInmuebles].forEach((i: any) => {
+                  const ic = String(i?.inmueble || '').trim().toUpperCase();
+                  const ip = String(i?.padre_id || '').trim().toUpperCase();
+                  if (ic && ip && !ip.startsWith('CONDO-')) padreMap.set(ic, ip);
+                });
+                const codsExpanded = Array.from(new Set([...cods, ...cods.map(c => padreMap.get(c) || c)]));
                 const targetUpper = filtroInmueblePago.toUpperCase();
                 const fichaCodes = new Set(inmueblesList.map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean));
                 if (fichaCodes.has(targetUpper)) {
-                  return cods.some(c => fichaCodes.has(c));
+                  return codsExpanded.some(c => fichaCodes.has(c));
                 }
-                return cods.includes(targetUpper);
+                return codsExpanded.includes(targetUpper);
               }).length})`, icon: Receipt
             },
             {
@@ -2660,6 +2673,17 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                   viewData.CodCont || viewData.cod_cont
                 ].filter(Boolean))).sort();
 
+                const allInmsRifMeta = [...inmueblesList, ...todosInmueblesRif, ...otrosInmuebles];
+                const padrePrincipalByCode = new Map<string, string>();
+                const inmByCodeModal = new Map<string, any>();
+                allInmsRifMeta.forEach((i: any) => {
+                  const ic = String(i?.inmueble || '').trim().toUpperCase();
+                  if (!ic) return;
+                  if (!inmByCodeModal.has(ic)) inmByCodeModal.set(ic, i);
+                  const ip = String(i?.padre_id || '').trim().toUpperCase();
+                  if (ip && !ip.startsWith('CONDO-')) padrePrincipalByCode.set(ic, ip);
+                });
+
                 const resolverCodsPago = (detObj: any, pObj: any): string[] => {
                   const direct = codigosDePago(detObj, pObj);
                   if (direct.length > 0) return direct;
@@ -2681,12 +2705,13 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                   if (filtroInmueblePago === 'todos') return true;
                   const cods = resolverCodsPago(det, p);
                   if (cods.length === 0) return true; // Mostrar si es un pago general
+                  const codsExpanded = Array.from(new Set([...cods, ...cods.map(c => padrePrincipalByCode.get(c) || c)]));
                   const targetUpper = filtroInmueblePago.toUpperCase();
                   const fichaCodes = new Set(inmueblesList.map((i: any) => String(i.inmueble || '').trim().toUpperCase()).filter(Boolean));
                   if (fichaCodes.has(targetUpper)) {
-                    return cods.some(c => fichaCodes.has(c));
+                    return codsExpanded.some(c => fichaCodes.has(c));
                   }
-                  return cods.includes(targetUpper);
+                  return codsExpanded.includes(targetUpper);
                 });
 
                 return (
@@ -2746,7 +2771,8 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                 try { det = typeof p.detalles === 'string' ? JSON.parse(p.detalles) : (p.detalles || {}); } catch { }
                                 const facturaDigital = det.factura_digital;
                                 const periodoTexto = formatPeriodosPagados(det, p, serviciosEspDb);
-                                const codsPago = resolverCodsPago(det, p);
+                                const codsPagoRaw = resolverCodsPago(det, p);
+                                const codsPago = Array.from(new Set(codsPagoRaw.map(c => padrePrincipalByCode.get(c) || c)));
                                 const codsTexto = codsPago.length > 0 ? codsPago.join(', ') : (p.inmueble || '---');
                                 const desglosePorInm: Record<string, number> = {};
                                 if (det.montos && typeof det.montos === 'object') {
@@ -2754,12 +2780,18 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                     const m = String(k).match(/(?:RECIB-HIST|CM|MULTA)-([A-Za-z0-9]+)/i);
                                     const num = parseFloat(String(v || 0)) || 0;
                                     if (m && num > 0) {
-                                      const c = m[1].toUpperCase();
+                                      const rawC = m[1].toUpperCase();
+                                      const c = padrePrincipalByCode.get(rawC) || rawC;
                                       desglosePorInm[c] = Math.round(((desglosePorInm[c] || 0) + num) * 100) / 100;
                                     }
                                   });
                                 }
                                 const esPagoConjunto = codsPago.length > 1 && Object.keys(desglosePorInm).length > 1;
+                                const esSoloResidencial = codsPago.length > 0 && codsPago.every(c => {
+                                  const inmObj = inmByCodeModal.get(c);
+                                  return inmObj ? isResidencialInm(inmObj) : false;
+                                });
+                                const reciboDigital = det.recibo_digital;
                                 const targetCodFiltro = filtroInmueblePago !== 'todos'
                                   ? filtroInmueblePago.toUpperCase()
                                   : (inmueblesList.length === 1 && inmueblesList[0]?.inmueble ? String(inmueblesList[0].inmueble).toUpperCase() : '');
@@ -2843,6 +2875,10 @@ export const DetallesContribuyenteModal: React.FC<DetallesContribuyenteModalProp
                                       ) : (p.estado === 'Rechazado' || p.estado === 'Anulado' || facturaDigital?.anulada) ? (
                                         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200" title={p.estado === 'Rechazado' ? 'Pago rechazado / no emitido' : 'Factura o pago anulado'}>
                                           <span>{p.estado === 'Rechazado' ? '🚫 Pago Rechazado' : '🚫 Anulado'}</span>
+                                        </span>
+                                      ) : (esSoloResidencial && !facturaDigital?.emitida && reciboDigital?.enviado === true) ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200" title={`Recibo no fiscal enviado al correo (${reciboDigital.correo || 'contribuyente'})`}>
+                                          <span>📨 Recibo {reciboDigital.numero || 'Enviado'}</span>
                                         </span>
                                       ) : (facturaDigital?.pendiente || facturaDigital?.emitida === false || (!facturaDigital && (p.estado === 'Aprobado' || p.estado === 'Conciliado') && p.tipo !== 'Retencion de IVA' && !String(p.referencia || '').startsWith('RET-'))) ? (
                                         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200" title="Pago conciliado en banco. Listo para emitir en Facturación Electrónica.">
