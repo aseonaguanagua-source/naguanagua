@@ -313,7 +313,7 @@ export async function POST(request: Request) {
     const idVariants = [finalIdentidad, idNaked, `V-${idNaked}`, `J-${idNaked}`, `E-${idNaked}`, `G-${idNaked}`];
     const { data: userPropsRaw, error: propsErr } = await supabase
       .from('inmuebles')
-      .select('inmueble, tipo, actividad_principal, direccion, correo_electronico, contribuyente, clasificacion, estado, mmv_mes, agente_retencion, padre_id')
+      .select('inmueble, identidad, tipo, actividad_principal, direccion, correo_electronico, contribuyente, clasificacion, estado, mmv_mes, agente_retencion, padre_id')
       .in('identidad', idVariants);
 
     if (propsErr) {
@@ -329,7 +329,7 @@ export async function POST(request: Request) {
     if (parentCodes.length > 0) {
       const { data: childProps } = await supabase
         .from('inmuebles')
-        .select('inmueble, tipo, actividad_principal, direccion, correo_electronico, contribuyente, clasificacion, estado, mmv_mes, agente_retencion, padre_id')
+        .select('inmueble, identidad, tipo, actividad_principal, direccion, correo_electronico, contribuyente, clasificacion, estado, mmv_mes, agente_retencion, padre_id')
         .in('padre_id', parentCodes);
       for (const cp of childProps || []) {
         if (cp?.inmueble && !userPropsMap.has(cp.inmueble)) {
@@ -337,13 +337,41 @@ export async function POST(request: Request) {
         }
       }
     }
+    const explicitPaymentCodes = Array.from(new Set([
+      dm?.codigo_inmueble,
+      dm?.cod_inmueble,
+      dm?.inmueble,
+      ...(Array.isArray(recibos) ? recibos.map((r: string) => extraerCodigoInmueble(r)) : []),
+      ...(Array.isArray(dm?.recibos) ? dm.recibos.map((r: any) => extraerCodigoInmueble(String(r || ''))) : []),
+      ...(Array.isArray(dm?.recibo_caja) ? dm.recibo_caja.map((r: any) => r?.codContribuyente || r?.inmueble) : []),
+    ].map((c: any) => String(c || '').trim().toUpperCase()).filter((c: string) => Boolean(c) && !c.startsWith('CONDO-'))));
+    const missingPaymentCodes = explicitPaymentCodes.filter((c) => !userPropsMap.has(c));
+    if (missingPaymentCodes.length > 0) {
+      const { data: explicitProps } = await supabase
+        .from('inmuebles')
+        .select('inmueble, identidad, tipo, actividad_principal, direccion, correo_electronico, contribuyente, clasificacion, estado, mmv_mes, agente_retencion, padre_id')
+        .in('inmueble', missingPaymentCodes);
+      for (const ep of explicitProps || []) {
+        if (ep?.inmueble && !userPropsMap.has(ep.inmueble)) {
+          userPropsMap.set(ep.inmueble, ep);
+        }
+      }
+    }
     const userProps = Array.from(userPropsMap.values());
 
     let isComercial = false;
     const activeProps = (userProps || []).filter((p: any) => p.estado !== 'Eliminado');
-    const propRef = activeProps.find((p: any) => p.direccion && !/^[0\s.-]+$/i.test(String(p.direccion).trim())) || (activeProps.length > 0 ? activeProps[0] : (userProps && userProps.length > 0 ? userProps[0] : null));
+    const paidActiveProps = explicitPaymentCodes.length > 0
+      ? activeProps.filter((p: any) => explicitPaymentCodes.includes(String(p.inmueble || '').trim().toUpperCase()))
+      : [];
+    const propRef = paidActiveProps.find((p: any) => p.direccion && !/^[0\s.-]+$/i.test(String(p.direccion).trim()))
+      || activeProps.find((p: any) => p.direccion && !/^[0\s.-]+$/i.test(String(p.direccion).trim()))
+      || (paidActiveProps.length > 0 ? paidActiveProps[0] : (activeProps.length > 0 ? activeProps[0] : (userProps && userProps.length > 0 ? userProps[0] : null)));
 
-    if (activeProps.length > 0) {
+    if (paidActiveProps.length > 0) {
+      // Si el pago especifica códigos de inmueble, manda la clasificación de los inmuebles pagados
+      isComercial = paidActiveProps.some((p: any) => !isResidencialInm(p));
+    } else if (activeProps.length > 0) {
       // Comercial = al menos un inmueble que NO sea residencial (misma regla usada para el IVA)
       isComercial = activeProps.some((p: any) => !isResidencialInm(p));
     }
@@ -605,8 +633,9 @@ export async function POST(request: Request) {
     });
     // Contribuyente mixto (residencial + comercial): los recibos mensuales no indican el inmueble,
     // así que solo se factura la porción comercial (proporcional al mmv_mes de cada inmueble).
-    const mmvRes = activeProps.filter((p: any) => isResidencialInm(p)).reduce((s: number, p: any) => s + (parseFloat(p.mmv_mes) || 0), 0);
-    const mmvCom = activeProps.filter((p: any) => !isResidencialInm(p)).reduce((s: number, p: any) => s + (parseFloat(p.mmv_mes) || 0), 0);
+    const propsParaMixto = paidActiveProps.length > 0 ? paidActiveProps : activeProps;
+    const mmvRes = propsParaMixto.filter((p: any) => isResidencialInm(p)).reduce((s: number, p: any) => s + (parseFloat(p.mmv_mes) || 0), 0);
+    const mmvCom = propsParaMixto.filter((p: any) => !isResidencialInm(p)).reduce((s: number, p: any) => s + (parseFloat(p.mmv_mes) || 0), 0);
     const esMixto = mmvRes > 0 && mmvCom > 0;
     const porcionComercial = esMixto ? mmvCom / (mmvCom + mmvRes) : 1;
     const itemsFacturas = facturasComerciales.map((fac: any) => {
@@ -1810,7 +1839,12 @@ export async function POST(request: Request) {
     if (codInmEspecifico) codsPago.push(String(codInmEspecifico).trim().toUpperCase());
     if (detPago?.codigo_inmueble) codsPago.push(String(detPago.codigo_inmueble).trim().toUpperCase());
     if (detPago?.cod_inmueble) codsPago.push(String(detPago.cod_inmueble).trim().toUpperCase());
-    const propDelPago = (userProps || []).find((p: any) => codsPago.includes(String(p.inmueble || '').toUpperCase()) && !esPlaceholderNombre(p.contribuyente));
+    const normIdentComp = (s: any) => String(s || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const propDelPago = (userProps || []).find((p: any) =>
+      codsPago.includes(String(p.inmueble || '').toUpperCase()) &&
+      !esPlaceholderNombre(p.contribuyente) &&
+      (!p.identidad || normIdentComp(p.identidad) === normIdentComp(docIdentParaEmision))
+    );
     const rcRazon = detPago?.recibo_caja?.[0]?.razonSocial && !esPlaceholderNombre(detPago.recibo_caja[0].razonSocial) ? String(detPago.recibo_caja[0].razonSocial).trim() : null;
 
     let razonSocialFinal = '';
