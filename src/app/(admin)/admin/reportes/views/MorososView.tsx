@@ -13,7 +13,8 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { isResidencialInm, isTerrenoInm, calcularMensualidad } from '@/lib/calculos';
+import { isResidencialInm, isTerrenoInm, isCondominioPagoIndividual, calcularMensualidad, CONDOMINIOS_PAGO_INDIVIDUAL } from '@/lib/calculos';
+import { sanitizeNAParentLinks } from '@/lib/cajaHelpers';
 import {
   generarMorososExcel,
   generarMorososPDF,
@@ -46,14 +47,15 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
       let all: any[] = [];
       let lastId: any = null;
       const STEP = 1000;
-      for (let guard = 0; guard < 50; guard++) {
+      const condoIndivList = CONDOMINIOS_PAGO_INDIVIDUAL.join(',');
+      for (let guard = 0; guard < 60; guard++) {
         let q = supabase
           .from('inmuebles')
           .select(
-            'id,identidad,inmueble,contribuyente,tipo,clasificacion,telefono,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,es_condominio,condominio_padre_id,padre_id'
+            'id,identidad,inmueble,contribuyente,direccion,tipo,clasificacion,telefono,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,es_condominio,condominio_padre_id,padre_id,notas'
           )
-          .or('meses_deuda.gt.0,deuda_mmv.gt.0,multa_bs.gt.0,deuda_congelada_bs.gt.0')
-          .neq('estado', 'Eliminado')
+          .not('estado', 'in', '("Eliminado","Inactivo","Desactivado")')
+          .or(`condominio_padre_id.is.null,es_condominio.eq.true,condominio_padre_id.in.(${condoIndivList})`)
           .order('id', { ascending: true })
           .limit(STEP);
         if (lastId !== null) q = q.gt('id', lastId);
@@ -72,10 +74,8 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
   };
 
   useEffect(() => {
-    if (!contribuyentes || contribuyentes.length === 0) {
-      cargarDatos();
-    }
-  }, [contribuyentes?.length]);
+    cargarDatos();
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -92,56 +92,84 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
     };
   }, []);
 
-  // Construir lista de morosos desde inmueblesDirectos (si se recargó manualmente o si contribuyentes estaba vacío)
-  // o desde contribuyentes en memoria (fuente canónica agrupada de AppContext).
+  // Construir lista de morosos y solventes desde inmueblesDirectos (en vivo desde Supabase)
+  // o desde contribuyentes en memoria mientras carga inmueblesDirectos.
   const morososList = useMemo(() => {
     if (inmueblesDirectos.length > 0) {
       const tasa = tcmmv > 0 ? tcmmv : 1;
+      const cleanRows = sanitizeNAParentLinks(inmueblesDirectos);
       const map = new Map<string, any>();
+      const r2 = (n: number) => Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
+      const cleanRif = (s: any) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+      const parentByCode = new Map<string, any>();
       const parentIdsSet = new Set<string>();
-      for (const row of inmueblesDirectos) {
-        if (row.padre_id) parentIdsSet.add(String(row.padre_id).trim());
+      for (const row of cleanRows) {
+        const cod = String(row.inmueble || '').trim().toUpperCase();
+        if (cod && !row.padre_id) parentByCode.set(cod, row);
+        if (row.padre_id) parentIdsSet.add(String(row.padre_id).trim().toUpperCase());
       }
 
-      for (const row of inmueblesDirectos) {
+      // Ordenar para procesar primero padres/principales antes de actividades hijas
+      const sortedRows = [...cleanRows].sort((a, b) => {
+        const aChild = Boolean(a.padre_id);
+        const bChild = Boolean(b.padre_id);
+        if (aChild !== bChild) return aChild ? 1 : -1;
+        return String(a.inmueble || '').localeCompare(String(b.inmueble || ''));
+      });
+
+      for (const row of sortedRows) {
         const esEliminado = ['eliminado', 'inactivo', 'desactivado'].includes(
           String(row.estado || '').trim().toLowerCase()
         );
         if (esEliminado || isTerrenoInm(row)) continue;
-        if (row.condominio_padre_id && !row.es_condominio) continue;
+        if (row.condominio_padre_id && !row.es_condominio && !isCondominioPagoIndividual(row)) continue;
 
-        const cod = row.inmueble || row.id;
-        const groupKey = row.padre_id || cod || row.id;
+        const cod = String(row.inmueble || row.id || '').trim();
+        const codUpper = cod.toUpperCase();
+        const padreUpper = row.padre_id ? String(row.padre_id).trim().toUpperCase() : '';
+        const padreObj = padreUpper ? parentByCode.get(padreUpper) : null;
+        const sameOwnerAsParent =
+          !padreObj ||
+          !cleanRif(padreObj.identidad) ||
+          !cleanRif(row.identidad) ||
+          cleanRif(padreObj.identidad) === cleanRif(row.identidad);
+        const groupKey = padreUpper && padreObj && sameOwnerAsParent ? padreObj.inmueble : cod;
+
         const esRes = isResidencialInm(row);
         const bMes = calcularMensualidad(row, tasa);
         const m = parseInt(String(row.meses_deuda || 0), 10) || 0;
         const deudaMMV = parseFloat(String(row.deuda_mmv || 0)) || 0;
         const rowMultaBs = parseFloat(String(row.multa_bs || 0)) || 0;
         const rowCongelada = parseFloat(String(row.deuda_congelada_bs || 0)) || 0;
+        const isRowNA = /^(N\/?A|NA|SIN ACTIVIDAD.*)$/i.test(String(row.actividad_principal || '').trim());
         const isContainerWithoutOwnDebt =
           !row.padre_id &&
-          parentIdsSet.has(String(cod || '').trim()) &&
+          parentIdsSet.has(codUpper) &&
+          isRowNA &&
+          m === 0 &&
           deudaMMV === 0 &&
           rowMultaBs === 0 &&
           rowCongelada === 0;
+        const isNAContainerWithChildren = !row.padre_id && parentIdsSet.has(codUpper) && isRowNA;
+
         const totalMeses = isContainerWithoutOwnDebt
           ? 0
           : Math.max(0, m > 0 ? m : deudaMMV > 0 ? 1 : 0);
         const mesesConMora = Math.max(0, totalMeses - 1);
         const tasaMora = esRes ? 0.1 : 0.12;
 
-        const r2 = (n: number) => Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
         const baseMes = r2(bMes);
         const ivaMes = esRes ? 0 : r2(baseMes * 0.16);
         const multaMes = r2(baseMes * tasaMora);
+        const netoMes = isNAContainerWithChildren ? 0 : r2(baseMes + ivaMes - (!esRes && row.agente_retencion === true ? r2(ivaMes * 0.75) : 0));
+
         const base2 = r2(baseMes * totalMeses);
         const iva2 = r2(ivaMes * totalMeses);
         const multa2 = totalMeses > 0 ? r2(multaMes * mesesConMora) : rowMultaBs;
-        const ret2 =
-          !esRes && row.agente_retencion === true ? r2(iva2 * 0.75) : 0;
+        const ret2 = !esRes && row.agente_retencion === true ? r2(iva2 * 0.75) : 0;
         const saldoFavor = parseFloat(String(row.saldo_favor_bs || 0)) || 0;
-        const rowDeudaBs = isContainerWithoutOwnDebt
+        const rowDeudaBs = isNAContainerWithChildren
           ? 0
           : r2(Math.max(0, base2 + iva2 + multa2 + rowCongelada - ret2 - saldoFavor));
 
@@ -162,25 +190,35 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
             clasificacion: clase,
             uso: clase,
             tipoInm: esRes ? 'Residencial' : 'Comercial',
+            direccion: row.direccion || 'NAGUANAGUA',
+            actividad: row.actividad_principal || '',
             telefono: row.telefono || '—',
+            agenteRetencion: row.agente_retencion === true,
             mesesPendientes: totalMeses,
-            periodos: generarPeriodosPorMeses(totalMeses),
+            periodos: totalMeses > 0 ? generarPeriodosPorMeses(totalMeses) : 'AL DÍA (SOLVENTE)',
+            montoMes: netoMes,
             totalDeudaBs: rowDeudaBs,
+            _rawInm: row,
+            _childAct: '',
           });
         } else {
           const existing = map.get(groupKey);
-          existing.totalDeudaBs = Math.round((existing.totalDeudaBs + rowDeudaBs) * 100) / 100;
-          if (!row.padre_id) {
-            existing.contribuyente = row.contribuyente || existing.contribuyente;
-            existing.identidad = row.identidad || existing.identidad;
-            existing.mesesPendientes = Math.max(existing.mesesPendientes, totalMeses);
-            existing.periodos = generarPeriodosPorMeses(existing.mesesPendientes);
+          existing.totalDeudaBs = r2(existing.totalDeudaBs + rowDeudaBs);
+          existing.montoMes = r2((existing.montoMes || 0) + netoMes);
+          if (row.agente_retencion === true) existing.agenteRetencion = true;
+          const actCh = String(row.actividad_principal || '').trim();
+          if (actCh && !/^(N\/?A|NA|Sin Actividad.*)$/i.test(actCh) && !existing._childAct) {
+            existing._childAct = actCh;
+          }
+          if (totalMeses > existing.mesesPendientes) {
+            existing.mesesPendientes = totalMeses;
+            existing.periodos = totalMeses > 0 ? generarPeriodosPorMeses(totalMeses) : 'AL DÍA (SOLVENTE)';
           }
         }
       }
 
       return applyCondosModulo(
-        Array.from(map.values()).filter((x) => x.mesesPendientes > 0 && x.totalDeudaBs > 0.01)
+        Array.from(map.values()).filter((x) => x.mesesPendientes === 0 || (x.mesesPendientes > 0 && x.totalDeudaBs > 0.01))
       );
     }
 
@@ -226,20 +264,7 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
             _fromCondosModulo: true,
           };
         });
-      // Si se cargó inmueblesDirectos (que solo trae meses > 0 de la BD), incorporar también los contribuyentes solventes (0 meses) desde contribuyentes en memoria
-      let solventNonCondos: any[] = [];
-      if (inmueblesDirectos.length > 0 && Array.isArray(contribuyentes) && contribuyentes.length > 0) {
-        const existingCods = new Set(
-          nonCondoRows.map((r: any) => String(r.cod_cont || '').split(/\s+/)[0]?.trim().toUpperCase()).filter(Boolean)
-        );
-        solventNonCondos = construirListaMorosos([], contribuyentes, tcmmv, true).filter((r: any) => {
-          if (Number(r.mesesPendientes) !== 0) return false;
-          const primaryCod = String(r.cod_cont || '').split(/\s+/)[0]?.trim().toUpperCase();
-          if (!primaryCod || existingCods.has(primaryCod) || condoCodSet.has(primaryCod)) return false;
-          return true;
-        });
-      }
-      return [...nonCondoRows, ...solventNonCondos, ...condoRows].sort(
+      return [...nonCondoRows, ...condoRows].sort(
         (a, b) => b.mesesPendientes - a.mesesPendientes || b.totalDeudaBs - a.totalDeudaBs
       );
     }
@@ -301,6 +326,10 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
   // Métricas
   const totalMorosos = useMemo(
     () => morososList.filter((m) => m.mesesPendientes > 0).length,
+    [morososList]
+  );
+  const totalSolventes = useMemo(
+    () => morososList.filter((m) => m.mesesPendientes === 0).length,
     [morososList]
   );
   const deudaTotal = useMemo(
@@ -417,7 +446,9 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
           <div className="text-2xl font-black text-slate-800 mt-2">
             {loading ? '...' : totalMorosos.toLocaleString('es-VE')}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Con al menos 1 mes por cobrar</p>
+          <p className="text-[11px] text-slate-400 mt-1">
+            Solventes al día (0 meses): {loading ? '...' : totalSolventes.toLocaleString('es-VE')}
+          </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
@@ -518,7 +549,12 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
           <span className="text-xs font-bold text-slate-700">
-            Mostrando {morososFiltrados.length.toLocaleString('es-VE')} contribuyentes morosos
+            Mostrando {morososFiltrados.length.toLocaleString('es-VE')}{' '}
+            {filtroMeses === 'solventes_0'
+              ? 'contribuyentes solventes (0 meses)'
+              : filtroMeses === 'todos_incl_0'
+              ? 'contribuyentes (morosos y solventes)'
+              : 'contribuyentes morosos'}
           </span>
           <div className="flex items-center gap-4">
             <span className="text-xs text-slate-500">

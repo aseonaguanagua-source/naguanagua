@@ -8,6 +8,7 @@ import { logos } from '@/lib/logosBase64';
 import {
   isResidencialInm,
   isTerrenoInm,
+  isCondominioPagoIndividual,
   calcularMensualidad,
   isExoneradoTotalMultas,
   getMesesExoneradosCount,
@@ -62,6 +63,19 @@ export function construirListaMorosos(
         const estado = String(c.Estado || c.estado || 'Activo').trim().toLowerCase();
         if (['eliminado', 'inactivo', 'desactivado'].includes(estado)) return false;
         if (c.isChildNormal || c.padre_id) return false;
+        if (
+          isTerrenoInm({
+            tipo: c.Clasificacion || c.clasificacion || c.tipo,
+            clasificacion: c.Clasificacion || c.clasificacion,
+            actividad_principal:
+              c.ActividadComercial || c.Actividad || c.actividad_principal || c.TipoResidencia,
+          })
+        ) {
+          return false;
+        }
+        if (c.condominio_padre_id && !c.isCondominio && !c.es_condominio && !isCondominioPagoIndividual(c)) {
+          return false;
+        }
         const meses = Math.max(0, parseInt(String(c.MesesDeuda ?? c.meses_deuda ?? 0), 10) || 0);
         const deudaBs =
           typeof c.DeudaBs === 'number'
@@ -69,10 +83,7 @@ export function construirListaMorosos(
             : parseFloat(String(c.DeudaCongelada || 0)) +
               parseFloat(String(c.MultaBs || 0)) +
               parseFloat(String(c.DeudaMMV || 0)) * 57 * 0.128 * (tcmmv || 1);
-        if (includeZeroMonths && meses === 0) return true;
-        if (c.condominio_padre_id && !c.isCondominio && !c.es_condominio) {
-          return false;
-        }
+        if (includeZeroMonths && meses === 0 && deudaBs <= 0.01) return true;
         return meses > 0 && deudaBs > 0.01;
       })
       .map((c: any) => {
@@ -255,41 +266,65 @@ export async function generarMorososExcel(
   }
 
   // Enriquecer con datos en vivo de la tabla inmuebles y excluir los que ya estén solventes en la BD
-  const codigos = [...new Set(rawRows.map((r: any) => String(r.cod_cont || '').split(/\s+/)[0]?.trim()).filter(Boolean))];
   const inmByCode = new Map<string, any>();
   const childActByParent = new Map<string, { act: string; maxMeses: number }>();
+  for (const r of rawRows as any[]) {
+    if (r?._rawInm && r._rawInm.inmueble) {
+      const c = String(r._rawInm.inmueble).trim();
+      if (c) inmByCode.set(c, r._rawInm);
+      if (r._childAct) {
+        childActByParent.set(c, { act: r._childAct, maxMeses: Number(r.mesesPendientes || 0) });
+      }
+    }
+  }
+  const codigos = [
+    ...new Set(
+      rawRows
+        .filter((r: any) => !r?._fromCondosModulo)
+        .map((r: any) => String(r.cod_cont || '').split(/\s+/)[0]?.trim())
+        .filter((c: string) => Boolean(c) && !inmByCode.has(c))
+    ),
+  ];
   if (codigos.length > 0) {
+    const slices: string[][] = [];
     for (let i = 0; i < codigos.length; i += 250) {
-      const slice = codigos.slice(i, i + 250);
-      const [{ data: chunk }, { data: childrenChunk }] = await Promise.all([
-        supabase
-          .from('inmuebles')
-          .select(
-            'id,inmueble,identidad,contribuyente,direccion,telefono,actividad_principal,clasificacion,tipo,agente_retencion,meses_deuda,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,multa_bs,saldo_favor_bs,es_condominio,condominio_padre_id,padre_id,estado,notas'
-          )
-          .in('inmueble', slice),
-        supabase
-          .from('inmuebles')
-          .select('padre_id,actividad_principal,meses_deuda,deuda_mmv,multa_bs,estado')
-          .neq('estado', 'Eliminado')
-          .neq('estado', 'Inactivo')
-          .in('padre_id', slice),
-      ]);
-      (chunk || []).forEach((inm: any) => {
-        if (inm.inmueble) inmByCode.set(String(inm.inmueble).trim(), inm);
-      });
-      (childrenChunk || []).forEach((ch: any) => {
-        const p = String(ch.padre_id || '').trim();
-        if (!p) return;
-        const m = Math.max(0, parseInt(String(ch.meses_deuda || 0), 10) || 0, (parseFloat(String(ch.deuda_mmv || 0)) || 0) > 0 ? 1 : 0);
-        const actCh = String(ch.actividad_principal || '').trim();
-        const validAct = actCh && !/^(N\/?A|NA|Sin Actividad.*)$/i.test(actCh) ? actCh : '';
-        const prev = childActByParent.get(p);
-        childActByParent.set(p, {
-          act: prev?.act || validAct,
-          maxMeses: Math.max(prev?.maxMeses || 0, m),
-        });
-      });
+      slices.push(codigos.slice(i, i + 250));
+    }
+    for (let sIdx = 0; sIdx < slices.length; sIdx += 6) {
+      const group = slices.slice(sIdx, sIdx + 6);
+      await Promise.all(
+        group.map(async (slice) => {
+          const [{ data: chunk }, { data: childrenChunk }] = await Promise.all([
+            supabase
+              .from('inmuebles')
+              .select(
+                'id,inmueble,identidad,contribuyente,direccion,telefono,actividad_principal,clasificacion,tipo,agente_retencion,meses_deuda,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,multa_bs,saldo_favor_bs,es_condominio,condominio_padre_id,padre_id,estado,notas'
+              )
+              .in('inmueble', slice),
+            supabase
+              .from('inmuebles')
+              .select('padre_id,actividad_principal,meses_deuda,deuda_mmv,multa_bs,estado')
+              .neq('estado', 'Eliminado')
+              .neq('estado', 'Inactivo')
+              .in('padre_id', slice),
+          ]);
+          (chunk || []).forEach((inm: any) => {
+            if (inm.inmueble) inmByCode.set(String(inm.inmueble).trim(), inm);
+          });
+          (childrenChunk || []).forEach((ch: any) => {
+            const p = String(ch.padre_id || '').trim();
+            if (!p) return;
+            const m = Math.max(0, parseInt(String(ch.meses_deuda || 0), 10) || 0, (parseFloat(String(ch.deuda_mmv || 0)) || 0) > 0 ? 1 : 0);
+            const actCh = String(ch.actividad_principal || '').trim();
+            const validAct = actCh && !/^(N\/?A|NA|Sin Actividad.*)$/i.test(actCh) ? actCh : '';
+            const prev = childActByParent.get(p);
+            childActByParent.set(p, {
+              act: prev?.act || validAct,
+              maxMeses: Math.max(prev?.maxMeses || 0, m),
+            });
+          });
+        })
+      );
     }
   }
 
@@ -403,7 +438,7 @@ export async function generarMorososExcel(
     let totalVes = meses === 0 ? 0 : r2(Number(r.totalDeudaBs || 0));
 
     if (meses === 0) {
-      if (!montoMes && inm.inmueble) {
+      if (!(montoMes > 0) && inm.inmueble) {
         const bMesRaw = calcularMensualidad(inm, tasa);
         const baseMes = r2(bMesRaw);
         const ivaMes = esRes ? 0 : r2(baseMes * 0.16);
