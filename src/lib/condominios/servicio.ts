@@ -752,7 +752,7 @@ export async function cargarCondominio(codigo: string) {
   const esUnidadesPropias = unidadesPropias(condo);
   const unidadesASincronizarBD: { id: string; aseo_pendiente_desde: string | null; multa_meses: number }[] = [];
 
-  const { data: movimientos } = await sb.from('condominio_movimientos').select('*').eq('condominio_id', condo.id).order('created_at', { ascending: false }).limit(1000);
+  const movimientos = await todas((a, b) => sb.from('condominio_movimientos').select('*').eq('condominio_id', condo.id).order('created_at', { ascending: false }).range(a, b));
   const { data: multas } = await sb.from('condominio_multas').select('*').eq('condominio_id', condo.id).order('created_at', { ascending: false });
 
   const unidades = rawUnidades.map((u: any) => {
@@ -885,7 +885,7 @@ export async function cargarCondominio(codigo: string) {
   // Cargar historial de pagos reportados asociados a este condominio
   const pagoIds = [...new Set((movimientos || []).map((m: any) => m.pago_id).filter(Boolean))];
   const pagosMap = new Map<string, any>();
-  const COLS_PAGOS = 'id, identidad, monto, referencia, tipo, banco, estado, created_at, detalles';
+  const COLS_PAGOS = 'id, identidad, monto, referencia, tipo, banco, estado, grupo_pago, created_at, detalles';
   if (pagoIds.length > 0) {
     for (let i = 0; i < pagoIds.length; i += 200) {
       const { data: pagosPorId } = await sb.from('pagos_reportados').select(COLS_PAGOS).in('id', pagoIds.slice(i, i + 200));
@@ -893,24 +893,27 @@ export async function cargarCondominio(codigo: string) {
     }
   }
   if (condo.identidad) {
-    const { data: pagosPorRif } = await sb.from('pagos_reportados').select(COLS_PAGOS).eq('identidad', condo.identidad).order('created_at', { ascending: false }).limit(50);
-    (pagosPorRif || []).forEach(p => { if (!pagosMap.has(p.id)) pagosMap.set(p.id, p); });
+    const pagosPorRif = await todas((a, b) => sb.from('pagos_reportados').select(COLS_PAGOS).eq('identidad', condo.identidad).order('created_at', { ascending: false }).range(a, b));
+    pagosPorRif.forEach(p => { if (!pagosMap.has(p.id)) pagosMap.set(p.id, p); });
   }
-  const { data: pagosPorCod } = await sb.from('pagos_reportados').select(COLS_PAGOS).filter('detalles->condominio->>codigo', 'eq', condo.codigo).limit(50);
-  (pagosPorCod || []).forEach(p => { if (!pagosMap.has(p.id)) pagosMap.set(p.id, p); });
+  const pagosPorCod = await todas((a, b) => sb.from('pagos_reportados').select(COLS_PAGOS).filter('detalles->condominio->>codigo', 'eq', condo.codigo).order('created_at', { ascending: false }).range(a, b));
+  pagosPorCod.forEach(p => { if (!pagosMap.has(p.id)) pagosMap.set(p.id, p); });
 
-  // También buscar pagos registrados en Caja General / Conciliación a nombre de los propietarios de las unidades
-  // que hayan incluido algún código de inmueble perteneciente a este condominio
+  // También buscar pagos registrados en Caja General / Conciliación / Convenios a nombre de los propietarios de las unidades
+  // o directamente referenciados por código de inmueble en detalles->>cod_inmueble / detalles->>codigo_inmueble
   const rifsUnidades = [...new Set(unidades.map((u: any) => String(u.identidad || '').trim()).filter(r => r.length >= 6 && r !== condo.identidad))];
   const codigosSet = new Set(codigosUnidades);
   if (rifsUnidades.length > 0 && codigosSet.size > 0) {
     for (let i = 0; i < rifsUnidades.length; i += 100) {
-      const { data: pagosUnids } = await sb.from('pagos_reportados')
-        .select(COLS_PAGOS)
-        .in('identidad', rifsUnidades.slice(i, i + 100))
-        .order('created_at', { ascending: false })
-        .limit(100);
-      (pagosUnids || []).forEach(p => {
+      const sliceRifs = rifsUnidades.slice(i, i + 100);
+      const pagosUnids = await todas((a, b) =>
+        sb.from('pagos_reportados')
+          .select(COLS_PAGOS)
+          .in('identidad', sliceRifs)
+          .order('created_at', { ascending: false })
+          .range(a, b)
+      );
+      pagosUnids.forEach(p => {
         if (pagosMap.has(p.id)) return;
         const det = (p.detalles && typeof p.detalles === 'object') ? (p.detalles as any) : {};
         const { deuda_previa, ...detSinPrevia } = det;
@@ -930,10 +933,114 @@ export async function cargarCondominio(codigo: string) {
       });
     }
   }
+  if (codigosUnidades.length > 0) {
+    for (let i = 0; i < codigosUnidades.length; i += 80) {
+      const sliceCods = codigosUnidades.slice(i, i + 80);
+      const [pCod1, pCod2] = await Promise.all([
+        todas((a, b) => sb.from('pagos_reportados').select(COLS_PAGOS).in('detalles->>cod_inmueble', sliceCods).order('created_at', { ascending: false }).range(a, b)),
+        todas((a, b) => sb.from('pagos_reportados').select(COLS_PAGOS).in('detalles->>codigo_inmueble', sliceCods).order('created_at', { ascending: false }).range(a, b)),
+      ]);
+      [...pCod1, ...pCod2].forEach(p => { if (!pagosMap.has(p.id)) pagosMap.set(p.id, p); });
+    }
+  }
 
   const pagos = Array.from(pagosMap.values()).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-  return { condo, unidades, movimientos: movimientos || [], multas: multas || [], pagos };
+  // Sintetizar movimientos virtuales para pagos aprobados/en verificación de unidades cobradas por Caja General / Convenios / Web
+  // que no tengan fila propia en condominio_movimientos
+  const unidadPorCodigo = new Map<string, any>();
+  unidades.forEach((u: any) => {
+    const cod = String(u.inmueble || '').trim().toUpperCase();
+    if (cod) unidadPorCodigo.set(cod, u);
+  });
+  const movPagoIds = new Set((movimientos || []).map((m: any) => m.pago_id).filter(Boolean));
+  const movGrupos = new Set<string>();
+  const movFacturasUnidad = new Set<string>();
+  (movimientos || []).forEach((m: any) => {
+    const pMov = m.pago_id ? pagosMap.get(m.pago_id) : null;
+    if (pMov?.grupo_pago) movGrupos.add(String(pMov.grupo_pago));
+    const fdDoc = String((pMov?.detalles as any)?.factura_digital?.numero_documento || '').trim();
+    if (fdDoc && m.unidad_id) movFacturasUnidad.add(`${m.unidad_id}::${fdDoc}`);
+  });
+
+  const movimientosFinal: any[] = [...(movimientos || [])];
+  for (const p of pagos) {
+    if (movPagoIds.has(p.id)) continue;
+    if (p.grupo_pago && movGrupos.has(String(p.grupo_pago))) continue;
+    const estadoP = String(p.estado || '');
+    const refUpper = String(p.referencia || '').toUpperCase();
+    const tipoUpper = String(p.tipo || '').toUpperCase();
+    if (['Rechazado', 'Anulado', 'Reversado', 'Eliminado'].includes(estadoP) || refUpper.startsWith('RECH-')) continue;
+    if (refUpper.startsWith('RET-') || /RETENCI[OÓ]N/.test(tipoUpper)) continue;
+
+    const det: any = (p.detalles && typeof p.detalles === 'object') ? p.detalles : {};
+    if (
+      det.es_subfactura_dividida ||
+      det.es_comprobante_retencion ||
+      det.es_pago_adicional ||
+      det.pago_vinculado ||
+      det.pago_principal_id ||
+      det.completado_con_pago_id
+    ) {
+      continue;
+    }
+
+    const lineasCondoDet: any[] = Array.isArray(det?.condominio?.lineas) ? det.condominio.lineas : [];
+    if (lineasCondoDet.length > 1) continue;
+
+    const candidatos = new Set<string>();
+    const addCand = (val: any) => {
+      if (!val) return;
+      String(val).split(/[,;\s]+/).forEach((tok) => {
+        const clean = tok.trim().toUpperCase();
+        if (clean && unidadPorCodigo.has(clean)) candidatos.add(clean);
+      });
+    };
+    addCand(det.cod_inmueble);
+    addCand(det.codigo_inmueble);
+    if (Array.isArray(det.inmuebles_codigos)) det.inmuebles_codigos.forEach(addCand);
+    if (lineasCondoDet.length === 1) addCand(lineasCondoDet[0]?.inmueble);
+    if (Array.isArray(det.recibos)) {
+      det.recibos.forEach((rec: any) => {
+        const mUrb = String(rec || '').toUpperCase().match(/URB\d+/);
+        if (mUrb && unidadPorCodigo.has(mUrb[0])) candidatos.add(mUrb[0]);
+      });
+    }
+    if (candidatos.size === 0) continue;
+
+    const primerCod = Array.from(candidatos)[0];
+    const uRes = unidadPorCodigo.get(primerCod);
+    if (!uRes) continue;
+
+    const fdDoc = String(det?.factura_digital?.numero_documento || '').trim();
+    if (fdDoc && movFacturasUnidad.has(`${uRes.id}::${fdDoc}`)) continue;
+    if (fdDoc) movFacturasUnidad.add(`${uRes.id}::${fdDoc}`);
+
+    const esConv = (Array.isArray(det.cuotas) && det.cuotas.length > 0) || /convenio/i.test(String(det.concepto || ''));
+    const conceptoVirt = det.concepto
+      ? String(det.concepto)
+      : esConv
+        ? `Pago de Convenio · ${uRes.inmueble}${det.periodos_pagados ? `: ${det.periodos_pagados}` : ''}`
+        : `Pago de Aseo Urbano (Contribuyente) · ${uRes.inmueble}${det.periodos_pagados ? `: ${det.periodos_pagados}` : ''}`;
+
+    movimientosFinal.push({
+      id: `pago-mov-${p.id}`,
+      condominio_id: condo.id,
+      unidad_id: uRes.id,
+      tipo: 'PAGO',
+      periodo: null,
+      concepto: conceptoVirt,
+      monto_bs: -Math.abs(r2(Number(det.monto_factura || p.monto || 0))),
+      monto_mmv: null,
+      tasa_bcv: Number(det.tasa_bcv || 0) || null,
+      pago_id: p.id,
+      usuario: String(det.cajero || det.analista || 'Caja General'),
+      created_at: p.created_at,
+    });
+  }
+  movimientosFinal.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  return { condo, unidades, movimientos: movimientosFinal, multas: multas || [], pagos };
 }
 
 /** Resumen de todos los condominios (lista + panel). */

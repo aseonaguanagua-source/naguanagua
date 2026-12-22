@@ -1225,6 +1225,40 @@ export async function POST(req: Request) {
         // Aprobar automáticamente cualquier comprobante de retención de IVA vinculado a este pago
         await sb.from('pagos_reportados').update({ estado: 'Aprobado' }).filter('detalles->>pago_vinculado', 'eq', pagoId);
       }
+    } else if (upd.estado === 'Aprobado' && actualP && actualP.estado !== 'Aprobado') {
+      // Incluso cuando Conciliación envía skipServerDebtSync: true, sincronizar cuotas de convenio y retenciones vinculadas
+      const detP = typeof actualP.detalles === 'string' ? JSON.parse(actualP.detalles || '{}') : (actualP.detalles || {});
+      const d = typeof upd.detalles === 'object' ? { ...detP, ...upd.detalles } : { ...detP };
+      if (!d.es_abono) {
+        if (Array.isArray(d.conveniosIds) && d.conveniosIds.length > 0) {
+          await sb.from('convenios_pago').update({ estado: 'Pagado' }).in('id', d.conveniosIds);
+        }
+        if (Array.isArray(d.cuotas) && d.cuotas.length > 0) {
+          const cIds = d.cuotas.map((c: any) => typeof c === 'object' ? (c.cuotaId || c.id) : c).filter(Boolean);
+          if (cIds.length > 0) await sb.from('convenios_cuotas').update({ estado: 'Pagado' }).in('id', cIds);
+          const convIdsAprob = Array.from(new Set([
+            ...(Array.isArray(d.conveniosIds) ? d.conveniosIds : []),
+            ...d.cuotas.map((c: any) => typeof c === 'object' ? c.convId : null).filter(Boolean),
+          ]));
+          for (const cid of convIdsAprob) {
+            const [{ data: cInfo }, { data: cAll }] = await Promise.all([
+              sb.from('convenios_pago').select('id, numero, identidad, estado').eq('id', cid).maybeSingle(),
+              sb.from('convenios_cuotas').select('id, monto, estado').eq('convenio_id', cid),
+            ]);
+            const restNP = (cAll || []).filter((c: any) => !['pagado', 'pagada', 'anulado', 'anulada'].includes(String(c.estado || '').trim().toLowerCase()));
+            const saldoP = Math.round(restNP.reduce((s: number, c: any) => s + (parseFloat(String(c.monto || 0)) || 0), 0) * 100) / 100;
+            await sb.from('convenios_pago').update({ estado: restNP.length === 0 ? 'Pagado' : 'Al Día' }).eq('id', cid);
+            if (cInfo?.identidad) {
+              const { data: inmsC } = await sb.from('inmuebles').select('id, notas, deuda_congelada_bs').eq('identidad', cInfo.identidad).neq('estado', 'Eliminado');
+              const targets = (inmsC || []).filter((i: any) => cInfo.numero && String(i.notas || '').includes(cInfo.numero));
+              for (const t of targets) {
+                await sb.from('inmuebles').update({ deuda_congelada_bs: saldoP }).eq('id', t.id);
+              }
+            }
+          }
+        }
+      }
+      await sb.from('pagos_reportados').update({ estado: 'Aprobado' }).filter('detalles->>pago_vinculado', 'eq', pagoId);
     }
 
     let q = sb.from('pagos_reportados').update(upd).eq('id', pagoId);
