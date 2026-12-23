@@ -2299,6 +2299,11 @@ function ContribuyentesPageContent() {
             existingSet.add(c.id);
           }
         });
+        const identsCode = Array.from(new Set(allFoundInmuebles.map((i: any) => String(i.identidad || '').trim()).filter(Boolean)));
+        if (identsCode.length > 0 && identsCode.length <= 50) {
+          const { data: cById } = await supabase.from('contribuyentes').select('*').in('identidad', identsCode).limit(50);
+          contsData = cById || [];
+        }
       } else {
         // Búsqueda por Cédula, RIF o Razón Social: "si busco por cedula o rif que salga todo"
         const inmsConds = [
@@ -2452,6 +2457,15 @@ function ContribuyentesPageContent() {
         return String(a.inmueble || '').localeCompare(String(b.inmueble || ''));
       });
 
+      const contObsByIdent = new Map<string, string>();
+      (contsData || []).forEach((c: any) => {
+        const k = String(c?.identidad || '').replace(/-/g, '').trim().toUpperCase();
+        const obs = String(c?.observaciones || '').replace(/\[ESTADO:(ELIMINADO|INACTIVO)\]\s*/gi, '').trim();
+        if (k && obs && !contObsByIdent.has(k)) {
+          contObsByIdent.set(k, obs);
+        }
+      });
+
       const mapResults = new Map();
 
       sortedInms.forEach((row: any) => {
@@ -2486,7 +2500,7 @@ function ContribuyentesPageContent() {
             cod_cont: cod || '',
             inmueble: cod || undefined,
             Direccion: row.direccion || '',
-            Observaciones: row.notas || '',
+            Observaciones: row.notas || contObsByIdent.get(String(row.identidad || '').replace(/-/g, '').trim().toUpperCase()) || '',
             Actividad: row.actividad_principal || 'No aplica',
             Clasificacion: row.clasificacion || (row.tipo?.toUpperCase().includes('COMERCIAL') ? 'Comercial' : 'Residencial'),
             SaldoFavor: parseFloat(row.saldo_favor_bs || '0'),
@@ -2587,7 +2601,13 @@ function ContribuyentesPageContent() {
         }
       });
 
-      setServerResults(Array.from(mapResults.values()));
+      const finalServerResults = Array.from(mapResults.values());
+      setServerResults(finalServerResults);
+      if (finalServerResults.length > 0 && finalServerResults.every((r: any) => r.Estado === 'Eliminado' || r.Estado === 'Inactivo')) {
+        setActiveTab('Inactivos');
+      } else if (finalServerResults.some((r: any) => r.Estado !== 'Eliminado' && r.Estado !== 'Inactivo') && activeTab === 'Inactivos') {
+        setActiveTab('Activos');
+      }
     } catch (e: any) {
       alert("Error en la búsqueda en servidor: " + e.message);
     } finally {
@@ -5405,11 +5425,11 @@ function ContribuyentesPageContent() {
           (log.action === 'ELIMINAR_CONTRIBUYENTE' || log.action === 'DESACTIVAR_CONTRIBUYENTE') && 
           log.details.includes(row.Identidad)
         );
-        let motivo = 'No registrado';
+        let motivo = row.Observaciones ? String(row.Observaciones).trim() : 'No registrado';
         if (auditLog) {
           try {
             const parsed = JSON.parse(auditLog.details);
-            motivo = parsed.motivo || motivo;
+            if (parsed.motivo) motivo = parsed.motivo;
           } catch(e) {}
         }
         return <p className="text-[10px] text-slate-600 italic max-w-[250px] line-clamp-3">{motivo}</p>;

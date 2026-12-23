@@ -1453,6 +1453,13 @@ export default function CajaPage() {
          return;
       }
 
+      if (activeInmFresh.length === 0 && (inmFresh || []).length > 0) {
+        const inact = inmFresh![0];
+        alert(`El inmueble ${inact.inmueble || specificCode} (${inact.contribuyente || 'Sin Nombre'} · ${inact.identidad || ''}) se encuentra en estado "${inact.estado || 'Inactivo'}".\n\nPuede consultarlo o reactivarlo en Contribuyentes -> Usuarios Inactivos / Eliminados.`);
+        setIsSearching(false);
+        return;
+      }
+
       // Adoptar la Identidad real y actualizada desde el inmueble buscado o el inmueble matriz que coincide con la cédula/RIF buscada
       const userIdentCleanSet = new Set(
         getIdentidadVariantsExact(user.Identidad).map(v => v.replace(/[^A-Z0-9]/gi, '').toUpperCase())

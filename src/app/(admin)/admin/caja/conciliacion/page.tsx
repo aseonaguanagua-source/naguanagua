@@ -28,8 +28,8 @@ const normalizarFechaYMD = (raw: any): string => {
 };
 
 /** Fecha Efectiva de Emisión (YYYY-MM-DD en hora de Caracas) unificada con Facturación, Cuadre de Caja y Reportes. */
-const fechaEmisionEfectivaDe = (p: any, det: any): string =>
-  obtenerFechaEfectivaCuadreYmd(p, det);
+const fechaEmisionEfectivaDe = (p: any, det: any, pagoPorId?: Map<string, any>): string =>
+  obtenerFechaEfectivaCuadreYmd(p, det, pagoPorId);
 
 /** Fecha (YYYY-MM-DD) de la transacción tal como se registró en Caja / Caja de Condominios o se concilió en banco. */
 const fechaTransaccionDe = (det: any, createdAt?: string, refPago?: string): string => {
@@ -3347,6 +3347,7 @@ export default function ConciliacionPage() {
       // Filtrar estrictamente: solo pagos bancarios activos/conciliables en la vista general,
       // pero si el operador busca un código/referencia/RIF específico (tieneTermino) con Estatus=Todos,
       // permitir ver pagos cuya factura fue anulada para trazabilidad completa.
+      const pagoPorIdFetch = new Map<string, any>(result.map((r: any) => [String(r.id), r]));
       result = result.filter((p: any) => {
         if (p.tipo === 'Retencion de IVA') return false;
         if (String(p.referencia || '').startsWith('RET-')) return false;
@@ -3359,7 +3360,7 @@ export default function ConciliacionPage() {
           if (det.anulado || det.factura_digital?.anulada || det.factura_anulada) return false;
         }
         if (!tieneTermino && !soloVerificacion && (filtros.desde || filtros.hasta)) {
-          const fEmYmd = fechaEmisionEfectivaDe(p, det);
+          const fEmYmd = fechaEmisionEfectivaDe(p, det, pagoPorIdFetch);
           if (filtros.desde && fEmYmd && fEmYmd < filtros.desde) return false;
           if (filtros.hasta && fEmYmd && fEmYmd > filtros.hasta) return false;
         }

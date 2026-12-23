@@ -112,28 +112,30 @@ export const esEmisionPosteriorAConciliacionSinPrevia = (p: any, detArg?: any, d
     tieneFdPadre ? detPadre?.fecha_emision_override : '',
     tieneFdPadre ? (fdPadre.fecha_emision || fdPadre.raw_response?.resultado?.fechaEmision) : '',
   ].map(toYmdCaracas).find(Boolean) || '';
-  if (!fEmisionActual) return false;
+  if (!fEmisionActual || fEmisionActual < '2026-12-01') return false;
 
   const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
   const rcPadre0 = Array.isArray(detPadre?.recibo_caja) ? detPadre.recibo_caja[0] : detPadre?.recibo_caja;
 
-  const fPreEmision = [
-    rc0?.fechaEmision,
-    rcPadre0?.fechaEmision,
-    det?.fecha_transaccion,
-    det?.fecha_conciliado,
-    detPadre?.fecha_conciliado,
-    rc0?.fechaIngresoCaja,
-    rcPadre0?.fechaIngresoCaja,
-    det?.fecha_ingreso_caja,
-    p?.created_at,
-  ].map(toYmdCaracas).find(Boolean) || '';
+  const fConc =
+    toYmdCaracas(det?.fecha_conciliado) ||
+    toYmdCaracas(detPadre?.fecha_conciliado) ||
+    toYmdCaracas(det?.deuda_previa_at) ||
+    toYmdCaracas(detPadre?.deuda_previa_at);
 
-  const fConc = toYmdCaracas(det?.fecha_conciliado) || toYmdCaracas(detPadre?.fecha_conciliado);
-  const refTechoConcil = [fPreEmision, fConc].filter(Boolean).reduce((max, f) => (f > max ? f : max), '');
-  if (!refTechoConcil || refTechoConcil < '2026-12-01') return false;
+  const fOperacionDic = [
+    fConc,
+    toYmdCaracas(rc0?.fechaEmision),
+    toYmdCaracas(rcPadre0?.fechaEmision),
+    toYmdCaracas(rc0?.fechaIngresoCaja),
+    toYmdCaracas(rcPadre0?.fechaIngresoCaja),
+    toYmdCaracas(det?.fecha_ingreso_caja),
+    toYmdCaracas(det?.fecha_transaccion),
+    toYmdCaracas(p?.created_at),
+  ].find(d => Boolean(d && d >= '2026-12-01')) || '';
 
-  return fEmisionActual > refTechoConcil;
+  if (!fOperacionDic) return false;
+  return fEmisionActual !== fOperacionDic;
 };
 
 export const esReemisionPosteriorFactura = (p: any, detArg?: any, detPadreArg?: any): boolean => {
@@ -204,27 +206,16 @@ export const obtenerFechaEfectivaCuadre = (
 
     const previasValidas = obtenerPreviasValidas(det, detPadre);
     const esReemisionConPrevia = previasValidas.length > 0 && esReemisionPosteriorFactura(p, det, detPadre);
-    const esEmisionPosteriorSinPrevia = previasValidas.length === 0 && esEmisionPosteriorAConciliacionSinPrevia(p, det, detPadre);
     const fPreviaMin = esReemisionConPrevia ? obtenerFechaPreviaMinimaYmd(previasValidas) : '';
 
-    const candidatos = esReemisionConPrevia
+    // 1) Evaluar primero con el criterio histórico de Septiembre-Noviembre para preservar 100% los cierres pasados sin mover ningún pago de Oct/Nov
+    const candidatosLegacy = esReemisionConPrevia
       ? [
           rc0?.fechaEmision,
           rcPadre0?.fechaEmision,
           det?.fecha_conciliado ? toYmdCaracas(det.fecha_conciliado) : '',
           fPreviaMin,
           det?.fecha_transaccion,
-          rc0?.fechaIngresoCaja,
-          rcPadre0?.fechaIngresoCaja,
-          det?.fecha_ingreso_caja,
-        ]
-      : esEmisionPosteriorSinPrevia
-      ? [
-          rc0?.fechaEmision,
-          rcPadre0?.fechaEmision,
-          det?.fecha_transaccion,
-          det?.fecha_conciliado ? toYmdCaracas(det.fecha_conciliado) : '',
-          detPadre?.fecha_conciliado ? toYmdCaracas(detPadre.fecha_conciliado) : '',
           rc0?.fechaIngresoCaja,
           rcPadre0?.fechaIngresoCaja,
           det?.fecha_ingreso_caja,
@@ -242,14 +233,67 @@ export const obtenerFechaEfectivaCuadre = (
           det?.fecha_ingreso_caja,
         ];
 
-    for (let ci = 0; ci < candidatos.length; ci++) {
-      const dCand = parseFechaCaracas(candidatos[ci]);
-      if (dCand) return dCand;
+    let legacyYmd = '';
+    for (let ci = 0; ci < candidatosLegacy.length; ci++) {
+      const y = toYmdCaracas(candidatosLegacy[ci]);
+      if (y) {
+        legacyYmd = y;
+        break;
+      }
     }
-    const createdStr = String(p?.created_at || '');
-    if (createdStr.includes('T16:00:00') && det?.recibo_caja_at) {
-      const dReal = new Date(det.recibo_caja_at);
-      if (!isNaN(dReal.getTime())) return dReal;
+    if (!legacyYmd) {
+      const createdStr = String(p?.created_at || '');
+      if (createdStr.includes('T16:00:00') && det?.recibo_caja_at) {
+        legacyYmd = toYmdCaracas(det.recibo_caja_at);
+      } else {
+        legacyYmd = toYmdCaracas(p?.created_at);
+      }
+    }
+
+    if (legacyYmd >= '2026-09-01' && legacyYmd <= '2026-11-30') {
+      const dHist = parseFechaCaracas(legacyYmd);
+      if (dHist) return dHist;
+    }
+
+    // 2) Operaciones de Diciembre (>= 2026-12-01): la fecha de conciliación/operación es invariable ante la emisión o reemisión de factura
+    const fConcDic =
+      toYmdCaracas(det?.fecha_conciliado) ||
+      toYmdCaracas(detPadre?.fecha_conciliado) ||
+      toYmdCaracas(det?.deuda_previa_at) ||
+      toYmdCaracas(detPadre?.deuda_previa_at);
+
+    const candidatosDic = esReemisionConPrevia
+      ? [
+          fConcDic,
+          rc0?.fechaEmision,
+          rcPadre0?.fechaEmision,
+          fPreviaMin,
+          rc0?.fechaIngresoCaja,
+          rcPadre0?.fechaIngresoCaja,
+          det?.fecha_ingreso_caja,
+          det?.fecha_transaccion,
+          p?.created_at,
+        ]
+      : [
+          fConcDic,
+          rc0?.fechaEmision,
+          rcPadre0?.fechaEmision,
+          rc0?.fechaIngresoCaja,
+          rcPadre0?.fechaIngresoCaja,
+          det?.fecha_ingreso_caja,
+          det?.fecha_transaccion,
+          p?.created_at,
+        ];
+
+    const ymdDic = candidatosDic.map(toYmdCaracas).find(d => Boolean(d && d >= '2026-12-01')) || '';
+    if (ymdDic) {
+      const dDic = parseFechaCaracas(ymdDic);
+      if (dDic) return dDic;
+    }
+
+    if (legacyYmd) {
+      const dLeg = parseFechaCaracas(legacyYmd);
+      if (dLeg) return dLeg;
     }
   }
 
