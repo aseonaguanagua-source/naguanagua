@@ -287,9 +287,10 @@ export default function LiberacionRetencionesPage() {
         throw new Error(dataLib.error || 'No se pudo habilitar la solvencia.');
       }
 
+      const idsLib = new Set<string>(Array.isArray(dataLib.pagosLiberadosIds) ? dataLib.pagosLiberadosIds : [item.pagoId]);
       setItems(prev =>
         prev.map(it =>
-          it.pagoId === item.pagoId
+          idsLib.has(it.pagoId)
             ? {
                 ...it,
                 liberadoSinPlanilla: true,

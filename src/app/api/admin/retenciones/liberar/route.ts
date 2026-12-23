@@ -90,6 +90,31 @@ export async function GET(request: Request) {
       { maxPages: 4, throwOnError: true }
     );
 
+    // 1b. Consulta complementaria para asegurar que pagos históricos con retención (octubre/noviembre) más allá de las 4.000 filas recientes no queden ocultos
+    const pagosRetHist: any[] = await fetchAllPaginated(
+      (from, to) =>
+        supabase
+          .from('pagos_reportados')
+          .select('id, identidad, monto, banco, referencia, tipo, estado, modulo, grupo_pago, created_at, detalles')
+          .eq('estado', 'Aprobado')
+          .or('detalles->>es_retencion.eq.true,detalles->>conRetencion.eq.true,detalles->>agente_retencion.eq.true,detalles->>liberado_sin_planilla.eq.true,detalles->factura_digital->retencion->>estado.not.is.null')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to),
+      { maxPages: 5, throwOnError: true }
+    );
+
+    if (pagosRetHist.length > 0) {
+      const existingIds = new Set(pagosRaw.map((p: any) => p.id));
+      for (const hr of pagosRetHist) {
+        if (!existingIds.has(hr.id)) {
+          existingIds.add(hr.id);
+          pagosRaw.push(hr);
+        }
+      }
+      pagosRaw.sort((a: any, b: any) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    }
+
     if (q.length >= 2 && queryIdents.size > 0) {
       const existingIds = new Set(pagosRaw.map((p: any) => p.id));
       const { data: extraPagos } = await supabase
@@ -566,6 +591,75 @@ export async function POST(request: Request) {
         .update({ estado: 'Aprobado' })
         .filter('detalles->>pago_vinculado', 'eq', pago.id);
 
+      // Liberar también cualquier pago histórico con retención pendiente del mismo inmueble/contribuyente para no bloquear /api/solvencia
+      const otrosIdsLiberados: string[] = [];
+      const codesSet = new Set(codes.map(c => c.toUpperCase()));
+      const { data: otrosPagos } = await supabase
+        .from('pagos_reportados')
+        .select('id, referencia, tipo, detalles')
+        .in('identidad', vars.length ? vars : [pago.identidad])
+        .eq('estado', 'Aprobado')
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      for (const op of (otrosPagos || [])) {
+        if (!op || op.id === pago.id) continue;
+        const refUp = String(op.referencia || '').trim().toUpperCase();
+        const tipoUp = String(op.tipo || '').trim().toUpperCase();
+        if (refUp.startsWith('RET-') || refUp.startsWith('RECH-') || tipoUp.includes('RETENCION') || tipoUp.includes('RETENCIÓN')) continue;
+        const opDet = parseDet(op.detalles);
+        if (opDet?.pago_vinculado || opDet?.es_comprobante_retencion) continue;
+        if (opDet?.anulado || opDet?.factura_digital?.anulada || opDet?.factura_anulada) continue;
+
+        if (codesSet.size > 0) {
+          const opCodes = extraerCodigosDePago(opDet).map(c => c.toUpperCase());
+          if (opCodes.length > 0 && !opCodes.some(c => codesSet.has(c))) continue;
+        }
+
+        const opFd = opDet.factura_digital || {};
+        const opRet = opFd.retencion || {};
+        const opMontoRet = parseFloat(String(opDet.monto_retencion_iva || opDet.retencion_iva || opRet.retenido || 0)) || 0;
+        const tieneMarcaRet = Boolean(
+          opMontoRet > 0 ||
+          opDet.es_retencion === true ||
+          opDet.conRetencion === true ||
+          opDet.agente_retencion === true ||
+          opRet.estado
+        );
+        if (!tieneMarcaRet || opDet.liberado_sin_planilla === true) continue;
+
+        opDet.liberado_sin_planilla = true;
+        opDet.exonerado_planilla_retencion = true;
+        opDet.retencion_aprobada = true;
+        opDet.liberado_sin_planilla_at = opDet.liberado_sin_planilla_at || ahora;
+        opDet.liberado_sin_planilla_por = opDet.liberado_sin_planilla_por || quien;
+        opDet.solvencia_emitida_liberacion = true;
+        opDet.solvencia_emitida_liberacion_at = ahora;
+        opDet.solvencia_emitida_liberacion_por = quien;
+        if (opFd && typeof opFd === 'object') {
+          if (opFd.retencion && typeof opFd.retencion === 'object') {
+            opFd.retencion = {
+              ...opFd.retencion,
+              estado: 'aprobada',
+              liberado_sin_planilla: true,
+            };
+          }
+          opDet.factura_digital = opFd;
+        }
+
+        const { error: errOpUp } = await supabase
+          .from('pagos_reportados')
+          .update({ detalles: opDet })
+          .eq('id', op.id);
+        if (!errOpUp) {
+          otrosIdsLiberados.push(op.id);
+          await supabase
+            .from('pagos_reportados')
+            .update({ estado: 'Aprobado' })
+            .filter('detalles->>pago_vinculado', 'eq', op.id);
+        }
+      }
+
       const hoy = new Date();
       const vencDate = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).toISOString().slice(0, 10);
       const numeroCertificado = `SOL-NAG-${hoy.getFullYear()}-${codInm}-${String(pago.identidad || '').replace(/\D/g, '').slice(-4) || '0000'}`;
@@ -600,6 +694,7 @@ export async function POST(request: Request) {
         solvenciaEmitidaLiberacion: true,
         solvenciaEmitidaLiberacionAt: ahora,
         numeroCertificado,
+        pagosLiberadosIds: [pago.id, ...otrosIdsLiberados],
       });
     }
 

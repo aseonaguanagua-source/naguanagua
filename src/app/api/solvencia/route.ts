@@ -178,6 +178,11 @@ async function verificarEstadoLiberacionSolvencia(
       }
     }
 
+    if (alcanceUpper.size > 0 && autorizadaDesdeLiberacion) {
+      bloqueado = false;
+      facturaRef = undefined;
+    }
+
     return { bloqueado, facturaRef, autorizadaDesdeLiberacion };
   } catch (e) {
     console.warn('[solvencia] Error verificando retenciones:', e);
@@ -268,12 +273,13 @@ export async function POST(req: Request) {
         return NextResponse.json({
           solvente: false,
           bloqueadoRetencion: true,
+          autorizadaDesdeLiberacion: blqInm.autorizadaDesdeLiberacion,
           inmueblesConDeuda: [especifico],
           mensaje: `EMISIÓN DENEGADA: ${especifico} registra ${blqInm.facturaRef || 'pagos'} con Retención de IVA (75%) sin planilla consignada o aprobada. Debe cargar su comprobante en la sección Retención o ser habilitado en Liberación sin Planilla.`
         });
       }
 
-      return NextResponse.json({ solvente: true, bloqueadoRetencion: false, mensaje: 'Solvente', inmueblesConDeuda: [] });
+      return NextResponse.json({ solvente: true, bloqueadoRetencion: false, autorizadaDesdeLiberacion: blqInm.autorizadaDesdeLiberacion, mensaje: 'Solvente', inmueblesConDeuda: [] });
     }
 
     // GENERAL: todos los inmuebles no eliminados del RIF + facturas pendientes
@@ -305,12 +311,13 @@ export async function POST(req: Request) {
       return NextResponse.json({
         solvente: false,
         bloqueadoRetencion: true,
+        autorizadaDesdeLiberacion: blqGen.autorizadaDesdeLiberacion,
         inmueblesConDeuda: conDeuda,
         mensaje: `EMISIÓN DENEGADA: ${identidad} registra ${blqGen.facturaRef || 'pagos'} con Retención de IVA (75%) sin planilla consignada o aprobada. Debe cargar su comprobante en la sección Retención o ser habilitado en Liberación sin Planilla.`
       });
     }
 
-    return NextResponse.json({ solvente: true, bloqueadoRetencion: false, mensaje: 'Solvente', inmueblesConDeuda: [] });
+    return NextResponse.json({ solvente: true, bloqueadoRetencion: false, autorizadaDesdeLiberacion: blqGen.autorizadaDesdeLiberacion, mensaje: 'Solvente', inmueblesConDeuda: [] });
   } catch (e: any) {
     return NextResponse.json({ solvente: false, mensaje: 'No se pudo verificar la deuda: ' + (e?.message || 'Error'), inmueblesConDeuda: [] }, { status: 200 });
   }
