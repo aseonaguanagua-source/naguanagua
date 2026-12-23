@@ -97,11 +97,50 @@ const obtenerFechaPreviaMinimaYmd = (previas: any[]): string => {
   return fechas[0] || '';
 };
 
+export const esEmisionPosteriorAConciliacionSinPrevia = (p: any, detArg?: any, detPadreArg?: any): boolean => {
+  const det = detArg ? parseDetSafe(detArg) : parseDetSafe(p?.detalles);
+  const detPadre = detPadreArg ? parseDetSafe(detPadreArg) : null;
+  const fd = det?.factura_digital || {};
+  const fdPadre = detPadre?.factura_digital || {};
+  const tieneFdPropia = Boolean(fd.emitida || fd.numero_documento || fd.numero_control);
+  const tieneFdPadre = Boolean(fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control);
+  if (!tieneFdPropia && !tieneFdPadre) return false;
+
+  const fEmisionActual = [
+    tieneFdPropia ? det?.fecha_emision_override : '',
+    tieneFdPropia ? (fd.fecha_emision || fd.raw_response?.resultado?.fechaEmision) : '',
+    tieneFdPadre ? detPadre?.fecha_emision_override : '',
+    tieneFdPadre ? (fdPadre.fecha_emision || fdPadre.raw_response?.resultado?.fechaEmision) : '',
+  ].map(toYmdCaracas).find(Boolean) || '';
+  if (!fEmisionActual) return false;
+
+  const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
+  const rcPadre0 = Array.isArray(detPadre?.recibo_caja) ? detPadre.recibo_caja[0] : detPadre?.recibo_caja;
+
+  const fPreEmision = [
+    rc0?.fechaEmision,
+    rcPadre0?.fechaEmision,
+    det?.fecha_transaccion,
+    det?.fecha_conciliado,
+    detPadre?.fecha_conciliado,
+    rc0?.fechaIngresoCaja,
+    rcPadre0?.fechaIngresoCaja,
+    det?.fecha_ingreso_caja,
+    p?.created_at,
+  ].map(toYmdCaracas).find(Boolean) || '';
+
+  const fConc = toYmdCaracas(det?.fecha_conciliado) || toYmdCaracas(detPadre?.fecha_conciliado);
+  const refTechoConcil = [fPreEmision, fConc].filter(Boolean).reduce((max, f) => (f > max ? f : max), '');
+  if (!refTechoConcil || refTechoConcil < '2026-12-01') return false;
+
+  return fEmisionActual > refTechoConcil;
+};
+
 export const esReemisionPosteriorFactura = (p: any, detArg?: any, detPadreArg?: any): boolean => {
   const det = detArg ? parseDetSafe(detArg) : parseDetSafe(p?.detalles);
   const detPadre = detPadreArg ? parseDetSafe(detPadreArg) : null;
   const previas = obtenerPreviasValidas(det, detPadre);
-  if (previas.length === 0) return false;
+  if (previas.length === 0) return esEmisionPosteriorAConciliacionSinPrevia(p, det, detPadre);
 
   const fPreviaMin = obtenerFechaPreviaMinimaYmd(previas);
   const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
@@ -163,16 +202,29 @@ export const obtenerFechaEfectivaCuadre = (
     const rc0 = Array.isArray(det?.recibo_caja) ? det.recibo_caja[0] : det?.recibo_caja;
     const rcPadre0 = Array.isArray(detPadre?.recibo_caja) ? detPadre.recibo_caja[0] : detPadre?.recibo_caja;
 
-    const esReemision = esReemisionPosteriorFactura(p, det, detPadre);
-    const fPreviaMin = esReemision ? obtenerFechaPreviaMinimaYmd(obtenerPreviasValidas(det, detPadre)) : '';
+    const previasValidas = obtenerPreviasValidas(det, detPadre);
+    const esReemisionConPrevia = previasValidas.length > 0 && esReemisionPosteriorFactura(p, det, detPadre);
+    const esEmisionPosteriorSinPrevia = previasValidas.length === 0 && esEmisionPosteriorAConciliacionSinPrevia(p, det, detPadre);
+    const fPreviaMin = esReemisionConPrevia ? obtenerFechaPreviaMinimaYmd(previasValidas) : '';
 
-    const candidatos = esReemision
+    const candidatos = esReemisionConPrevia
       ? [
           rc0?.fechaEmision,
           rcPadre0?.fechaEmision,
           det?.fecha_conciliado ? toYmdCaracas(det.fecha_conciliado) : '',
           fPreviaMin,
           det?.fecha_transaccion,
+          rc0?.fechaIngresoCaja,
+          rcPadre0?.fechaIngresoCaja,
+          det?.fecha_ingreso_caja,
+        ]
+      : esEmisionPosteriorSinPrevia
+      ? [
+          rc0?.fechaEmision,
+          rcPadre0?.fechaEmision,
+          det?.fecha_transaccion,
+          det?.fecha_conciliado ? toYmdCaracas(det.fecha_conciliado) : '',
+          detPadre?.fecha_conciliado ? toYmdCaracas(detPadre.fecha_conciliado) : '',
           rc0?.fechaIngresoCaja,
           rcPadre0?.fechaIngresoCaja,
           det?.fecha_ingreso_caja,

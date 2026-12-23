@@ -8,7 +8,7 @@ import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { logos } from '@/lib/logosBase64';
 import { aplicarMontoReporte } from '../montoReporte';
 import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
-import { esReemisionPosteriorFactura } from '@/lib/fechaEfectivaCuadre';
+import { esReemisionPosteriorFactura, obtenerFechaEfectivaCuadreYmd } from '@/lib/fechaEfectivaCuadre';
 
 function insertarEncabezadoLogos(
   wb: any,
@@ -940,51 +940,9 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
     const fConciliadoRaw = normalizarFechaYMD(det.fecha_conciliado ? fechaVE(det.fecha_conciliado) : '');
     const fTxDirecta = normalizarFechaYMD(det.fecha_transaccion);
 
-    // Usar exactamente la misma jerarquía de Fecha Efectiva (Fecha Factura / Recibo / Cuadre) que CuadreCaja.tsx, CajaIngresosMain.tsx y MontoDiarioRecaudado.ts
-    const corrList = Array.isArray(det.correcciones_reporte) ? det.correcciones_reporte : [];
-    const lastCorr = corrList.length > 0 ? corrList[corrList.length - 1] : null;
-    const fCorr = (
-      lastCorr?.fecha_nueva &&
-      String(lastCorr.fecha_anterior || '').slice(0, 10) !== String(lastCorr.fecha_nueva).slice(0, 10)
-    ) ? normalizarFechaYMD(lastCorr.fecha_nueva) : '';
-
+    // Usar exactamente la misma Fecha Efectiva (Fecha Factura / Recibo / Cuadre) que CuadreCaja.tsx, CajaIngresosMain.tsx y MontoDiarioRecaudado.ts
     const esReemisionPost = esReemisionPosteriorFactura(p, det, detPadre);
-    const fEmisionExplicita = esReemisionPost
-      ? (fCorr || '')
-      : ([
-          fCorr,
-          det.fecha_emision_override,
-          (fd.emitida || fd.numero_documento || fd.numero_control) ? fd.fecha_emision : '',
-          detPadre?.fecha_emision_override,
-          (fdPadre?.emitida || fdPadre?.numero_documento || fdPadre?.numero_control) ? fdPadre.fecha_emision : '',
-        ].map(normalizarFechaYMD).find(Boolean) || '');
-
-    const candidatosCuadre = [
-      fEmisionExplicita,
-      rc0?.fechaEmision,
-      rcPadre0?.fechaEmision,
-      det.fecha_transaccion,
-      rc0?.fechaIngresoCaja,
-      rcPadre0?.fechaIngresoCaja,
-      det.fecha_ingreso_caja,
-    ];
-    let fFacturaRaw = '';
-    for (const c of candidatosCuadre) {
-      const ymd = normalizarFechaYMD(c);
-      if (ymd) {
-        fFacturaRaw = ymd;
-        break;
-      }
-    }
-    if (!fFacturaRaw) {
-      const createdStr = String(p.created_at || '');
-      if (createdStr.includes('T16:00:00') && det.recibo_caja_at) {
-        fFacturaRaw = normalizarFechaYMD(fechaVE(det.recibo_caja_at));
-      }
-    }
-    if (!fFacturaRaw) {
-      fFacturaRaw = fRegistro;
-    }
+    const fFacturaRaw = normalizarFechaYMD(obtenerFechaEfectivaCuadreYmd(p, det, pagoPorId)) || fRegistro;
     // Criterio unificado: guiarse siempre por la Fecha de Emisión del documento (Factura o Recibo), independiente de la Fecha de Asignación o conciliación.
     const fEmisionFactura = esReemisionPost
       ? ''
