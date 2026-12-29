@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin as sb } from '@/lib/supabaseAdmin';
 import { getTasaBCV } from '@/services/bcv';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
+import { isTerrenoInm, isCondominioPagoIndividual } from '@/lib/calculos';
 import { aplicarMontoReporte } from '@/app/(admin)/admin/reportes/montoReporte';
 import { obtenerFechaEfectivaCuadre as obtenerFechaEfectivaCuadreLib } from '@/lib/fechaEfectivaCuadre';
 
@@ -74,7 +75,7 @@ export async function GET(request: Request) {
         fetchAllRows('facturas', '*', (q) => q.in('estado', ['Pendiente', 'Abonado'])),
         fetchAllRows(
           'inmuebles',
-          'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio'
+          'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio,padre_id,condominio_padre_id,notas'
         ),
         fetchAllRows('contribuyentes', '*'),
       ]);
@@ -82,10 +83,12 @@ export async function GET(request: Request) {
       rawContribs.forEach((c: any) => {
         if (c.identidad) contribMap.set(c.identidad, c);
       });
-      const mergedInmuebles = rawInmuebles.map((inm: any) => ({
-        ...inm,
-        contribuyentes: contribMap.get(inm.identidad) || null,
-      }));
+      const mergedInmuebles = rawInmuebles
+        .filter((inm: any) => !['eliminado', 'inactivo', 'desactivado', 'baja'].includes(String(inm.estado || '').trim().toLowerCase()))
+        .map((inm: any) => ({
+          ...inm,
+          contribuyentes: contribMap.get(inm.identidad) || null,
+        }));
       return NextResponse.json({
         success: true,
         facturasPendientes,
@@ -97,7 +100,7 @@ export async function GET(request: Request) {
       const [rawInmuebles, rawContribs, trabajadoresList] = await Promise.all([
         fetchAllRows(
           'inmuebles',
-          'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio'
+          'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio,padre_id,condominio_padre_id,notas'
         ),
         fetchAllRows('contribuyentes', '*'),
         sb.from('trabajadores').select('*').then((r) => r.data || []),
@@ -106,10 +109,12 @@ export async function GET(request: Request) {
       rawContribs.forEach((c: any) => {
         if (c.identidad) contribMap.set(c.identidad, c);
       });
-      const mergedInmuebles = rawInmuebles.map((inm: any) => ({
-        ...inm,
-        contribuyentes: contribMap.get(inm.identidad) || null,
-      }));
+      const mergedInmuebles = rawInmuebles
+        .filter((inm: any) => !['eliminado', 'inactivo', 'desactivado', 'baja'].includes(String(inm.estado || '').trim().toLowerCase()))
+        .map((inm: any) => ({
+          ...inm,
+          contribuyentes: contribMap.get(inm.identidad) || null,
+        }));
       const saldosCombinados: any[] = [];
       mergedInmuebles.forEach((inm: any) => {
         const sf = Number(inm.saldo_favor_bs) || 0;
@@ -165,7 +170,7 @@ export async function GET(request: Request) {
       ),
       fetchAllRows(
         'inmuebles',
-        'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio'
+        'id,identidad,inmueble,contribuyente,tipo,clasificacion,direccion,actividad_principal,mmv_mes,cant_inmuebles,deuda_mmv,deuda_congelada_bs,saldo_favor_bs,multa_bs,meses_deuda,agente_retencion,estado,correo_electronico,telefono,es_condominio,padre_id,condominio_padre_id'
       ),
       sb
         .from('condominios')
@@ -275,7 +280,10 @@ export async function GET(request: Request) {
     }[] = [];
 
     for (const inm of inmueblesAll) {
-      if (inm.estado === 'Eliminado' || inm.estado === 'Inactivo') continue;
+      const estInm = String(inm.estado || '').trim().toLowerCase();
+      if (['eliminado', 'inactivo', 'desactivado', 'baja'].includes(estInm)) continue;
+      if (isTerrenoInm(inm) || inm.padre_id) continue;
+      if (inm.condominio_padre_id && !inm.es_condominio && !isCondominioPagoIndividual(inm)) continue;
       totalInmueblesActivos++;
 
       const idClean = String(inm.identidad || '').replace(/[-.\s]/g, '').toUpperCase();

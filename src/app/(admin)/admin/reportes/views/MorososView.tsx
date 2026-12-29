@@ -228,15 +228,21 @@ export default function MorososView({ contribuyentes = [], tcmmv = 0, onBack }: 
       if (!condosModulo || condosModulo.length === 0) {
         return baseList.sort((a, b) => b.mesesPendientes - a.mesesPendientes || b.totalDeudaBs - a.totalDeudaBs);
       }
+      const condosActivosNoIndiv = condosModulo.filter(
+        (c: any) =>
+          !['eliminado', 'inactivo', 'desactivado', 'baja'].includes(String(c.estado || '').trim().toLowerCase()) &&
+          String(c.modalidad || '').toUpperCase() !== 'INDIVIDUAL' &&
+          !isCondominioPagoIndividual({ inmueble: c.codigo })
+      );
       const condoCodSet = new Set(
-        condosModulo.map((c: any) => String(c.codigo || '').trim().toUpperCase()).filter(Boolean)
+        condosActivosNoIndiv.map((c: any) => String(c.codigo || '').trim().toUpperCase()).filter(Boolean)
       );
       const nonCondoRows = baseList.filter((r: any) => {
         const primaryCod = String(r.cod_cont || '').split(/\s+/)[0]?.trim().toUpperCase();
         if (primaryCod && condoCodSet.has(primaryCod)) return false;
         return true;
       });
-      const condoRows = condosModulo
+      const condoRows = condosActivosNoIndiv
         .map((c: any) => {
           const meses = Math.max(0, Number(c.meses || 0));
           const totalDeudaBs = meses > 0 ? Math.round(Number(c.deudaBs || 0) * 100) / 100 : 0;

@@ -191,7 +191,12 @@ export async function generarMorososExcel(
     const resCondos = await fetch('/api/admin/condominios', { cache: 'no-store' });
     const jCondos = await resCondos.json();
     if (Array.isArray(jCondos?.filas)) {
-      allCondosFromApi = jCondos.filas;
+      allCondosFromApi = jCondos.filas.filter(
+        (c: any) =>
+          !['eliminado', 'inactivo', 'desactivado', 'baja'].includes(String(c.estado || '').trim().toLowerCase()) &&
+          String(c.modalidad || '').toUpperCase() !== 'INDIVIDUAL' &&
+          !isCondominioPagoIndividual({ inmueble: c.codigo })
+      );
     }
   } catch (_) {}
 
