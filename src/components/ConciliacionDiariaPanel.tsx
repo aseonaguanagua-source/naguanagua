@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import ExcelJS from 'exceljs';
-import { obtenerFechaEfectivaCuadre as obtenerFechaEfectivaCuadreLib } from '@/lib/fechaEfectivaCuadre';
+import { obtenerFechaEfectivaConciliacion as obtenerFechaEfectivaCuadreLib } from '@/lib/fechaEfectivaCuadre';
 import {
   CreditCard,
   BarChart3,

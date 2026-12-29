@@ -5,7 +5,7 @@ import { isResidencialInm } from '@/lib/calculos';
 import { clasificarPago } from '@/lib/documentoPago';
 import { codigosDePago, cargarInmMapPagos, parseDet } from './LibroVentas';
 import { logos } from '@/lib/logosBase64';
-import { esReemisionPosteriorFactura, obtenerFechaEfectivaCuadreYmd } from '@/lib/fechaEfectivaCuadre';
+import { esReemisionPosteriorFactura, obtenerFechaEfectivaConciliacionYmd } from '@/lib/fechaEfectivaCuadre';
 
 export interface ReciboPagoRow {
   id: string;
@@ -64,7 +64,7 @@ const fechaISO = (d: any) => {
 };
 const fechaDocRecibo = (p: any, det?: any): string => {
   const d = det || parseDet(p);
-  const fEf = obtenerFechaEfectivaCuadreYmd(p, d);
+  const fEf = obtenerFechaEfectivaConciliacionYmd(p, d);
   if (fEf && fEf >= '2026-12-01') {
     return fEf;
   }

@@ -17,7 +17,7 @@ import { actualizarPago } from '@/lib/actualizarPago';
 import { acreditarSaldoFavor, descontarSaldoFavor } from '@/lib/saldoFavor';
 import { parseLocalFloat, formatLocalNumberInput, formatBs, getIdentidadVariantsExact } from '@/lib/formatters';
 import { resolverPeriodoFactura } from '@/lib/facturaPeriodoHelper';
-import { obtenerFechaEfectivaCuadreYmd } from '@/lib/fechaEfectivaCuadre';
+import { obtenerFechaEfectivaConciliacionYmd } from '@/lib/fechaEfectivaCuadre';
 
 const normalizarFechaYMD = (raw: any): string => {
   const s = String(raw || '').trim().slice(0, 10);
@@ -29,7 +29,7 @@ const normalizarFechaYMD = (raw: any): string => {
 
 /** Fecha Efectiva de Emisión (YYYY-MM-DD en hora de Caracas) unificada con Facturación, Cuadre de Caja y Reportes. */
 const fechaEmisionEfectivaDe = (p: any, det: any, pagoPorId?: Map<string, any>): string =>
-  obtenerFechaEfectivaCuadreYmd(p, det, pagoPorId);
+  obtenerFechaEfectivaConciliacionYmd(p, det, pagoPorId);
 
 /** Fecha (YYYY-MM-DD) de la transacción tal como se registró en Caja / Caja de Condominios o se concilió en banco. */
 const fechaTransaccionDe = (det: any, createdAt?: string, refPago?: string): string => {

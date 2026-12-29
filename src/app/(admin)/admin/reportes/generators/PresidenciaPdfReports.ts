@@ -9,6 +9,7 @@ import { descargarPdfBlob } from './PdfReports';
 import { parseDet, montosPago, cargarInmMapPagos, codigosDePago, resolverCodigoPrincipalInm, fechaEmisionDoc } from './LibroVentas';
 import { obtenerNroReciboWeb, obtenerRecibosPagosUnificados } from './ReporteRecibosPagos';
 import { aplicarMontoReporte } from '../montoReporte';
+import { obtenerFechaEfectivaConciliacionYmd } from '@/lib/fechaEfectivaCuadre';
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const fmtBs = (n: number) =>
@@ -136,10 +137,21 @@ export async function generarMontoDiarioRecaudadoPDF({
 }) {
   const s = new Date(fechaInicio + 'T00:00:00');
   const e = new Date(fechaFin + 'T23:59:59.999');
+  const fIniYmd = String(fechaInicio || '').slice(0, 10);
+  const fFinYmd = String(fechaFin || '').slice(0, 10);
+
+  const pagoPorId = new Map<string, any>();
+  for (const p of (pagos || [])) {
+    if (p?.id) pagoPorId.set(String(p.id), p);
+  }
 
   let vivos = pagos.filter((p: any) => {
     if (esAnulado(p) || esRetencion(p) || esSaldoFavor(p)) return false;
     if (esTransferencia(p) && String(p.estado || '') !== 'Aprobado') return false;
+    if (!esDebito(p)) {
+      const dEfYmd = obtenerFechaEfectivaConciliacionYmd(p, parseDet(p), pagoPorId) || fechaVE(p.created_at);
+      return (!fIniYmd || dEfYmd >= fIniYmd) && (!fFinYmd || dEfYmd <= fFinYmd);
+    }
     const d = new Date(p.created_at);
     return d >= s && d <= e;
   });
@@ -163,7 +175,10 @@ export async function generarMontoDiarioRecaudadoPDF({
   const agrupado = new Map<string, DiaData>();
 
   vivos.forEach((p: any) => {
-    const fDia = fechaVE(p.created_at);
+    const det = parseDet(p);
+    const fDia = esDebito(p)
+      ? fechaVE(p.created_at)
+      : (obtenerFechaEfectivaConciliacionYmd(p, det, pagoPorId) || fechaVE(p.created_at));
     if (!fDia) return;
     if (!agrupado.has(fDia)) {
       agrupado.set(fDia, {
@@ -179,7 +194,6 @@ export async function generarMontoDiarioRecaudadoPDF({
       });
     }
     const row = agrupado.get(fDia)!;
-    const det = parseDet(p);
     const rate =
       Number(
         det.tasa_bcv ||
@@ -852,9 +866,18 @@ export async function generarConciliacionTransferenciasPDF(
   let sumBancamiga = 0;
   let sumOtros = 0;
 
+  const pagoPorIdConc = new Map<string, any>();
+  for (const p of (pagos || [])) {
+    if (p?.id) pagoPorIdConc.set(String(p.id), p);
+  }
+
   const body = transf
     .slice()
-    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    .sort((a, b) => {
+      const fa = obtenerFechaEfectivaConciliacionYmd(a, parseDet(a), pagoPorIdConc) || fechaVE(a.created_at);
+      const fb = obtenerFechaEfectivaConciliacionYmd(b, parseDet(b), pagoPorIdConc) || fechaVE(b.created_at);
+      return fa !== fb ? fa.localeCompare(fb) : new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+    })
     .map((p, idx) => {
       const det = parseDet(p);
       const monto = r2(Number(p.monto) || 0);
@@ -867,10 +890,11 @@ export async function generarConciliacionTransferenciasPDF(
       const codInmRaw = cods[0] || p.codInmueble || det.codigo_inmueble || '';
       const codInm = resolverCodigoPrincipalInm(codInmRaw, inmMap) || '—';
       const bancoOrigen = String(p.banco || det.banco_origen || 'Transferencia').slice(0, 22);
+      const fConcYmd = obtenerFechaEfectivaConciliacionYmd(p, det, pagoPorIdConc) || fechaVE(p.created_at);
 
       return [
         idx + 1,
-        dmy(fechaVE(p.created_at)),
+        dmy(fConcYmd),
         bDest.toUpperCase(),
         bancoOrigen,
         String(p.referencia || '—'),

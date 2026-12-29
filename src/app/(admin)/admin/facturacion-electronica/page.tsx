@@ -1308,12 +1308,30 @@ export default function FacturacionElectronicaPage() {
     // - Fecha de Emisión: respeta fecha_emision_override si el analista la definió, o la fecha_emision de la factura vigente (por defecto hoy en nuevas).
     // - Fecha de Asignación: fija al día real en que The Factory HKA asigna el número de control (nunca depende de Fecha de Emisión).
     const overrideExplicito = normYMD(pago.fechaEmisionOverride || pago.detalles?.fecha_emision_override);
+    const fConcCaracas = (() => {
+      const rawC = pago.detalles?.fecha_conciliado;
+      if (!rawC) return '';
+      const dC = new Date(rawC);
+      if (isNaN(dC.getTime())) return normYMD(rawC);
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas' }).format(dC);
+    })();
+    const candPreAsignacion = fConcCaracas || normYMD(pago.fechaEmision) || fechaPagoOrig;
+    const diffDiasCand = candPreAsignacion
+      ? (new Date(`${hoyYMD}T12:00:00Z`).getTime() - new Date(`${candPreAsignacion}T12:00:00Z`).getTime()) / (1000 * 60 * 60 * 24)
+      : 999;
+    const fechaEmisionPorDefectoNueva = (
+      candPreAsignacion &&
+      candPreAsignacion >= `${hoyYMD.slice(0, 7)}-01` &&
+      candPreAsignacion <= hoyYMD &&
+      diffDiasCand >= 0 &&
+      diffDiasCand <= 40
+    ) ? candPreAsignacion : hoyYMD;
     const fechaEmisionGuardada = overrideExplicito || (yaEmitidaVigente
       ? (normYMD(
         pago.fechaEmision ||
         pago.detalles?.factura_digital?.fecha_emision
       ) || hoyYMD)
-      : hoyYMD);
+      : fechaEmisionPorDefectoNueva);
     setEmitFechaEmision(fechaEmisionGuardada);
     setEmitFechaAsignacion(hoyYMD);
     setEmitFechaPago(fechaPagoOrig || hoyYMD);

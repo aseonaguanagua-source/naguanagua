@@ -5,7 +5,7 @@ import { logos } from '@/lib/logosBase64';
 import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { aplicarMontoReporte } from '../montoReporte';
 import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
-import { obtenerFechaEfectivaCuadre as obtenerFechaEfectivaCuadreLib } from '@/lib/fechaEfectivaCuadre';
+import { obtenerFechaEfectivaConciliacion as obtenerFechaEfectivaCuadreLib } from '@/lib/fechaEfectivaCuadre';
 
 /**
  * Generador del reporte oficial en Excel: "MONTO DIARIO RECAUDADO"

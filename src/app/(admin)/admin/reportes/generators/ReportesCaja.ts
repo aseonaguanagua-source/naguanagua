@@ -8,7 +8,7 @@ import { clasificarBancoDestino } from '@/lib/cuentasBancarias';
 import { logos } from '@/lib/logosBase64';
 import { aplicarMontoReporte } from '../montoReporte';
 import { cargarPagosReporteCompleto } from '@/lib/cargarPagosReporte';
-import { esReemisionPosteriorFactura, obtenerFechaEfectivaCuadreYmd } from '@/lib/fechaEfectivaCuadre';
+import { esReemisionPosteriorFactura, obtenerFechaEfectivaConciliacionYmd } from '@/lib/fechaEfectivaCuadre';
 
 function insertarEncabezadoLogos(
   wb: any,
@@ -874,7 +874,7 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
 
   // Mapa rápido por ID para resolver factura_digital del pago padre en pagos adicionales
   const pagoPorId = new Map<string, any>();
-  transf.forEach(p => {
+  vivos.forEach(p => {
     if (p?.id) pagoPorId.set(String(p.id), p);
   });
 
@@ -940,9 +940,9 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
     const fConciliadoRaw = normalizarFechaYMD(det.fecha_conciliado ? fechaVE(det.fecha_conciliado) : '');
     const fTxDirecta = normalizarFechaYMD(det.fecha_transaccion);
 
-    // Usar exactamente la misma Fecha Efectiva (Fecha Factura / Recibo / Cuadre) que CuadreCaja.tsx, CajaIngresosMain.tsx y MontoDiarioRecaudado.ts
+    // Usar la Fecha Efectiva de Conciliación (invariable ante la emisión o asignación posterior de la factura)
     const esReemisionPost = esReemisionPosteriorFactura(p, det, detPadre);
-    const fFacturaRaw = normalizarFechaYMD(obtenerFechaEfectivaCuadreYmd(p, det, pagoPorId)) || fRegistro;
+    const fFacturaRaw = normalizarFechaYMD(obtenerFechaEfectivaConciliacionYmd(p, det, pagoPorId)) || fRegistro;
     // Criterio unificado: guiarse siempre por la Fecha de Emisión del documento (Factura o Recibo), independiente de la Fecha de Asignación o conciliación.
     const fEmisionFactura = esReemisionPost
       ? ''
@@ -961,7 +961,7 @@ export async function generarConciliacionTransferencias(pagos: any[], contribuye
       fOverrideRaw &&
       fBancoDirecta &&
       fBancoDirecta < fOverrideRaw &&
-      (fOverrideRaw === fTxDirecta || fOverrideRaw === fConciliadoRaw || fOverrideRaw === fEmisionFactura)
+      (fOverrideRaw === fTxDirecta || fOverrideRaw === fConciliadoRaw || fOverrideRaw === fEmisionFactura || fOverrideRaw === fFactura)
     ) ? '' : fOverrideRaw;
     const esPagoUnico = Boolean(yaExistenComoFilasSeparadas) || ((!Array.isArray(det.formasPago) || det.formasPago.length <= 1) && (!Array.isArray(det.pagos_agregados) || det.pagos_agregados.length <= 1));
     // Si fecha_banco quedó igual a la fecha de registro/conciliación pero fecha_transaccion tiene la fecha real anterior del comprobante (o viceversa), priorizar la fecha real del comprobante
