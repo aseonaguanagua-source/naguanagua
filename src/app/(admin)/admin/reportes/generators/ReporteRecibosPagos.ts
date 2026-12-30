@@ -5,7 +5,7 @@ import { isResidencialInm } from '@/lib/calculos';
 import { clasificarPago } from '@/lib/documentoPago';
 import { codigosDePago, cargarInmMapPagos, parseDet } from './LibroVentas';
 import { logos } from '@/lib/logosBase64';
-import { esReemisionPosteriorFactura, obtenerFechaEfectivaConciliacionYmd } from '@/lib/fechaEfectivaCuadre';
+import { esReemisionPosteriorFactura, toYmdCaracas } from '@/lib/fechaEfectivaCuadre';
 
 export interface ReciboPagoRow {
   id: string;
@@ -64,28 +64,20 @@ const fechaISO = (d: any) => {
 };
 const fechaDocRecibo = (p: any, det?: any): string => {
   const d = det || parseDet(p);
-  const fEf = obtenerFechaEfectivaConciliacionYmd(p, d);
-  if (fEf && fEf >= '2026-12-01') {
-    return fEf;
+  if (!esReemisionPosteriorFactura(p, d) && d?.fecha_emision_override) {
+    const fOv = toYmdCaracas(d.fecha_emision_override);
+    if (fOv) return fOv;
   }
-  if (!esReemisionPosteriorFactura(p, d) && d?.fecha_emision_override && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_emision_override).trim())) {
-    return String(d.fecha_emision_override).trim().slice(0, 10);
+  const rc0 = Array.isArray(d?.recibo_caja) ? d.recibo_caja[0] : d?.recibo_caja;
+  const fRc = rc0?.fechaEmision ? toYmdCaracas(rc0.fechaEmision) : '';
+  if (fRc) return fRc;
+  if (p?.fechaEmision) {
+    const fEm = toYmdCaracas(p.fechaEmision);
+    if (fEm) return fEm;
   }
-  const fReg = fechaISO(d?.created_at_original || p?.created_at);
-  const rcFecha = Array.isArray(d?.recibo_caja) && d.recibo_caja[0]?.fechaEmision
-    ? String(d.recibo_caja[0].fechaEmision).trim()
-    : '';
-  let fRes = '';
-  if (/^\d{4}-\d{2}-\d{2}/.test(rcFecha)) {
-    fRes = rcFecha.slice(0, 10);
-  } else if (p?.fechaEmision) {
-    fRes = fechaISO(p.fechaEmision);
-  } else if (d?.fecha_transaccion && /^\d{4}-\d{2}-\d{2}/.test(String(d.fecha_transaccion).trim())) {
-    fRes = String(d.fecha_transaccion).trim().slice(0, 10);
-  } else {
-    fRes = fReg;
-  }
-  return fRes;
+  const fTx = d?.fecha_transaccion ? toYmdCaracas(d.fecha_transaccion) : '';
+  if (fTx) return fTx;
+  return toYmdCaracas(d?.created_at_original || p?.created_at) || fechaISO(d?.created_at_original || p?.created_at);
 };
 
 const BORDE: Partial<ExcelJS.Borders> = {
@@ -126,37 +118,92 @@ export async function obtenerRecibosPagosUnificados(
   let itemsApi: any[] | null = null;
   if (typeof window !== 'undefined' && /^\d{4}-\d{2}-\d{2}$/.test(fIni) && /^\d{4}-\d{2}-\d{2}$/.test(fFin)) {
     try {
-      const res = await fetch(
-        `/api/admin/factura-digital/listar?filter=todos&documento=recibo&fechaInicio=${encodeURIComponent(fIni)}&fechaFin=${encodeURIComponent(fFin)}&_t=${Date.now()}`,
-        { cache: 'no-store' }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.items)) {
-          itemsApi = data.items
-            .filter(
-              (i: any) =>
-                !i.facturaAnulada &&
-                !i.notaCredito &&
-                i.estado !== 'Anulado' &&
-                i.estado !== 'Rechazado' &&
-                (i.procesado || i.estado === 'Aprobado')
-            )
-            .sort((a: any, b: any) => {
-              const fa = fechaDocRecibo(a);
-              const fb = fechaDocRecibo(b);
-              return fa !== fb ? fa.localeCompare(fb) : String(a.created_at).localeCompare(String(b.created_at));
-            })
-            .map((i: any) => ({
-              ...i,
-              _montoOficial: r2(Number(i.monto) || 0),
-              _nombreOficial: i.contribuyente,
-              _identidadOficial: i.identidad,
-              _inmueblesOficial: Array.isArray(i.inmuebles) ? i.inmuebles : [],
-              _condominioOficial: i.condominio || null,
-              detalles: i.detalles || {},
-            }));
+      const dividirRangoYmd = (ini: string, fin: string, maxDias = 5): Array<[string, string]> => {
+        if (ini > fin) return [[ini, fin]];
+        const rangos: Array<[string, string]> = [];
+        const cur = new Date(`${ini}T00:00:00Z`);
+        const end = new Date(`${fin}T00:00:00Z`);
+        if (isNaN(cur.getTime()) || isNaN(end.getTime())) return [[ini, fin]];
+        while (cur.getTime() <= end.getTime()) {
+          const cIni = cur.toISOString().slice(0, 10);
+          const cEnd = new Date(cur.getTime());
+          cEnd.setUTCDate(cEnd.getUTCDate() + maxDias - 1);
+          const cFin = cEnd.getTime() < end.getTime() ? cEnd.toISOString().slice(0, 10) : fin;
+          rangos.push([cIni, cFin]);
+          cur.setUTCDate(cur.getUTCDate() + maxDias);
         }
+        return rangos;
+      };
+
+      const fetchTramo = async (cIni: string, cFin: string): Promise<any[] | null> => {
+        for (let intento = 0; intento < 2; intento++) {
+          try {
+            const res = await fetch(
+              `/api/admin/factura-digital/listar?filter=todos&documento=recibo&fechaInicio=${encodeURIComponent(cIni)}&fechaFin=${encodeURIComponent(cFin)}&_t=${Date.now()}`,
+              { cache: 'no-store' }
+            );
+            if (res.ok) {
+              const data = await res.json();
+              if (Array.isArray(data?.items)) return data.items;
+            }
+          } catch {
+            // Reintento único ante fallo transitorio de red/timeout
+          }
+        }
+        return null;
+      };
+
+      const tramos = dividirRangoYmd(fIni, fFin, 5);
+      const allRawItems: any[] = [];
+      let todosOk = true;
+      for (let i = 0; i < tramos.length; i += 4) {
+        const lote = tramos.slice(i, i + 4);
+        const resultados = await Promise.all(lote.map(([cIni, cFin]) => fetchTramo(cIni, cFin)));
+        for (const chunk of resultados) {
+          if (!chunk) {
+            todosOk = false;
+            break;
+          }
+          allRawItems.push(...chunk);
+        }
+        if (!todosOk) break;
+      }
+
+      if (todosOk) {
+        const seenIds = new Set<string>();
+        const dedupRaw: any[] = [];
+        for (const it of allRawItems) {
+          const idKey = String(it?.id || '');
+          if (idKey) {
+            if (seenIds.has(idKey)) continue;
+            seenIds.add(idKey);
+          }
+          dedupRaw.push(it);
+        }
+
+        itemsApi = dedupRaw
+          .filter(
+            (i: any) =>
+              !i.facturaAnulada &&
+              !i.notaCredito &&
+              i.estado !== 'Anulado' &&
+              i.estado !== 'Rechazado' &&
+              (i.procesado || i.estado === 'Aprobado')
+          )
+          .sort((a: any, b: any) => {
+            const fa = fechaDocRecibo(a);
+            const fb = fechaDocRecibo(b);
+            return fa !== fb ? fa.localeCompare(fb) : String(a.created_at).localeCompare(String(b.created_at));
+          })
+          .map((i: any) => ({
+            ...i,
+            _montoOficial: r2(Number(i.monto) || 0),
+            _nombreOficial: i.contribuyente,
+            _identidadOficial: i.identidad,
+            _inmueblesOficial: Array.isArray(i.inmuebles) ? i.inmuebles : [],
+            _condominioOficial: i.condominio || null,
+            detalles: i.detalles || {},
+          }));
       }
     } catch (e) {
       console.warn('Fallback local en obtenerRecibosPagosUnificados:', e);
@@ -294,8 +341,13 @@ export async function obtenerRecibosPagosUnificados(
         if (fd.emitida || fd.numero_documento || fd.numero_control || fd.anulada) return false;
 
         const cod = resolverCodigo(p, det);
-        const inm = (cod !== '-' ? inmMap.get(cod) : null) || inmByIdentidad.get(cleanId(p.identidad)) || null;
-        if (inm && !isResidencialInm(inm)) return false;
+        const tieneSrvConRecibo =
+          ((Array.isArray(det.servicios) && det.servicios.length > 0) || (Array.isArray(det.tala_poda) && det.tala_poda.length > 0)) &&
+          Boolean(rd.enviado || rd.numero);
+        if (!tieneSrvConRecibo) {
+          const inm = cod !== '-' ? inmMap.get(cod) || null : null;
+          if (inm && !isResidencialInm(inm)) return false;
+        }
         const clasif = clasificarPago(det.recibos || [], inmMap, det);
         return clasif.documento === 'recibo';
       })
