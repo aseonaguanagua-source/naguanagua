@@ -3329,6 +3329,29 @@ export default function CajaPage() {
       ultimoCorrelativoRef.current = Date.now().toString().slice(-7).padStart(7, '0');
     }
 
+    const resolverRazonSocialInmCaja = (inmTarget: any): string => {
+      const uIdentClean = String(foundUser?.Identidad || '').replace(/-/g, '').toUpperCase();
+      const esCondoLocal = isCondominio && condominioModo === 'Local';
+      if (inmTarget?.padre_id && !isCondominio) {
+        const pCode = String(inmTarget.padre_id).trim().toUpperCase();
+        const pool = [...(freshInmuebles || []), ...(inmuebles as any[] || [])];
+        const padreObj = pool.find((i: any) => String(i?.inmueble || '').trim().toUpperCase() === pCode);
+        if (padreObj?.contribuyente && !esPlaceholderNombre(padreObj.contribuyente)) {
+          const pIdentClean = String(padreObj.identidad || '').replace(/-/g, '').toUpperCase();
+          if (!pIdentClean || !uIdentClean || pIdentClean === uIdentClean) {
+            return padreObj.contribuyente;
+          }
+        }
+      }
+      if (inmTarget?.contribuyente && !esPlaceholderNombre(inmTarget.contribuyente)) {
+        const iIdentClean = String(inmTarget.identidad || '').replace(/-/g, '').toUpperCase();
+        if (esCondoLocal || !iIdentClean || !uIdentClean || iIdentClean === uIdentClean) {
+          return inmTarget.contribuyente;
+        }
+      }
+      return foundUser?.Contribuyente || inmTarget?.contribuyente || '';
+    };
+
     // ── GENERADOR UNIFICADO DE RECIBOS POR INMUEBLE ──
     const armarRecibosCobro = (params: {
       selectedRefs: string[];
@@ -3522,7 +3545,7 @@ export default function CajaPage() {
               controlWeb: `WEB-${refNum}`,
               fechaEmision: new Date().toISOString().split('T')[0],
               codContribuyente: inmItem?.inmueble || inmItem?.cod_cont || foundUser.Identidad || '',
-              razonSocial: inmItem?.contribuyente || foundUser.Contribuyente || '',
+              razonSocial: resolverRazonSocialInmCaja(inmItem),
               domicilioFiscal: ((inmItem?.direccion || foundUser.Direccion || 'NAGUANAGUA, CARABOBO') as string).toUpperCase(),
               rifCi: foundUser.Identidad,
               caja: cajero_id_recibo,
@@ -3581,7 +3604,7 @@ export default function CajaPage() {
           controlWeb: `WEB-${refNum}`,
           fechaEmision: new Date().toISOString().split('T')[0],
           codContribuyente: singleInm?.inmueble || singleInm?.cod_cont || foundUser.Identidad || '',
-          razonSocial: singleInm?.contribuyente || foundUser.Contribuyente || '',
+          razonSocial: resolverRazonSocialInmCaja(singleInm),
           domicilioFiscal: ((singleInm?.direccion || foundUser.Direccion || 'NAGUANAGUA, CARABOBO') as string).toUpperCase(),
           rifCi: foundUser.Identidad,
           caja: cajero_id_recibo,
@@ -3764,7 +3787,7 @@ export default function CajaPage() {
           controlWeb: `WEB-${refNum}`,
           fechaEmision: new Date().toISOString().split('T')[0],
           codContribuyente: inmGrupo?.inmueble || inmGrupo?.cod_cont || inmGrupo?.id || foundUser.Identidad,
-          razonSocial: inmGrupo?.contribuyente || foundUser.Contribuyente || '',
+          razonSocial: resolverRazonSocialInmCaja(inmGrupo),
           domicilioFiscal: ((inmGrupo?.direccion || foundUser.Direccion || 'NAGUANAGUA, CARABOBO') as string).toUpperCase(),
           rifCi: foundUser.Identidad,
           caja: cajero_id_recibo,
@@ -3815,10 +3838,48 @@ export default function CajaPage() {
       // Si se están liquidando multas o deudas históricas de inmuebles, verificar que sigan teniendo deuda en BD
       const histRefs = selectedRecibos.filter(r => r.startsWith('RECIB-HIST-') || r.startsWith('MULTA-'));
       if (histRefs.length > 0 && !reqRef && !esAbono) {
-        const userInmCodes = (freshInmuebles.length > 0 ? freshInmuebles : inmuebles)
-          .filter((i: any) => (i.identidad || '').replace(/-/g,'').toUpperCase() === (foundUser.Identidad || '').replace(/-/g,'').toUpperCase())
-          .map((i: any) => i.inmueble)
-          .filter(Boolean);
+        const poolCheck = [...(freshInmuebles || []), ...(inmuebles as any[] || [])];
+        const explicitCodes = Array.from(
+          new Set(
+            histRefs
+              .map((r: string) => {
+                if (r.startsWith('MULTA-')) {
+                  return String(r).replace(/^MULTA-/i, '').replace(/-M\d+$/i, '').trim().toUpperCase();
+                }
+                return String(extraerCodigoInmuebleRef(r) || '').trim().toUpperCase();
+              })
+              .filter(Boolean)
+          )
+        );
+        let userInmCodes: string[] = [];
+        if (explicitCodes.length > 0) {
+          const explicitSet = new Set(explicitCodes);
+          const parentCodesOfExplicit = poolCheck
+            .filter((i: any) => explicitSet.has(String(i?.inmueble || '').trim().toUpperCase()) && i?.padre_id)
+            .map((i: any) => String(i.padre_id).trim().toUpperCase());
+          userInmCodes = Array.from(new Set([...explicitCodes, ...parentCodesOfExplicit].filter(Boolean)));
+        } else {
+          const uIdentClean = (foundUser.Identidad || '').replace(/-/g, '').toUpperCase();
+          const baseList = freshInmuebles.length > 0 ? freshInmuebles : inmuebles;
+          const ownParents = new Set(
+            baseList
+              .filter((i: any) => (i?.identidad || '').replace(/-/g, '').toUpperCase() === uIdentClean)
+              .map((i: any) => String(i?.inmueble || '').trim().toUpperCase())
+              .filter(Boolean)
+          );
+          userInmCodes = Array.from(
+            new Set(
+              baseList
+                .filter((i: any) => {
+                  const iId = (i?.identidad || '').replace(/-/g, '').toUpperCase();
+                  const pId = String(i?.padre_id || '').trim().toUpperCase();
+                  return iId === uIdentClean || (pId && ownParents.has(pId));
+                })
+                .map((i: any) => String(i?.inmueble || '').trim().toUpperCase())
+                .filter(Boolean)
+            )
+          );
+        }
 
         if (userInmCodes.length > 0) {
           const { data: dbCheckInms } = await supabase
@@ -4199,8 +4260,8 @@ export default function CajaPage() {
           inmPagoSeleccionado = freshInmuebles[0];
         }
         const esCondoLocalIndividual = isCondominio && condominioModo === 'Local';
-        const contribuyenteFinalPago = (inmPagoSeleccionado?.contribuyente && (!isCondominio || esCondoLocalIndividual) && !esPlaceholderNombre(inmPagoSeleccionado.contribuyente))
-          ? inmPagoSeleccionado.contribuyente
+        const contribuyenteFinalPago = (!isCondominio || esCondoLocalIndividual)
+          ? (resolverRazonSocialInmCaja(inmPagoSeleccionado) || foundUser.Contribuyente)
           : foundUser.Contribuyente;
         const codInmueblePrimaryPos = selectedPrincipalCodes[0] || inmPagoSeleccionado?.inmueble || inmPagoSeleccionado?.cod_cont || undefined;
         const codInmuebleFinal = (selectedPrincipalCodes.length > 0 ? selectedPrincipalCodes.join(', ') : codInmueblePrimaryPos) || undefined;
@@ -4897,7 +4958,18 @@ export default function CajaPage() {
 
           // Si todos los inmuebles del contribuyente quedaron solventes, actualizar facturas pendientes históricas
           if (foundUser?.Identidad) {
-            const { data: currentInms } = await supabase.from('inmuebles').select('meses_deuda, deuda_mmv').eq('identidad', foundUser.Identidad).neq('estado', 'Eliminado');
+            const rootParentsConv = Array.from(new Set(
+              userInmsClean
+                .filter((i: any) => !i?.es_condominio && !i?.condominio_padre_id)
+                .flatMap((i: any) => [i?.inmueble, i?.padre_id])
+                .filter(Boolean)
+                .map((c: any) => String(c).trim().toUpperCase())
+            ));
+            const orSolv = [`identidad.eq.${foundUser.Identidad}`];
+            if (rootParentsConv.length > 0) {
+              orSolv.push(`padre_id.in.(${rootParentsConv.join(',')})`);
+            }
+            const { data: currentInms } = await supabase.from('inmuebles').select('meses_deuda, deuda_mmv').or(orSolv.join(',')).neq('estado', 'Eliminado');
             const todoSolvente = (currentInms || []).every((i: any) => parseInt(String(i.meses_deuda || 0)) === 0 && parseFloat(String(i.deuda_mmv || 0)) <= 0.0001);
             if (todoSolvente) {
               await supabase.from('facturas').update({ estado: 'Pagado', fecha_pago: new Date().toISOString().split('T')[0] }).eq('identidad', foundUser.Identidad).in('estado', ['Pendiente', 'Por Verificar']);
@@ -5050,8 +5122,19 @@ export default function CajaPage() {
           (async () => {
             try {
               const variantes = getIdentidadVariantsExact(foundUser.Identidad);
+              const rootParentsPost = Array.from(new Set(
+                (freshInmuebles || [])
+                  .filter((i: any) => !i?.es_condominio && !i?.condominio_padre_id)
+                  .flatMap((i: any) => [i?.inmueble, i?.padre_id])
+                  .filter(Boolean)
+                  .map((c: any) => String(c).trim().toUpperCase())
+              ));
+              const orPost = variantes.map((v: string) => `identidad.eq.${v}`);
+              if (rootParentsPost.length > 0) {
+                orPost.push(`padre_id.in.(${rootParentsPost.join(',')})`);
+              }
               const { data: inmsPost } = await supabase.from('inmuebles')
-                .select('estado, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs').in('identidad', variantes);
+                .select('estado, meses_deuda, deuda_mmv, multa_bs, deuda_congelada_bs').or(orPost.join(','));
               const quedaDeuda = (inmsPost || []).some((i: any) => i.estado !== 'Eliminado' && (
                 parseInt(i.meses_deuda || '0') > 0 || parseFloat(i.deuda_mmv || '0') > 0.0001 ||
                 parseFloat(i.multa_bs || '0') > 0.01 || parseFloat(i.deuda_congelada_bs || '0') > 0.01));
@@ -5303,8 +5386,8 @@ export default function CajaPage() {
         if (!inmPagoT && freshInmuebles && freshInmuebles.length > 0) {
           inmPagoT = freshInmuebles[0];
         }
-        const contribuyenteFinalT = (inmPagoT?.contribuyente && !isCondominio && !esPlaceholderNombre(inmPagoT.contribuyente))
-          ? inmPagoT.contribuyente
+        const contribuyenteFinalT = !isCondominio
+          ? (resolverRazonSocialInmCaja(inmPagoT) || foundUser.Contribuyente)
           : foundUser.Contribuyente;
         const codInmueblePrimaryT = selectedPrincipalCodes[0] || inmPagoT?.inmueble || inmPagoT?.cod_cont || undefined;
         const codInmuebleT = (selectedPrincipalCodes.length > 0 ? selectedPrincipalCodes.join(', ') : codInmueblePrimaryT) || undefined;
