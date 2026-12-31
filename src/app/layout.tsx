@@ -46,7 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var cut=Date.parse('2026-12-31T04:00:00.000Z');var check=function(){if(Date.now()>=cut){window.stop&&window.stop();window.location.reload();return true;}return false;};if(!check()){var rem=cut-Date.now();if(rem>0&&rem<2147483000){setTimeout(function(){window.location.reload();},rem+250);}setInterval(check,15000);}}catch(e){}})();`,
+            __html: `(function(){try{var cut=Date.parse('2026-12-31T04:00:00.000Z');var off=0;var timer=null;var probe=function(){fetch('/manifest.json?_t='+Date.now(),{method:'HEAD',cache:'no-store'}).then(function(r){if(r.status===404&&r.headers.get('x-vercel-error')==='DEPLOYMENT_NOT_FOUND'){window.location.reload();return;}var d=Date.parse(r.headers.get('date')||'');if(!isNaN(d)){off=d-Date.now();}sched();}).catch(function(){});};var sched=function(){if(timer)clearTimeout(timer);var rem=cut-(Date.now()+off);if(rem<=0){timer=setTimeout(probe,5000);}else if(rem<2147483000){timer=setTimeout(probe,rem+300);}};probe();setInterval(function(){if(Date.now()+off>=cut-2000)probe();},20000);}catch(e){}})();`,
           }}
         />
       </head>

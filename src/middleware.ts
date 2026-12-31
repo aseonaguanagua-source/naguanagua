@@ -57,7 +57,7 @@ function buildVercelNotFoundHtml(reqId: string): string {
     'function resetCopyFeedback(b){clearTimeout(b.copyConfirmationTimeout);delete b.dataset.copied;if(b.dataset.defaultLabel){b.setAttribute(\'aria-label\',b.dataset.defaultLabel)}else{b.removeAttribute(\'aria-label\')}var s=b.parentNode.querySelector(\'.copy-status\');if(s)s.textContent=\'\'}' +
     'function showCopyFeedback(b,ok){resetCopyFeedback(b);if(ok)b.dataset.copied=\'\';var m=ok?\'Copied \'+b.dataset.errorCode+\' debugging instructions to clipboard\':\'Unable to copy \'+b.dataset.errorCode+\' debugging instructions\';b.setAttribute(\'aria-label\',m);var s=b.parentNode.querySelector(\'.copy-status\');if(s)s.textContent=m;b.copyConfirmationTimeout=setTimeout(function(){resetCopyFeedback(b)},1300)}' +
     'function copyDebugPrompt(b){var onFail=function(){showCopyFeedback(b,false)};try{if(!navigator.clipboard||typeof navigator.clipboard.writeText!==\'function\'){onFail();return}var p=b.dataset.prompt.split(\'{url}\').join(window.location.href);navigator.clipboard.writeText(p).then(function(){showCopyFeedback(b,true)},onFail)}catch(_e){onFail()}}' +
-    '</script>'
+    '</script></html>'
   );
 }
 
@@ -105,6 +105,7 @@ export function middleware(request: NextRequest) {
 
   // Antes de medianoche: dejar pasar recursos estáticos sin redirección
   if (
+    pathname.startsWith('/_next/') ||
     pathname === '/favicon.ico' ||
     pathname === '/manifest.json' ||
     pathname.startsWith('/logos/') ||
@@ -121,12 +122,12 @@ export function middleware(request: NextRequest) {
     pathname === '/contribuyentes/login'
   ) {
     const url = request.nextUrl.clone();
-    url.pathname = '/portal/login';
+    url.pathname = '/portal';
     return NextResponse.redirect(url);
   }
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image).*)'],
+  matcher: ['/((?!_next/static).*)'],
 };
