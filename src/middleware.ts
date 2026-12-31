@@ -4,109 +4,113 @@ import type { NextRequest } from 'next/server';
 // Corte exacto: 12:00 a. m. del 31/12/2026 hora de Venezuela (UTC-4) = 2026-12-31T04:00:00.000Z
 const SYSTEM_PAUSE_UTC_MS = Date.parse('2026-12-31T04:00:00.000Z');
 
-const PAUSED_HTML = `<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>IAMEC Naguanagua — Plataforma Suspendida</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: linear-gradient(135deg, #0b1f17 0%, #103828 100%);
-      color: #f8fafc;
-    }
-    .card {
-      width: 100%;
-      max-width: 540px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 18px;
-      padding: 36px 28px;
-      text-align: center;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
-      backdrop-filter: blur(10px);
-    }
-    .badge {
-      display: inline-block;
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: rgba(245, 158, 11, 0.18);
-      border: 1px solid rgba(245, 158, 11, 0.45);
-      color: #fcd34d;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      margin-bottom: 18px;
-    }
-    h1 {
-      font-size: 24px;
-      line-height: 1.25;
-      font-weight: 700;
-      margin-bottom: 12px;
-      color: #ffffff;
-    }
-    p {
-      font-size: 15px;
-      line-height: 1.6;
-      color: #cbd5e1;
-    }
-    .org {
-      margin-top: 22px;
-      padding-top: 16px;
-      border-top: 1px solid rgba(255, 255, 255, 0.12);
-      font-size: 12px;
-      color: #94a3b8;
-    }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <div class="badge">Servicio Pausado</div>
-    <h1>Plataforma Temporalmente Suspendida</h1>
-    <p>
-      Todos los portales y servicios en l&iacute;nea de IAMEC Naguanagua (Soy Contribuyente,
-      Soy Funcionario, Presidencia y m&oacute;dulos operativos) se encuentran pausados en este momento.
-    </p>
-    <div class="org">Instituto Aut&oacute;nomo Municipal de Ecosocialismo de Naguanagua (IAMEC)</div>
-  </main>
-</body>
-</html>`;
+function buildVercelNotFoundHtml(reqId: string): string {
+  const safeReqId = String(reqId || 'iad1::00000-0000000000000-000000000000').replace(/[<>"'&]/g, '');
+  return (
+    '<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">' +
+    '<link rel=icon href="data:,">' +
+    '<meta name=theme-color content=#0a0a0a media="(prefers-color-scheme: dark)">' +
+    '<meta name=theme-color content=#ffffff media="(prefers-color-scheme: light)">' +
+    '<title>404: NOT_FOUND</title>' +
+    '<style>' +
+    ':root{color-scheme:dark;--content-width: 283px;--content-max-width: 360px;--background: #0a0a0a;--foreground: #ededed;--copy: #ffffff;--secondary: #a0a0a0;--button-background: #ededed;--button-background-hover: #d8d8d8;--button-foreground: #0a0a0a;--divider: #878787;--focus: #0070f3}' +
+    '@media(prefers-color-scheme:light){:root{color-scheme:light;--background: #ffffff;--foreground: #171717;--copy: #171717;--secondary: #4d4d4d;--button-background: #171717;--button-background-hover: #333333;--button-foreground: #ffffff;--divider: #a8a8a8}}' +
+    '*,*::before,*::after{box-sizing:border-box}html,body{min-height:100%}' +
+    'body{margin:0;background:var(--background);color:var(--foreground);font-family:geist,-apple-system,BlinkMacSystemFont,segoe ui,helvetica neue,Arial,sans-serif;font-synthesis:none;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}' +
+    'main{display:grid;min-height:100vh;min-height:100svh;place-items:center;padding:32px}' +
+    '.error-page{width:fit-content;min-width:min(var(--content-width),100%);max-width:min(var(--content-max-width),calc(100vw - 64px));transform:translateY(-4px)}' +
+    'h1,p{margin:0}h1{color:var(--foreground);font-size:24px;font-weight:600;letter-spacing:-.96px;line-height:32px;overflow-wrap:anywhere;text-wrap:pretty}' +
+    '.description{width:100%;margin-top:8px;color:var(--copy);font-size:16px;font-weight:400;line-height:24px;overflow-wrap:anywhere;text-wrap:pretty}' +
+    '.primary-action{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-width:0;height:32px;margin-top:24px;padding:0 12px;border:0;border-radius:6px;background:var(--button-background);color:var(--button-foreground);cursor:pointer;font:inherit;font-size:14px;font-weight:500;line-height:20px;text-decoration:none;transition:background-color 150ms ease,transform 150ms ease;user-select:none}' +
+    '.primary-action[hidden]{display:none}.primary-action[hidden]~.metadata{margin-top:16px}' +
+    '.primary-action:hover{background:var(--button-background-hover)}.primary-action:active{transform:scale(0.98)}' +
+    '.primary-action:focus-visible,.secondary-action:focus-visible{border-radius:6px;outline:2px solid var(--focus);outline-offset:2px}' +
+    '.secondary-actions{position:fixed;bottom:calc(34px + env(safe-area-inset-bottom));left:50%;z-index:1;display:flex;align-items:center;gap:12px;width:var(--content-width);max-width:calc(100vw - 64px);transform:translateX(-50%)}' +
+    '.secondary-action{appearance:none;position:relative;display:flex;align-items:center;justify-content:center;padding:0;border:0;background:0 0;color:var(--secondary);cursor:pointer;font-family:geist mono,sfmono-regular,Consolas,liberation mono,Menlo,monospace;font-size:12px;font-weight:400;letter-spacing:0;line-height:16px;text-decoration:none;text-transform:uppercase;transition:color 150ms ease;user-select:none;white-space:nowrap}' +
+    '.secondary-action::before{position:absolute;inset:-4px 0;content:""}.secondary-action:hover{color:var(--foreground)}' +
+    '.copy-confirmation-icon{position:absolute;top:2px;left:calc(100% + 8px);display:block;width:12px;height:12px;color:var(--secondary);opacity:0;pointer-events:none}' +
+    '.copy-debug-prompt[data-copied] .copy-confirmation-icon{opacity:1}' +
+    '.copy-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}' +
+    '.secondary-action-separator{display:block;flex:none;width:6px;height:10.392px;color:var(--divider);overflow:visible}' +
+    '.metadata{display:flex;flex-direction:column;gap:4px;width:100%;margin-top:23px;color:var(--secondary);font-family:geist mono,sfmono-regular,Consolas,liberation mono,Menlo,monospace;font-size:12px;font-weight:400;letter-spacing:0;line-height:16px;overflow-wrap:anywhere}' +
+    '.metadata-status{text-transform:uppercase}.error-page:not(:has(.primary-action)) .metadata{margin-top:8px}' +
+    '@media(max-width:500px){main{padding:24px}.error-page{max-width:min(var(--content-max-width),calc(100vw - 48px))}.secondary-actions{bottom:calc(24px + env(safe-area-inset-bottom));max-width:calc(100vw - 48px)}}' +
+    '@media(prefers-reduced-motion:reduce){.primary-action,.secondary-action{transition:none}}' +
+    '</style>' +
+    '<main><section class=error-page aria-labelledby=error-title>' +
+    '<h1 id=error-title>This page doesn\u2019t exist</h1>' +
+    '<p class=description>It may have been moved, removed, or never existed.</p>' +
+    '<button id=go-back-button class=primary-action type=button hidden onclick=history.back()>Go back</button>' +
+    '<script>if(window.navigation&&window.navigation.canGoBack){document.getElementById(\'go-back-button\').hidden=false}</script>' +
+    '<div class=metadata aria-label="HTTP status, error code, and request ID">' +
+    '<p class=metadata-status>404 DEPLOYMENT_NOT_FOUND</p>' +
+    '<p>' + safeReqId + '</p>' +
+    '</div></section></main>' +
+    '<div class="secondary-actions" aria-label="Documentation, logs, and debugging actions">' +
+    '<a href="https://vercel.com/docs/errors/deployment_not_found" class="secondary-action view-documentation" target=_blank rel=noopener aria-label="View DEPLOYMENT_NOT_FOUND documentation"><span>View Documentation</span></a>' +
+    '<svg class="secondary-action-separator" viewBox="0 0 6 10.3923" fill="none" aria-hidden="true" focusable="false"><path d="M0 10.3923 6 0z" stroke="currentcolor" /></svg>' +
+    '<button class="secondary-action copy-debug-prompt" type=button data-prompt="Debug this error\n\n404 DEPLOYMENT_NOT_FOUND\n\nRequest ID: ' + safeReqId + '\nURL: {url}\nDocs for this error code: https://vercel.com/docs/errors/deployment_not_found" data-error-code="DEPLOYMENT_NOT_FOUND" data-default-label="Copy DEPLOYMENT_NOT_FOUND debugging instructions to clipboard" aria-label="Copy DEPLOYMENT_NOT_FOUND debugging instructions to clipboard" onclick=copyDebugPrompt(this) onblur=resetCopyFeedback(this)>' +
+    '<span>Copy Debug Prompt</span>' +
+    '<svg class="copy-confirmation-icon" width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><path d="M11.6699 3.00049 11.2715 3.39795 4.67676 9.99268C4.16434 10.505 3.33387 10.5048 2.82129 9.99268L.726562 7.89795.328125 7.50049 1.12402 6.70459 1.52148 7.10303 3.61621 9.19775C3.68945 9.2705 3.80876 9.27077 3.88184 9.19775L10.4766 2.60303 10.874 2.20459 11.6699 3.00049z" fill="currentcolor" /></svg>' +
+    '</button><span class=copy-status role=status aria-live=polite></span></div>' +
+    '<script>' +
+    'function resetCopyFeedback(b){clearTimeout(b.copyConfirmationTimeout);delete b.dataset.copied;if(b.dataset.defaultLabel){b.setAttribute(\'aria-label\',b.dataset.defaultLabel)}else{b.removeAttribute(\'aria-label\')}var s=b.parentNode.querySelector(\'.copy-status\');if(s)s.textContent=\'\'}' +
+    'function showCopyFeedback(b,ok){resetCopyFeedback(b);if(ok)b.dataset.copied=\'\';var m=ok?\'Copied \'+b.dataset.errorCode+\' debugging instructions to clipboard\':\'Unable to copy \'+b.dataset.errorCode+\' debugging instructions\';b.setAttribute(\'aria-label\',m);var s=b.parentNode.querySelector(\'.copy-status\');if(s)s.textContent=m;b.copyConfirmationTimeout=setTimeout(function(){resetCopyFeedback(b)},1300)}' +
+    'function copyDebugPrompt(b){var onFail=function(){showCopyFeedback(b,false)};try{if(!navigator.clipboard||typeof navigator.clipboard.writeText!==\'function\'){onFail();return}var p=b.dataset.prompt.split(\'{url}\').join(window.location.href);navigator.clipboard.writeText(p).then(function(){showCopyFeedback(b,true)},onFail)}catch(_e){onFail()}}' +
+    '</script>'
+  );
+}
 
 /**
- * Middleware — Permite navegación fluida entre todos los módulos del sistema
- * y ejecuta la pausa programada a partir de las 12:00 a. m. hora de Venezuela.
+ * Middleware — Permite navegación fluida entre todos los módulos del sistema,
+ * habilita /__preview-404 para vista previa y activa 404 DEPLOYMENT_NOT_FOUND
+ * a partir de las 12:00 a. m. hora de Venezuela (2026-12-31T04:00:00.000Z).
  */
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const isPreview = pathname === '/__preview-404' || request.nextUrl.searchParams.get('_preview_404') === '1';
+  const isPaused = Date.now() >= SYSTEM_PAUSE_UTC_MS;
 
-  if (Date.now() >= SYSTEM_PAUSE_UTC_MS) {
-    const noCacheHeaders = {
+  if (isPaused || isPreview) {
+    const reqId =
+      request.headers.get('x-vercel-id') ||
+      `iad1::${Math.random().toString(36).slice(2, 7)}-${Date.now()}-${Math.random().toString(16).slice(2, 14)}`;
+    const baseHeaders = {
+      'X-Vercel-Error': 'DEPLOYMENT_NOT_FOUND',
       'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
       Pragma: 'no-cache',
       Expires: '0',
     };
     const accept = request.headers.get('accept') || '';
-    if (pathname.startsWith('/api/') || (accept.includes('application/json') && !accept.includes('text/html'))) {
-      return NextResponse.json(
-        { ok: false, paused: true, message: 'Sistema temporalmente suspendido.' },
-        { status: 503, headers: noCacheHeaders }
+    if (!isPreview && (pathname.startsWith('/api/') || (accept && !accept.includes('text/html') && !accept.includes('*/*')))) {
+      return new NextResponse(
+        `The deployment could not be found on Vercel.\n\nDEPLOYMENT_NOT_FOUND\n\n${reqId}\n`,
+        {
+          status: 404,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            ...baseHeaders,
+          },
+        }
       );
     }
-    return new NextResponse(PAUSED_HTML, {
-      status: 503,
+    return new NextResponse(buildVercelNotFoundHtml(reqId), {
+      status: 404,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        ...noCacheHeaders,
+        ...baseHeaders,
       },
     });
+  }
+
+  // Antes de medianoche: dejar pasar recursos estáticos sin redirección
+  if (
+    pathname === '/favicon.ico' ||
+    pathname === '/manifest.json' ||
+    pathname.startsWith('/logos/') ||
+    pathname.startsWith('/images/')
+  ) {
+    return NextResponse.next();
   }
 
   // Redirigir rutas heredadas del sistema anterior (SIGYR) hacia el nuevo portal
@@ -124,5 +128,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|logos|images|manifest.json).*)'],
+  matcher: ['/((?!_next/static|_next/image).*)'],
 };
