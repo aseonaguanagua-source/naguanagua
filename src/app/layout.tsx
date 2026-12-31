@@ -44,6 +44,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             __html: `(function(){try{var t=localStorage.getItem('theme_mode');if(t==='dark'){document.documentElement.classList.add('dark');document.documentElement.style.colorScheme='dark';}}catch(e){}})();`,
           }}
         />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var cut=Date.parse('2026-12-31T04:00:00.000Z');var check=function(){if(Date.now()>=cut){window.stop&&window.stop();window.location.reload();return true;}return false;};if(!check()){var rem=cut-Date.now();if(rem>0&&rem<2147483000){setTimeout(function(){window.location.reload();},rem+250);}setInterval(check,15000);}}catch(e){}})();`,
+          }}
+        />
       </head>
       <body className="min-h-full flex flex-col bg-[#f8fafc] transition-colors duration-200" style={{ fontFamily: 'var(--font-poppins), Poppins, sans-serif' }}>
         <TestModeBanner />
